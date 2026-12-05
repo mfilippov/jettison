@@ -1,0 +1,35 @@
+# .NET / Visual Studio / Build artifacts
+**/bin/
+**/obj/
+.vs/
+.vscode/
+.dotnet/
+*.user
+*.suo
+*.cache
+*.pdb
+*.log
+dist/
+
+# VM testbench, firmware & QEMU build artifacts (local only)
+.vm/
+.fw/
+.qemu-build/
+qemu/
+*.iso
+*.qcow2
+*.fd
+*.vhd
+*.vhdx
+*.wim
+*.bin
+*.img
+
+# Local research clones & test outputs
+research/
+tests/out/
+
+# Local secrets / credentials
+pw.json
+*.key
+*.pfx

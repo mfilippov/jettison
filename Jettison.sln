@@ -1,0 +1,30 @@
+﻿Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.12.35506.116
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jettison.Core", "src\Jettison.Core\Jettison.Core.csproj", "{A41F65B2-7A1E-4C11-8B0B-6E883E912001}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jettison.App", "src\Jettison.App\Jettison.App.csproj", "{A41F65B2-7A1E-4C11-8B0B-6E883E912002}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Jettison.Tests", "src\Jettison.Tests\Jettison.Tests.csproj", "{A41F65B2-7A1E-4C11-8B0B-6E883E912003}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{A41F65B2-7A1E-4C11-8B0B-6E883E912001}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A41F65B2-7A1E-4C11-8B0B-6E883E912001}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A41F65B2-7A1E-4C11-8B0B-6E883E912001}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A41F65B2-7A1E-4C11-8B0B-6E883E912001}.Release|Any CPU.Build.0 = Release|Any CPU
+		{A41F65B2-7A1E-4C11-8B0B-6E883E912002}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A41F65B2-7A1E-4C11-8B0B-6E883E912002}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A41F65B2-7A1E-4C11-8B0B-6E883E912002}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A41F65B2-7A1E-4C11-8B0B-6E883E912002}.Release|Any CPU.Build.0 = Release|Any CPU
+		{A41F65B2-7A1E-4C11-8B0B-6E883E912003}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A41F65B2-7A1E-4C11-8B0B-6E883E912003}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A41F65B2-7A1E-4C11-8B0B-6E883E912003}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A41F65B2-7A1E-4C11-8B0B-6E883E912003}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+EndGlobal

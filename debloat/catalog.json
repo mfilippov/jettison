@@ -1,0 +1,1610 @@
+{
+  "schemaVersion": 1,
+  "items": [
+    {
+      "id": "ui.hide-taskbar-search",
+      "title": "Hide Search box/icon on the taskbar",
+      "category": "ui",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "ExplorerRestart",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores exact pre-apply value/type (or removes value if absent) only when live value still matches what this tool wrote; external user/policy edits are flagged as Conflict.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Hide_Search_Taskbar.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Search",
+          "valueName": "SearchboxTaskbarMode",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        }
+      ]
+    },
+    {
+      "id": "ui.hide-taskview-button",
+      "title": "Hide Task View button on the taskbar",
+      "category": "ui",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "ExplorerRestart",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores exact pre-apply value/type or deletes newly created value; external edits are flagged as Conflict.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Hide_Taskview_Taskbar.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+          "valueName": "ShowTaskViewButton",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        }
+      ]
+    },
+    {
+      "id": "ui.disable-start-bing-search",
+      "title": "Disable web/Bing search suggestions in Start menu",
+      "category": "ui",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "SignOutOrReboot",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores exact pre-apply value/type or deletes newly created value and empty keys created by this tool; external edits are flagged as Conflict.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Bing_Cortana_In_Search.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Policies\\Microsoft\\Windows\\Explorer",
+          "valueName": "DisableSearchBoxSuggestions",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
+      "id": "ui.show-file-extensions",
+      "title": "Always show file name extensions in File Explorer",
+      "category": "ui",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "ExplorerRestart",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores exact pre-apply HideFileExt value; external edits are flagged as Conflict.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Show_Extensions_For_Known_File_Types.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+          "valueName": "HideFileExt",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        }
+      ]
+    },
+    {
+      "id": "ui.launch-explorer-this-pc",
+      "title": "Open File Explorer to This PC instead of Home",
+      "category": "ui",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "ExplorerRestart",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores exact pre-apply LaunchTo value (or deletes if absent); external edits are flagged as Conflict.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Launch_File_Explorer_To_This_PC.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+          "valueName": "LaunchTo",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
+      "id": "ui.enable-end-task-taskbar",
+      "title": "Enable 'End task' option in taskbar right-click menu",
+      "category": "ui",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22621,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Deletes TaskbarEndTask (and empty TaskbarDeveloperSettings key if created) or restores prior value; external edits are flagged as Conflict.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings",
+          "valueName": "TaskbarEndTask",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
+      "id": "ui.hide-desktop-spotlight-icon",
+      "title": "Hide 'Learn about this picture' Windows Spotlight desktop icon",
+      "category": "ui",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22621,
+      "rebootRequirement": "ExplorerRestart",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores exact pre-apply desktop icon visibility value (or deletes if absent); external edits are flagged as Conflict.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Hide_Desktop_Spotlight_Icon.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel",
+          "valueName": "{2cc5ca98-6485-489a-920e-b3e88a6ccce3}",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
+      "id": "ui.hide-start-recommended",
+      "title": "Hide Recommended section in the Start menu",
+      "category": "ui",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22621,
+      "rebootRequirement": "SignOutOrReboot",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores exact pre-apply HideRecommendedSection value (or deletes created value/empty key); external edits are flagged as Conflict.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Start_Recommended.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Policies\\Microsoft\\Windows\\Explorer",
+          "valueName": "HideRecommendedSection",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
+      "id": "ui.hide-explorer-gallery",
+      "title": "Hide Gallery from the File Explorer navigation pane",
+      "category": "ui",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22621,
+      "rebootRequirement": "ExplorerRestart",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores exact pre-apply HKCU CLSID visibility value (or deletes created key/value); external edits are flagged as Conflict.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Hide_Gallery_from_Explorer.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Classes\\CLSID\\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}",
+          "valueName": "System.IsPinnedToNameSpaceTree",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        }
+      ]
+    },
+    {
+      "id": "ui.disable-phone-link-in-start",
+      "title": "Hide Phone Link mobile companion panel in the Start menu",
+      "category": "ui",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22621,
+      "rebootRequirement": "SignOutOrReboot",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores exact pre-apply Start Companion IsEnabled value (or deletes created key/value); external edits are flagged as Conflict.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Phone_Link_In_Start.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Start\\Companions\\Microsoft.YourPhone_8wekyb3d8bbwe",
+          "valueName": "IsEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        }
+      ]
+    },
+    {
+      "id": "privacy.disable-advertising-and-tracking",
+      "title": "Disable Advertising ID, Tailored Experiences, Start app tracking, Activity History & Feedback prompts",
+      "category": "privacy",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser+Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "SignOutOrReboot",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores every touched HKCU/HKLM value to its exact pre-apply state or deletes newly created values/empty keys; does not modify Windows services.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo",
+          "valueName": "Enabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Privacy",
+          "valueName": "TailoredExperiencesWithDiagnosticDataEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+          "valueName": "Start_TrackProgs",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Siuf\\Rules",
+          "valueName": "NumberOfSIUFInPeriod",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\System",
+          "valueName": "PublishUserActivities",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        }
+      ]
+    },
+    {
+      "id": "privacy.disable-windows-suggestions",
+      "title": "Disable Windows tips, Start/Settings suggestions, sync ads, and silent app installs",
+      "category": "privacy",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser+Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "SignOutOrReboot",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores every ContentDeliveryManager/Explorer/CloudContent value to its exact pre-apply state with conflict detection.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Windows_Suggestions.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+          "valueName": "SubscribedContent-310093Enabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+          "valueName": "SubscribedContent-338388Enabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+          "valueName": "SubscribedContent-338389Enabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+          "valueName": "SubscribedContent-338393Enabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+          "valueName": "SubscribedContent-353694Enabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+          "valueName": "SubscribedContent-353696Enabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+          "valueName": "SystemPaneSuggestionsEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+          "valueName": "SoftLandingEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+          "valueName": "SilentInstalledAppsEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+          "valueName": "Start_IrisRecommendations",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+          "valueName": "ShowSyncProviderNotifications",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+          "valueName": "Start_AccountNotifications",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\UserProfileEngagement",
+          "valueName": "ScoobeSystemSettingEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent",
+          "valueName": "DisableConsumerAccountStateContent",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
+      "id": "privacy.disable-lockscreen-tips",
+      "title": "Disable fun facts, tips, and suggestions on the lock screen",
+      "category": "privacy",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores exact pre-apply ContentDeliveryManager lock screen values with conflict detection.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Lockscreen_Tips.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+          "valueName": "SubscribedContent-338387Enabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+          "valueName": "RotatingLockScreenOverlayEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        }
+      ]
+    },
+    {
+      "id": "privacy.diagnostic-data-required",
+      "title": "Set Windows diagnostic data to Required level (safe for Pro/Home & Windows Update)",
+      "category": "privacy",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores exact pre-apply AllowTelemetry and MaxTelemetryAllowed values (or deletes if absent); does not disable DiagTrack/WerSvc services.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\DataCollection",
+          "valueName": "AllowTelemetry",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\DataCollection",
+          "valueName": "MaxTelemetryAllowed",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
+      "id": "privacy.disable-ai-copilot-recall",
+      "title": "Disable Windows Copilot and Windows Recall snapshot capture via policy",
+      "category": "privacy",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser+Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22621,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Removes created Copilot/WindowsAI policy values and empty policy keys (or restores prior values) with conflict detection.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Copilot.reg + Regfiles/Disable_AI_Recall.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+          "valueName": "ShowCopilotButton",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Policies\\Microsoft\\Windows\\WindowsCopilot",
+          "valueName": "TurnOffWindowsCopilot",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsCopilot",
+          "valueName": "TurnOffWindowsCopilot",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Policies\\Microsoft\\Windows\\WindowsAI",
+          "valueName": "DisableAIDataAnalysis",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI",
+          "valueName": "DisableAIDataAnalysis",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI",
+          "valueName": "AllowRecallEnablement",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI",
+          "valueName": "TurnOffSavingSnapshots",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
+      "id": "privacy.disable-widgets-and-feeds",
+      "title": "Disable Windows Widgets board and background News/Interests feed via policy",
+      "category": "privacy",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "SignOutOrReboot",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Deletes HKLM\\SOFTWARE\\Policies\\Microsoft\\Dsh\\AllowNewsAndInterests (and empty Dsh key if created) or restores prior value; external edits are flagged as Conflict.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Dsh",
+          "valueName": "AllowNewsAndInterests",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        }
+      ]
+    },
+    {
+      "id": "privacy.disable-consumer-features",
+      "title": "Disable Microsoft Consumer Experiences (stops promoted Store app auto-installs)",
+      "category": "privacy",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores or deletes DisableWindowsConsumerFeatures under CloudContent policy; does not break Microsoft Store or Windows Update.",
+      "source": {
+        "repo": "ChrisTitusTech/winutil",
+        "commit": "70c23c80641d7370532af2f619b2842658600842",
+        "path": "config/tweaks.json",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent",
+          "valueName": "DisableWindowsConsumerFeatures",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
+      "id": "privacy.disable-click-to-do",
+      "title": "Disable Windows AI Click to Do overlay via policy (Windows 11 24H2+)",
+      "category": "privacy",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser+Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 26100,
+      "rebootRequirement": "SignOutOrReboot",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Deletes DisableClickToDo policy values under HKCU/HKLM WindowsAI (and empty keys if created) or restores prior values.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Click_to_Do.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Policies\\Microsoft\\Windows\\WindowsAI",
+          "valueName": "DisableClickToDo",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI",
+          "valueName": "DisableClickToDo",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
+      "id": "privacy.disable-search-highlights-and-web",
+      "title": "Disable Windows Search Highlights, dynamic search content, cloud & Bing web search via policy",
+      "category": "privacy",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser+Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "SignOutOrReboot",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores exact pre-apply Windows Search policy and SearchSettings values (or deletes created values/empty keys) with conflict detection.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search",
+          "valueName": "EnableDynamicContentInWSB",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search",
+          "valueName": "DisableWebSearch",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search",
+          "valueName": "ConnectedSearchUseWeb",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search",
+          "valueName": "AllowCloudSearch",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\SearchSettings",
+          "valueName": "IsDynamicSearchBoxEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Search",
+          "valueName": "BingSearchEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        }
+      ]
+    },
+    {
+      "id": "edge.disable-ads-and-suggestions",
+      "title": "Disable Microsoft Edge NTP news feed, shopping assistant, rewards, recommendations & desktop shortcut",
+      "category": "edge",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None (restart Edge to apply)",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Removes created Edge/EdgeUpdate policy values and empty policy keys (or restores prior values) with conflict detection; keeps Edge and WebView2 intact.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Edge_Ads_And_Suggestions.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "NewTabPageContentEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "NewTabPageHideDefaultTopSites",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "EdgeShoppingAssistantEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "ShowRecommendationsEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "ShowMicrosoftRewards",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "WalletDonationEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "UserFeedbackAllowed",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "HideFirstRunExperience",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "DefaultBrowserSettingsCampaignEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "SpotlightExperiencesAndRecommendationsEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\EdgeUpdate",
+          "valueName": "CreateDesktopShortcutDefault",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        }
+      ]
+    },
+    {
+      "id": "edge.disable-ai-and-sidebar",
+      "title": "Disable Microsoft Edge Sidebar, Copilot page context, inline AI compose & AI history search",
+      "category": "edge",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None (restart Edge to apply)",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Removes created Edge AI/Sidebar policy values and empty keys (or restores prior values) with conflict detection.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Edge_AI_Features.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "HubsSidebarEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "NewTabPageBingChatEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "CopilotPageContext",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "CopilotCDPPageContext",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "EdgeHistoryAISearchEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "ComposeInlineEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "Microsoft365CopilotChatIconEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        }
+      ]
+    },
+    {
+      "id": "edge.disable-background-and-startup-boost",
+      "title": "Disable Microsoft Edge Startup Boost, background resident mode & desktop web widget",
+      "category": "edge",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "SignOutOrReboot",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Removes StartupBoostEnabled, BackgroundModeEnabled, and WebWidgetAllowed policy values (or restores prior values) with conflict detection.",
+      "source": {
+        "repo": "ChrisTitusTech/winutil",
+        "commit": "70c23c80641d7370532af2f619b2842658600842",
+        "path": "config/tweaks.json",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "StartupBoostEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "BackgroundModeEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "WebWidgetAllowed",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        }
+      ]
+    },
+    {
+      "id": "edge.disable-start-search-webview2",
+      "title": "Disable Chromium WebView2 host inside Windows Start/Search (frees ~330 MB idle RAM)",
+      "category": "edge",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22621,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Deletes FeatureManagement override 1694661260 (and empty keys if created) or restores prior value; keeps Edge & WebView2 binaries intact for apps that need them.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Start_WebView2.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Control\\FeatureManagement\\Overrides\\8\\1694661260",
+          "valueName": "EnabledState",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
+      "id": "edge.disable-telemetry-and-update-checks",
+      "title": "Disable Edge diagnostic/personalization telemetry, Collections, Insider promo & switch edgeupdate to Manual",
+      "category": "edge",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores all Edge/EdgeUpdate policy values and edgeupdate service Start type (Auto=2) with conflict detection; does not uninstall Edge or WebView2.",
+      "source": {
+        "repo": "ChrisTitusTech/winutil",
+        "commit": "70c23c80641d7370532af2f619b2842658600842",
+        "path": "config/tweaks.json",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "DiagnosticData",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "PersonalizationReportingEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "EdgeCollectionsEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "EdgeAssetDeliveryServiceEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "MicrosoftEdgeInsiderPromotionEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "TabServicesEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "AlternateErrorPagesEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "valueName": "DefaultBrowserSettingEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\EdgeUpdate",
+          "valueName": "AutoUpdateCheckPeriodMinutes",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\edgeupdate",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 3
+        }
+      ]
+    },
+    {
+      "id": "system.disable-game-dvr",
+      "title": "Disable background Game DVR capture (opt-in)",
+      "category": "system",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser+Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "SignOutOrReboot",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores exact pre-apply GameConfigStore/GameDVR/Policies values (or deletes created values/empty keys) with conflict detection.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_DVR.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "System\\GameConfigStore",
+          "valueName": "GameDVR_Enabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR",
+          "valueName": "AppCaptureEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\GameDVR",
+          "valueName": "AllowGameDVR",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        }
+      ]
+    },
+    {
+      "id": "system.disable-onedrive-sync-policy",
+      "title": "Disable OneDrive background sync client via Group Policy (opt-in; keeps local files untouched)",
+      "category": "system",
+      "kind": "registry",
+      "risk": "medium",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "SignOutOrReboot",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Deletes HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive\\DisableFileSyncNGSC (and empty OneDrive policy key); never uninstalls OneDrive or modifies local user files.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive",
+          "valueName": "DisableFileSyncNGSC",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
+      "id": "system.disable-windows-search-indexing",
+      "title": "Disable Windows Search background indexer service WSearch (opt-in; stops SearchIndexer.exe)",
+      "category": "system",
+      "kind": "registry",
+      "risk": "medium",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores HKLM\\SYSTEM\\CurrentControlSet\\Services\\WSearch\\Start back to its original pre-apply value (typically 2=Automatic) with conflict detection. Basic Explorer filename search still works.",
+      "source": {
+        "repo": "ChrisTitusTech/winutil",
+        "commit": "70c23c80641d7370532af2f619b2842658600842",
+        "path": "config/tweaks.json",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\WSearch",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        }
+      ]
+    },
+    {
+      "id": "system.disable-clipboard-history",
+      "title": "Disable Clipboard History (Win+V) and cross-device clipboard sync via policy (opt-in)",
+      "category": "system",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "SignOutOrReboot",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Deletes AllowClipboardHistory and AllowCrossDeviceClipboard policy values (or restores prior values) without modifying MicrosoftWindows.Client.CBS.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\System",
+          "valueName": "AllowClipboardHistory",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\System",
+          "valueName": "AllowCrossDeviceClipboard",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        }
+      ]
+    },
+    {
+      "id": "appx.remove-bing-news",
+      "title": "Remove Microsoft News (Microsoft.BingNews) for current user and new users",
+      "category": "appx",
+      "kind": "appx",
+      "risk": "low",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None (reboot recommended to verify package does not return)",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Removing a provisioned Appx package requires explicit reinstall from Store/WinGet; local AppData state is reported separately.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Microsoft.BingNews",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9WZDNCRFHVFW",
+      "wingetId": "9WZDNCRFHVFW"
+    },
+    {
+      "id": "appx.remove-bing-weather",
+      "title": "Remove MSN Weather (Microsoft.BingWeather) for current user and new users",
+      "category": "appx",
+      "kind": "appx",
+      "risk": "low",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None (reboot recommended to verify package does not return)",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Removing a provisioned Appx package requires explicit reinstall from Store/WinGet; local AppData state is reported separately.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Microsoft.BingWeather",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9WZDNCRFJ3Q2",
+      "wingetId": "9WZDNCRFJ3Q2"
+    },
+    {
+      "id": "appx.remove-solitaire",
+      "title": "Remove Microsoft Solitaire Collection (Microsoft.MicrosoftSolitaireCollection)",
+      "category": "appx",
+      "kind": "appx",
+      "risk": "low",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None (reboot recommended to verify package does not return)",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Removing a provisioned Appx package requires explicit reinstall from Store/WinGet; local AppData state is reported separately.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Microsoft.MicrosoftSolitaireCollection",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9WZDNCRFHWD2",
+      "wingetId": "9WZDNCRFHWD2"
+    },
+    {
+      "id": "appx.remove-clipchamp",
+      "title": "Remove Clipchamp video editor (Clipchamp.Clipchamp)",
+      "category": "appx",
+      "kind": "appx",
+      "risk": "low",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None (reboot recommended to verify package does not return)",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Removing a provisioned Appx package requires explicit reinstall from Store/WinGet; local AppData state is reported separately.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Clipchamp.Clipchamp",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9P1J8S7CCWWT",
+      "wingetId": "9P1J8S7CCWWT"
+    },
+    {
+      "id": "appx.remove-feedback-hub",
+      "title": "Remove Feedback Hub (Microsoft.WindowsFeedbackHub)",
+      "category": "appx",
+      "kind": "appx",
+      "risk": "low",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None (reboot recommended to verify package does not return)",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Removing a provisioned Appx package requires explicit reinstall from Store/WinGet; local AppData state is reported separately.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Microsoft.WindowsFeedbackHub",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9NBLGGH4R32N",
+      "wingetId": "9NBLGGH4R32N"
+    },
+    {
+      "id": "appx.remove-office-hub",
+      "title": "Remove Microsoft 365 Copilot promotional hub (Microsoft.MicrosoftOfficeHub)",
+      "category": "appx",
+      "kind": "appx",
+      "risk": "low",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None (reboot recommended to verify package does not return)",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Removing a provisioned Appx package requires explicit reinstall from Store/WinGet; local AppData state is reported separately.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Microsoft.MicrosoftOfficeHub",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9WZDNCRD29V9",
+      "wingetId": "9WZDNCRD29V9"
+    },
+    {
+      "id": "appx.remove-devhome",
+      "title": "Remove Microsoft Dev Home (Microsoft.Windows.DevHome, deprecated)",
+      "category": "appx",
+      "kind": "appx",
+      "risk": "low",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22621,
+      "rebootRequirement": "None (reboot recommended to verify package does not return)",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Removing a provisioned Appx package requires explicit reinstall from Store/WinGet; local AppData state is reported separately.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Microsoft.Windows.DevHome",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9N8MHTPHNGZ8",
+      "wingetId": "9N8MHTPHNGZ8"
+    },
+    {
+      "id": "appx.remove-todos",
+      "title": "Remove Microsoft To Do (Microsoft.Todos)",
+      "category": "appx",
+      "kind": "appx",
+      "risk": "low",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None (reboot recommended to verify package does not return)",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Removing a provisioned Appx package requires explicit reinstall from Store/WinGet; local AppData state is reported separately.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Microsoft.Todos",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9NBLGGH5R558",
+      "wingetId": "9NBLGGH5R558"
+    },
+    {
+      "id": "appx.remove-quick-assist",
+      "title": "Remove Microsoft Quick Assist (MicrosoftCorporationII.QuickAssist)",
+      "category": "appx",
+      "kind": "appx",
+      "risk": "low",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None (reboot recommended to verify package does not return)",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Removing a provisioned Appx package requires explicit reinstall from Store/WinGet; local AppData state is reported separately.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "MicrosoftCorporationII.QuickAssist",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9P7BP5VNWKX5",
+      "wingetId": "9P7BP5VNWKX5"
+    },
+    {
+      "id": "appx.remove-teams-consumer",
+      "title": "Remove Microsoft Teams consumer app (MSTeams, opt-in)",
+      "category": "appx-optional",
+      "kind": "appx",
+      "risk": "low",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None (reboot recommended to verify package does not return)",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Removing a provisioned Appx package requires explicit reinstall from Store/WinGet; local AppData state is reported separately.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "MSTeams",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "XP8BT8DW290MPQ",
+      "wingetId": "XP8BT8DW290MPQ"
+    },
+    {
+      "id": "appx.remove-outlook-new",
+      "title": "Remove New Outlook for Windows web client (Microsoft.OutlookForWindows, opt-in)",
+      "category": "appx-optional",
+      "kind": "appx",
+      "risk": "low",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None (reboot recommended to verify package does not return)",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Removing a provisioned Appx package requires explicit reinstall from Store/WinGet; local AppData state is reported separately.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Microsoft.OutlookForWindows",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9NRX63209R7B",
+      "wingetId": "9NRX63209R7B"
+    },
+    {
+      "id": "appx.remove-bing-search",
+      "title": "Remove Microsoft Bing Search web provider (Microsoft.BingSearch, opt-in)",
+      "category": "appx-optional",
+      "kind": "appx",
+      "risk": "low",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None (reboot recommended to verify package does not return)",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Removing a provisioned Appx package requires explicit reinstall from Store/WinGet; local AppData state is reported separately.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Microsoft.BingSearch",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9NZBF4GT040C",
+      "wingetId": "9NZBF4GT040C"
+    },
+    {
+      "id": "appx.remove-widgets-webexperience",
+      "title": "Remove Windows Web Experience Pack / Widgets host (MicrosoftWindows.Client.WebExperience, opt-in)",
+      "category": "appx-optional",
+      "kind": "appx",
+      "risk": "medium",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Removes the Widgets WebView2 host package completely; reinstallable via Store/WinGet (9MSSGKG348SP). For a lighter reversible toggle, use privacy.disable-widgets-and-feeds instead.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "MicrosoftWindows.Client.WebExperience",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9MSSGKG348SP",
+      "wingetId": "9MSSGKG348SP"
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Jettison</AssemblyName>
+    <RootNamespace>Jettison.App</RootNamespace>
+    <StartupObject>Jettison.App.Program</StartupObject>
+    <Version>0.2.0</Version>
+    <Product>Jettison</Product>
+    <Description>Reversible Windows 11 Debloat &amp; Audit Tool</Description>
+
+    <!-- Single-file self-contained trimmed publishing defaults -->
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>partial</TrimMode>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <_SuppressWpfTrimError>true</_SuppressWpfTrimError>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Jettison.Core\Jettison.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Preserve WPF views, Fluent theme & COM interop assemblies from partial trimming -->
+    <TrimmerRootAssembly Include="Jettison" />
+    <TrimmerRootAssembly Include="Jettison.Core" />
+    <TrimmerRootAssembly Include="PresentationCore" />
+    <TrimmerRootAssembly Include="PresentationFramework" />
+    <TrimmerRootAssembly Include="PresentationFramework.Fluent" />
+    <TrimmerRootAssembly Include="WindowsBase" />
+  </ItemGroup>
+</Project>

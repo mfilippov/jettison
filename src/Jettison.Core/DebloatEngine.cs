@@ -1,0 +1,775 @@
+﻿using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Text.Json;
+using Microsoft.Win32;
+
+namespace Jettison.Core;
+
+public sealed class DebloatEngine
+{
+    public const string DefaultStateDir = @"C:\ProgramData\Jettison\runs";
+
+    public CatalogDocument Catalog { get; }
+    public ProfilesDocument Profiles { get; }
+    public string StateDir { get; }
+
+    public DebloatEngine(string? stateDir = null, string? catalogPath = null, string? profilesPath = null)
+    {
+        StateDir = string.IsNullOrWhiteSpace(stateDir) ? DefaultStateDir : stateDir;
+        Catalog = CatalogLoader.LoadCatalog(catalogPath);
+        Profiles = CatalogLoader.LoadProfiles(profilesPath);
+    }
+
+    public static OsInfo GetOsInfo()
+    {
+        using var cv = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion", writable: false)
+            ?? throw new InvalidOperationException("Cannot open CurrentVersion registry key.");
+
+        var productName = cv.GetValue("ProductName")?.ToString() ?? "";
+        var editionId = cv.GetValue("EditionID")?.ToString() ?? "";
+        var displayVersion = cv.GetValue("DisplayVersion")?.ToString() ?? "";
+        int.TryParse(cv.GetValue("CurrentBuild")?.ToString(), out int build);
+        int ubr = Convert.ToInt32(cv.GetValue("UBR") ?? 0);
+
+        using var id = WindowsIdentity.GetCurrent();
+        var principal = new WindowsPrincipal(id);
+
+        return new OsInfo
+        {
+            ProductName = productName,
+            EditionId = editionId,
+            DisplayVersion = displayVersion,
+            Build = build,
+            UBR = ubr,
+            BuildString = $"{build}.{ubr}",
+            Architecture = RuntimeInformation.OSArchitecture.ToString(),
+            User = id.Name,
+            IsElevated = principal.IsInRole(WindowsBuiltInRole.Administrator)
+        };
+    }
+
+    public List<CatalogItem> ResolveItems(
+        string? profileId = null,
+        IReadOnlyCollection<string>? categories = null,
+        IReadOnlyCollection<string>? itemIds = null)
+        => CatalogLoader.ResolveItems(Catalog.Items, Profiles.Profiles, profileId, categories, itemIds);
+
+    public ScanReport Scan(
+        string? profileId = null,
+        IReadOnlyCollection<string>? categories = null,
+        IReadOnlyCollection<string>? itemIds = null)
+    {
+        var os = GetOsInfo();
+        var items = ResolveItems(profileId, categories, itemIds);
+        var appxStates = QueryAppxForItems(items);
+        var results = items.Select(it => ScanItem(it, os, appxStates)).ToList();
+        int compliant = results.Count(r => r.Compliant);
+
+        return new ScanReport
+        {
+            Action = "Scan",
+            Profile = profileId,
+            Timestamp = DateTimeOffset.Now.ToString("o"),
+            OS = os,
+            TotalItems = results.Count,
+            CompliantItems = compliant,
+            PendingItems = results.Count - compliant,
+            Items = results
+        };
+    }
+
+    public PlanReport Plan(
+        string? profileId = null,
+        IReadOnlyCollection<string>? categories = null,
+        IReadOnlyCollection<string>? itemIds = null)
+    {
+        var os = GetOsInfo();
+        var items = ResolveItems(profileId, categories, itemIds);
+        var appxStates = QueryAppxForItems(items);
+        var planItems = new List<PlanItemResult>(items.Count);
+
+        foreach (var item in items)
+        {
+            var scan = ScanItem(item, os, appxStates);
+            var targets = new List<PlanTarget>();
+
+            if (item.Kind == "registry" && scan.Operations is not null)
+            {
+                foreach (var o in scan.Operations)
+                {
+                    targets.Add(new PlanTarget
+                    {
+                        ObjectType = "RegistryValue",
+                        Target = o.Path,
+                        Action = o.Compliant ? "NoOp (already compliant)" : $"Set {o.DesiredKind}={o.DesiredValue}"
+                    });
+                }
+            }
+            else if (item.Kind == "appx" && scan.AppxState is not null)
+            {
+                var a = scan.AppxState;
+                if (item.RemoveCurrentUser)
+                {
+                    targets.Add(new PlanTarget
+                    {
+                        ObjectType = "AppxPackage (CurrentUser)",
+                        Target = a.CurrentUserFullName ?? item.PackageName ?? "",
+                        Action = a.CurrentUserInstalled ? "Remove-AppxPackage" : "NoOp (not installed for current user)"
+                    });
+                }
+                if (item.RemoveProvisioned)
+                {
+                    targets.Add(new PlanTarget
+                    {
+                        ObjectType = "AppxProvisionedPackage (NewUsers)",
+                        Target = a.ProvisionedPackageName ?? item.PackageName ?? "",
+                        Action = a.ProvisionedInstalled ? "Remove-AppxProvisionedPackage -Online" : "NoOp (not provisioned)"
+                    });
+                }
+            }
+
+            planItems.Add(new PlanItemResult
+            {
+                Id = item.Id,
+                Title = item.Title,
+                Category = item.Category,
+                Risk = item.Risk,
+                Scope = item.Scope,
+                RequiresElevation = item.RequiresElevation,
+                SupportedEditions = item.SupportedEditions,
+                MinBuild = item.MinBuild,
+                Eligible = scan.Eligible,
+                EligibilityNotes = scan.EligibilityNotes,
+                WillChange = !scan.Compliant && scan.Eligible,
+                RebootRequirement = item.RebootRequirement,
+                RollbackMethod = item.RollbackMethod,
+                RollbackNotes = item.RollbackNotes,
+                Source = item.Source,
+                Targets = targets
+            });
+        }
+
+        return new PlanReport
+        {
+            Action = "Plan",
+            Profile = profileId,
+            Timestamp = DateTimeOffset.Now.ToString("o"),
+            OS = os,
+            TotalItems = planItems.Count,
+            WillChangeItems = planItems.Count(p => p.WillChange),
+            Items = planItems
+        };
+    }
+
+    public ApplyReport Apply(
+        string? profileId = null,
+        IReadOnlyCollection<string>? categories = null,
+        IReadOnlyCollection<string>? itemIds = null,
+        string? runId = null,
+        bool restartExplorer = false,
+        Action<string, int, int>? progress = null)
+    {
+        var os = GetOsInfo();
+        var items = ResolveItems(profileId, categories, itemIds);
+        if (items.Any(i => i.RequiresElevation) && !os.IsElevated)
+            throw new UnauthorizedAccessException("Selected items require an elevated Administrator session (HKLM policies or provisioned Appx).");
+
+        runId = string.IsNullOrWhiteSpace(runId) ? $"run-{DateTime.Now:yyyyMMdd-HHmmss}" : runId;
+        var runPath = Path.Combine(StateDir, runId);
+        var snapPath = Path.Combine(runPath, "snapshot.json");
+        bool existingSnap = File.Exists(snapPath);
+        Directory.CreateDirectory(runPath);
+
+        var appxBeforeAll = QueryAppxForItems(items);
+        var itemRecords = new List<AppliedItemRecord>(items.Count);
+        bool anyChanged = false;
+
+        for (int idx = 0; idx < items.Count; idx++)
+        {
+            var item = items[idx];
+            progress?.Invoke(item.Title, idx + 1, items.Count);
+
+            var (eligible, reasons) = CheckEligibility(item, os);
+            if (!eligible)
+            {
+                itemRecords.Add(new AppliedItemRecord
+                {
+                    Id = item.Id,
+                    Title = item.Title,
+                    Category = item.Category,
+                    Kind = item.Kind,
+                    Scope = item.Scope,
+                    Status = "SkippedIneligible",
+                    Reason = string.Join("; ", reasons)
+                });
+                continue;
+            }
+
+            if (item.Kind == "registry")
+            {
+                var opRecords = new List<AppliedRegistryOpRecord>();
+                bool itemChanged = false;
+
+                foreach (var op in item.Operations ?? [])
+                {
+                    var before = RegistryEngine.ReadState(op.Hive, op.SubKey, op.ValueName);
+                    var desiredSer = RegistryEngine.SerializeDesiredValue(op);
+                    bool already = RegistryEngine.ValuesEqual(before.ValueExists, before.Kind, before.ValueSerialized, true, op.ValueKind, desiredSer);
+
+                    if (already)
+                    {
+                        opRecords.Add(new AppliedRegistryOpRecord
+                        {
+                            Hive = op.Hive,
+                            SubKey = op.SubKey,
+                            FullPath = op.FullPath,
+                            ValueName = op.ValueName,
+                            Status = "AlreadyCompliant",
+                            Changed = false,
+                            KeyExistedBefore = before.KeyExists,
+                            ExistingAncestorSubKey = before.ExistingAncestorSubKey,
+                            ValueExistedBefore = before.ValueExists,
+                            OriginalKind = before.Kind,
+                            OriginalValue = before.ValueSerialized,
+                            AppliedKind = op.ValueKind,
+                            AppliedValue = desiredSer
+                        });
+                    }
+                    else
+                    {
+                        RegistryEngine.WriteValue(op.Hive, op.SubKey, op.ValueName, op.ValueKind, desiredSer);
+                        var after = RegistryEngine.ReadState(op.Hive, op.SubKey, op.ValueName);
+                        if (!RegistryEngine.ValuesEqual(after.ValueExists, after.Kind, after.ValueSerialized, true, op.ValueKind, desiredSer))
+                            throw new InvalidOperationException($"Verification failed after writing {op.FullPath}");
+
+                        itemChanged = true;
+                        anyChanged = true;
+                        opRecords.Add(new AppliedRegistryOpRecord
+                        {
+                            Hive = op.Hive,
+                            SubKey = op.SubKey,
+                            FullPath = op.FullPath,
+                            ValueName = op.ValueName,
+                            Status = "Applied",
+                            Changed = true,
+                            KeyExistedBefore = before.KeyExists,
+                            ExistingAncestorSubKey = before.ExistingAncestorSubKey,
+                            ValueExistedBefore = before.ValueExists,
+                            OriginalKind = before.Kind,
+                            OriginalValue = before.ValueSerialized,
+                            AppliedKind = after.Kind,
+                            AppliedValue = after.ValueSerialized
+                        });
+                    }
+                }
+
+                itemRecords.Add(new AppliedItemRecord
+                {
+                    Id = item.Id,
+                    Title = item.Title,
+                    Category = item.Category,
+                    Kind = "registry",
+                    Scope = item.Scope,
+                    Status = itemChanged ? "Applied" : "AlreadyCompliant",
+                    Changed = itemChanged,
+                    Operations = opRecords
+                });
+            }
+            else if (item.Kind == "appx" && !string.IsNullOrWhiteSpace(item.PackageName))
+            {
+                var before = appxBeforeAll.TryGetValue(item.PackageName, out var st)
+                    ? st
+                    : new AppxItemState { PackageName = item.PackageName };
+
+                bool needUser = item.RemoveCurrentUser && before.CurrentUserInstalled;
+                bool needProv = item.RemoveProvisioned && before.ProvisionedInstalled;
+
+                if (needUser || needProv)
+                {
+                    AppxEngine.RemovePackage(item.PackageName, needUser, needProv);
+                }
+
+                bool itemChanged = needUser || needProv;
+                if (itemChanged) anyChanged = true;
+
+                itemRecords.Add(new AppliedItemRecord
+                {
+                    Id = item.Id,
+                    Title = item.Title,
+                    Category = item.Category,
+                    Kind = "appx",
+                    Scope = item.Scope,
+                    PackageName = item.PackageName,
+                    StoreId = item.StoreId,
+                    WinGetId = item.WinGetId,
+                    Status = itemChanged ? "Applied" : "AlreadyCompliant",
+                    Changed = itemChanged,
+                    CurrentUserRemoved = needUser,
+                    ProvisionedRemoved = needProv,
+                    Before = before,
+                    After = before
+                });
+            }
+        }
+
+        // Batch-verify all touched Appx items in ONE PowerShell/DISM call instead of N separate calls
+        var appxRecords = itemRecords
+            .Where(r => r.Kind == "appx" && !string.IsNullOrWhiteSpace(r.PackageName) && r.Status != "SkippedIneligible")
+            .ToList();
+        if (appxRecords.Count > 0)
+        {
+            var knownPfns = appxRecords.ToDictionary(
+                r => r.PackageName!,
+                r => r.Before?.CurrentUserFamilyName,
+                StringComparer.OrdinalIgnoreCase);
+            var afterMap = AppxEngine.QueryBatch(appxRecords.Select(r => r.PackageName!), knownPfns);
+            var itemSpecMap = items.ToDictionary(i => i.Id, StringComparer.OrdinalIgnoreCase);
+
+            // Handle online Store background-update race (e.g. MSTeams stub finishing an update mid-batch):
+            // retry removal once for any package that reappeared before failing.
+            var raced = new List<AppliedItemRecord>();
+            foreach (var rec in appxRecords)
+            {
+                var spec = itemSpecMap[rec.Id];
+                var after = afterMap.TryGetValue(rec.PackageName!, out var aft)
+                    ? aft
+                    : new AppxItemState { PackageName = rec.PackageName! };
+                bool userLeft = spec.RemoveCurrentUser && after.CurrentUserInstalled;
+                bool provLeft = spec.RemoveProvisioned && after.ProvisionedInstalled;
+                if (userLeft || provLeft)
+                {
+                    AppxEngine.RemovePackage(rec.PackageName!, userLeft, provLeft);
+                    raced.Add(rec);
+                }
+                else
+                {
+                    rec.After = after;
+                }
+            }
+
+            if (raced.Count > 0)
+            {
+                var recheckMap = AppxEngine.QueryBatch(raced.Select(r => r.PackageName!), knownPfns);
+                foreach (var rec in raced)
+                {
+                    var spec = itemSpecMap[rec.Id];
+                    var after = recheckMap.TryGetValue(rec.PackageName!, out var aft)
+                        ? aft
+                        : new AppxItemState { PackageName = rec.PackageName! };
+                    rec.After = after;
+                    if (spec.RemoveCurrentUser && after.CurrentUserInstalled)
+                        throw new InvalidOperationException($"Failed to remove current-user Appx package {rec.PackageName}.");
+                    if (spec.RemoveProvisioned && after.ProvisionedInstalled)
+                        throw new InvalidOperationException($"Failed to remove provisioned Appx package {rec.PackageName}.");
+                }
+            }
+        }
+
+        var report = new ApplyReport
+        {
+            SchemaVersion = 1,
+            Action = "Apply",
+            Profile = profileId,
+            RunId = runId,
+            Timestamp = DateTimeOffset.Now.ToString("o"),
+            OS = os,
+            AnyChanged = anyChanged,
+            SnapshotPath = snapPath,
+            SnapshotAction = existingSnap ? "PreservedExisting" : "Created",
+            Items = itemRecords
+        };
+
+        if (!existingSnap)
+        {
+            File.WriteAllText(snapPath, JsonSerializer.Serialize(report, JettisonJsonContext.Default.ApplyReport));
+        }
+
+        if (restartExplorer && anyChanged)
+            RestartExplorerProcess();
+
+        return report;
+    }
+
+    public RollbackReport Rollback(
+        string? runId = null,
+        bool force = false,
+        bool dryRun = false,
+        bool restartExplorer = false,
+        IReadOnlyCollection<string>? itemIds = null,
+        IReadOnlyCollection<string>? categories = null)
+    {
+        var os = GetOsInfo();
+        var (resolvedRunId, snap) = LoadSnapshot(runId);
+
+        IEnumerable<AppliedItemRecord> selected = snap.Items;
+        if (itemIds is { Count: > 0 })
+        {
+            var idSet = new HashSet<string>(itemIds, StringComparer.OrdinalIgnoreCase);
+            selected = selected.Where(i => idSet.Contains(i.Id));
+        }
+        if (categories is { Count: > 0 })
+        {
+            var catSet = new HashSet<string>(categories, StringComparer.OrdinalIgnoreCase);
+            selected = selected.Where(i => catSet.Contains(i.Category));
+        }
+        var snapItems = selected.ToList();
+
+        if (!dryRun && snapItems.Any(r => r.Kind == "registry" && (r.Operations?.Any(o => o.Changed && o.Hive.Equals("HKLM", StringComparison.OrdinalIgnoreCase)) ?? false)) && !os.IsElevated)
+            throw new UnauthorizedAccessException("Rollback of HKLM entries requires an elevated Administrator session.");
+
+        // Batch-query live Appx states once
+        var appxItems = snapItems.Where(r => r.Kind == "appx" && !string.IsNullOrWhiteSpace(r.PackageName)).ToList();
+        var knownPfns = appxItems.ToDictionary(r => r.PackageName!, r => r.Before?.CurrentUserFamilyName, StringComparer.OrdinalIgnoreCase);
+        var liveAppx = AppxEngine.QueryBatch(appxItems.Select(r => r.PackageName!), knownPfns);
+
+        int conflictCount = 0;
+        var reversedResults = new List<RollbackItemResult>(snapItems.Count);
+
+        // Reverse order so shared parent keys created earlier are cleanly pruned once all child keys are removed.
+        for (int i = snapItems.Count - 1; i >= 0; i--)
+        {
+            var rec = snapItems[i];
+            if (rec.Kind == "registry")
+            {
+                var ops = rec.Operations ?? [];
+                var opResultsRev = new List<RollbackOpResult>(ops.Count);
+                bool itemHasConflict = false;
+                bool itemRestored = false;
+
+                for (int j = ops.Count - 1; j >= 0; j--)
+                {
+                    var op = ops[j];
+                    if (!op.Changed)
+                    {
+                        opResultsRev.Add(new RollbackOpResult { FullPath = op.FullPath, Status = "SkippedUnchanged" });
+                        continue;
+                    }
+
+                    var live = RegistryEngine.ReadState(op.Hive, op.SubKey, op.ValueName);
+                    bool matchesApplied = RegistryEngine.ValuesEqual(live.ValueExists, live.Kind, live.ValueSerialized, true, op.AppliedKind, op.AppliedValue);
+                    bool matchesOriginal = RegistryEngine.ValuesEqual(live.ValueExists, live.Kind, live.ValueSerialized, op.ValueExistedBefore, op.OriginalKind, op.OriginalValue);
+
+                    if (matchesOriginal && !matchesApplied)
+                    {
+                        var deleted = new List<string>();
+                        if (!dryRun && !op.KeyExistedBefore && live.KeyExists)
+                            deleted = RegistryEngine.RemoveValueAndPruneEmptyKeys(op.Hive, op.SubKey, op.ValueName, true, op.ExistingAncestorSubKey);
+
+                        opResultsRev.Add(new RollbackOpResult
+                        {
+                            FullPath = op.FullPath,
+                            Status = "AlreadyRestored",
+                            DeletedEmptyKey = deleted.Count > 0,
+                            DeletedKeys = deleted
+                        });
+                        continue;
+                    }
+
+                    if (!matchesApplied && !force)
+                    {
+                        itemHasConflict = true;
+                        conflictCount++;
+                        opResultsRev.Add(new RollbackOpResult
+                        {
+                            FullPath = op.FullPath,
+                            Status = "Conflict",
+                            ExpectedKind = op.AppliedKind,
+                            ExpectedValue = op.AppliedValue,
+                            ActualExists = live.ValueExists,
+                            ActualKind = live.Kind,
+                            ActualValue = live.ValueSerialized,
+                            Message = "Value was modified externally after Apply; refusing to overwrite without -Force."
+                        });
+                        continue;
+                    }
+
+                    bool overridden = !matchesApplied && force;
+                    if (dryRun)
+                    {
+                        itemRestored = true;
+                        opResultsRev.Add(new RollbackOpResult
+                        {
+                            FullPath = op.FullPath,
+                            Status = overridden ? "WillRestoreForced" : "WillRestore",
+                            ConflictOverridden = overridden,
+                            RestoredExisted = op.ValueExistedBefore,
+                            RestoredKind = op.OriginalKind,
+                            RestoredValue = op.OriginalValue
+                        });
+                        continue;
+                    }
+
+                    var deletedKeys = new List<string>();
+                    if (op.ValueExistedBefore)
+                        RegistryEngine.WriteValue(op.Hive, op.SubKey, op.ValueName, op.OriginalKind, op.OriginalValue);
+                    else
+                        deletedKeys = RegistryEngine.RemoveValueAndPruneEmptyKeys(op.Hive, op.SubKey, op.ValueName, !op.KeyExistedBefore, op.ExistingAncestorSubKey);
+
+                    var after = RegistryEngine.ReadState(op.Hive, op.SubKey, op.ValueName);
+                    if (!RegistryEngine.ValuesEqual(after.ValueExists, after.Kind, after.ValueSerialized, op.ValueExistedBefore, op.OriginalKind, op.OriginalValue))
+                        throw new InvalidOperationException($"Rollback verification failed for {op.FullPath}");
+
+                    itemRestored = true;
+                    opResultsRev.Add(new RollbackOpResult
+                    {
+                        FullPath = op.FullPath,
+                        Status = overridden ? "RestoredForced" : "Restored",
+                        ConflictOverridden = overridden,
+                        RestoredExisted = op.ValueExistedBefore,
+                        RestoredKind = op.OriginalKind,
+                        RestoredValue = op.OriginalValue,
+                        DeletedEmptyKey = deletedKeys.Count > 0,
+                        DeletedKeys = deletedKeys
+                    });
+                }
+
+                opResultsRev.Reverse();
+                string itemStatus = itemHasConflict
+                    ? "Conflict"
+                    : itemRestored ? (dryRun ? "WillRestore" : "Restored") : "AlreadyRestored";
+
+                reversedResults.Add(new RollbackItemResult
+                {
+                    Id = rec.Id,
+                    Title = rec.Title,
+                    Category = rec.Category,
+                    Kind = "registry",
+                    Status = itemStatus,
+                    Operations = opResultsRev
+                });
+            }
+            else if (rec.Kind == "appx")
+            {
+                if (!rec.Changed)
+                {
+                    reversedResults.Add(new RollbackItemResult
+                    {
+                        Id = rec.Id,
+                        Title = rec.Title,
+                        Category = rec.Category,
+                        Kind = "appx",
+                        Status = "SkippedUnchanged"
+                    });
+                }
+                else
+                {
+                    var live = rec.PackageName is not null && liveAppx.TryGetValue(rec.PackageName, out var l)
+                        ? l
+                        : new AppxItemState { PackageName = rec.PackageName ?? "" };
+
+                    reversedResults.Add(new RollbackItemResult
+                    {
+                        Id = rec.Id,
+                        Title = rec.Title,
+                        Category = rec.Category,
+                        Kind = "appx",
+                        PackageName = rec.PackageName,
+                        Status = live.CurrentUserInstalled ? "Reinstalled" : "ReinstallRequired",
+                        RollbackMethod = "ReinstallRequired",
+                        CurrentUserRemoved = rec.CurrentUserRemoved,
+                        ProvisionedRemoved = rec.ProvisionedRemoved,
+                        CurrentUserInstalledNow = live.CurrentUserInstalled,
+                        ProvisionedInstalledNow = live.ProvisionedInstalled,
+                        StagedForOfflineRegister = live.StagedForAllUsers,
+                        StoreId = rec.StoreId,
+                        WinGetId = rec.WinGetId,
+                        ReinstallCommand = !string.IsNullOrWhiteSpace(rec.WinGetId)
+                            ? $"winget install --id {rec.WinGetId} --source msstore --accept-package-agreements --accept-source-agreements"
+                            : null,
+                        AppDataPath = live.AppDataPath,
+                        AppDataExistedBefore = rec.Before?.AppDataExists ?? false,
+                        AppDataExistsNow = live.AppDataExists,
+                        Note = "Removed Appx/provisioned package requires explicit reinstall from Store/WinGet; local AppData state is reported separately."
+                    });
+                }
+            }
+        }
+
+        reversedResults.Reverse();
+
+        if (!dryRun && restartExplorer && reversedResults.Any(r => r.Status is "Restored" or "RestoredForced"))
+            RestartExplorerProcess();
+
+        return new RollbackReport
+        {
+            Action = "Rollback",
+            RunId = resolvedRunId,
+            DryRun = dryRun,
+            Force = force,
+            Timestamp = DateTimeOffset.Now.ToString("o"),
+            OS = os,
+            ConflictCount = conflictCount,
+            Items = reversedResults
+        };
+    }
+
+    public List<RunSummary> ListRuns()
+    {
+        var list = new List<RunSummary>();
+        if (!Directory.Exists(StateDir)) return list;
+
+        foreach (var dir in new DirectoryInfo(StateDir).GetDirectories().OrderByDescending(d => d.LastWriteTimeUtc))
+        {
+            var snapPath = Path.Combine(dir.FullName, "snapshot.json");
+            if (!File.Exists(snapPath)) continue;
+            try
+            {
+                var snap = JsonSerializer.Deserialize(File.ReadAllText(snapPath), JettisonJsonContext.Default.ApplyReport);
+                if (snap is null) continue;
+                list.Add(new RunSummary
+                {
+                    RunId = snap.RunId,
+                    Timestamp = snap.Timestamp,
+                    Profile = snap.Profile,
+                    BuildString = snap.OS.BuildString,
+                    TotalItems = snap.Items.Count,
+                    ChangedItems = snap.Items.Count(i => i.Changed),
+                    SnapshotPath = snapPath
+                });
+            }
+            catch
+            {
+                // Ignore corrupted/incomplete run folders
+            }
+        }
+        return list;
+    }
+
+    public (string RunId, ApplyReport Snapshot) LoadSnapshot(string? runId = null)
+    {
+        if (string.IsNullOrWhiteSpace(runId))
+        {
+            var latest = ListRuns().FirstOrDefault()
+                ?? throw new FileNotFoundException($"No saved runs found in {StateDir}.");
+            runId = latest.RunId;
+        }
+        var snapPath = Path.Combine(StateDir, runId, "snapshot.json");
+        if (!File.Exists(snapPath))
+            throw new FileNotFoundException($"Snapshot not found: {snapPath}");
+
+        var snap = JsonSerializer.Deserialize(File.ReadAllText(snapPath), JettisonJsonContext.Default.ApplyReport)
+            ?? throw new InvalidOperationException($"Failed to parse snapshot: {snapPath}");
+        return (runId, snap);
+    }
+
+    public static void RestartExplorerProcess()
+    {
+        foreach (var p in Process.GetProcessesByName("explorer"))
+        {
+            try { p.Kill(); } catch { }
+        }
+        Thread.Sleep(1500);
+        if (Process.GetProcessesByName("explorer").Length == 0)
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = true });
+        }
+    }
+
+    public static string SerializeJson(ScanReport r) => JsonSerializer.Serialize(r, JettisonJsonContext.Default.ScanReport);
+    public static string SerializeJson(PlanReport r) => JsonSerializer.Serialize(r, JettisonJsonContext.Default.PlanReport);
+    public static string SerializeJson(ApplyReport r) => JsonSerializer.Serialize(r, JettisonJsonContext.Default.ApplyReport);
+    public static string SerializeJson(RollbackReport r) => JsonSerializer.Serialize(r, JettisonJsonContext.Default.RollbackReport);
+    public static string SerializeJson(List<RunSummary> r) => JsonSerializer.Serialize(r, JettisonJsonContext.Default.ListRunSummary);
+
+    private static Dictionary<string, AppxItemState> QueryAppxForItems(IEnumerable<CatalogItem> items)
+    {
+        var pkgs = items
+            .Where(i => i.Kind == "appx" && !string.IsNullOrWhiteSpace(i.PackageName))
+            .Select(i => i.PackageName!)
+            .ToList();
+        return pkgs.Count == 0 ? new Dictionary<string, AppxItemState>(StringComparer.OrdinalIgnoreCase) : AppxEngine.QueryBatch(pkgs);
+    }
+
+    private static (bool Eligible, List<string> Reasons) CheckEligibility(CatalogItem item, OsInfo os)
+    {
+        var reasons = new List<string>();
+        if (os.Build < item.MinBuild)
+            reasons.Add($"Build {os.Build} < minBuild {item.MinBuild}");
+        if (item.Architectures.Count > 0 && !item.Architectures.Contains(os.Architecture, StringComparer.OrdinalIgnoreCase))
+            reasons.Add($"Architecture {os.Architecture} not in [{string.Join(", ", item.Architectures)}]");
+        if (item.SupportedEditions.Count > 0 &&
+            !item.SupportedEditions.Contains("All", StringComparer.OrdinalIgnoreCase) &&
+            !item.SupportedEditions.Contains(os.EditionId, StringComparer.OrdinalIgnoreCase))
+            reasons.Add($"Edition {os.EditionId} not in [{string.Join(", ", item.SupportedEditions)}]");
+        return (reasons.Count == 0, reasons);
+    }
+
+    private static ItemScanResult ScanItem(CatalogItem item, OsInfo os, IReadOnlyDictionary<string, AppxItemState> appxStates)
+    {
+        var (eligible, reasons) = CheckEligibility(item, os);
+
+        if (item.Kind == "registry")
+        {
+            var ops = new List<RegistryOpScanResult>();
+            bool allCompliant = true;
+            foreach (var op in item.Operations ?? [])
+            {
+                var cur = RegistryEngine.ReadState(op.Hive, op.SubKey, op.ValueName);
+                var desiredSer = RegistryEngine.SerializeDesiredValue(op);
+                bool ok = RegistryEngine.ValuesEqual(cur.ValueExists, cur.Kind, cur.ValueSerialized, true, op.ValueKind, desiredSer);
+                if (!ok) allCompliant = false;
+                ops.Add(new RegistryOpScanResult
+                {
+                    Path = op.FullPath,
+                    KeyExists = cur.KeyExists,
+                    ValueExists = cur.ValueExists,
+                    CurrentKind = cur.Kind,
+                    CurrentValue = cur.ValueSerialized,
+                    DesiredKind = op.ValueKind,
+                    DesiredValue = desiredSer,
+                    Compliant = ok
+                });
+            }
+
+            return new ItemScanResult
+            {
+                Id = item.Id,
+                Title = item.Title,
+                Category = item.Category,
+                Kind = item.Kind,
+                Risk = item.Risk,
+                Scope = item.Scope,
+                RequiresElevation = item.RequiresElevation,
+                Eligible = eligible,
+                EligibilityNotes = reasons,
+                Compliant = allCompliant,
+                RebootRequirement = item.RebootRequirement,
+                RollbackMethod = item.RollbackMethod,
+                RollbackNotes = item.RollbackNotes,
+                Source = item.Source,
+                Operations = ops
+            };
+        }
+
+        if (item.Kind == "appx" && !string.IsNullOrWhiteSpace(item.PackageName))
+        {
+            var st = appxStates.TryGetValue(item.PackageName, out var s)
+                ? s
+                : new AppxItemState { PackageName = item.PackageName };
+            bool userOk = !item.RemoveCurrentUser || !st.CurrentUserInstalled;
+            bool provOk = !item.RemoveProvisioned || !st.ProvisionedInstalled;
+
+            return new ItemScanResult
+            {
+                Id = item.Id,
+                Title = item.Title,
+                Category = item.Category,
+                Kind = item.Kind,
+                Risk = item.Risk,
+                Scope = item.Scope,
+                RequiresElevation = item.RequiresElevation,
+                Eligible = eligible,
+                EligibilityNotes = reasons,
+                Compliant = userOk && provOk,
+                RebootRequirement = item.RebootRequirement,
+                RollbackMethod = item.RollbackMethod,
+                RollbackNotes = item.RollbackNotes,
+                Source = item.Source,
+                AppxState = st
+            };
+        }
+
+        throw new NotSupportedException($"Unsupported catalog item kind: {item.Kind}");
+    }
+}

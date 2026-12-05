@@ -1,0 +1,64 @@
+﻿using System.Windows;
+using System.Windows.Media;
+using Jettison.Core;
+
+namespace Jettison.App;
+
+public sealed class PlanDialogRow
+{
+    public string Header { get; init; } = "";
+    public string Meta { get; init; } = "";
+    public string TargetsText { get; init; } = "";
+    public string BadgeText { get; init; } = "";
+    public Brush BadgeBrush { get; init; } = Brushes.Gray;
+}
+
+public partial class PlanDialog : Window
+{
+    public string SelectedRunId => RunIdBox.Text.Trim();
+    public bool RestartExplorer => RestartExplorerCheck.IsChecked == true;
+
+    public PlanDialog(PlanReport plan)
+    {
+        InitializeComponent();
+
+        RunIdBox.Text = $"run-{DateTime.Now:yyyyMMdd-HHmmss}";
+        int willChange = plan.WillChangeItems;
+        int appxChanges = plan.Items.Count(i => i.WillChange && i.RollbackMethod == "ReinstallRequired");
+        int regChanges = willChange - appxChanges;
+
+        SummaryText.Text =
+            $"Selected {plan.TotalItems} item(s): {willChange} will change ({regChanges} snapshot-reversible registry, {appxChanges} Appx removals), {plan.TotalItems - willChange} already compliant or ineligible.";
+
+        RollbackNotice.Text =
+            "A full pre-apply registry snapshot will be saved under C:\\ProgramData\\Jettison\\runs\\<RunId>\\snapshot.json. Registry tweaks support conflict-aware rollback; removed Appx packages require reinstallation from Microsoft Store / WinGet.";
+
+        var rows = plan.Items.Select(p => new PlanDialogRow
+        {
+            Header = $"[{p.Category.ToUpperInvariant()}] {p.Title} ({p.Id})",
+            Meta = $"Scope: {p.Scope}  |  Reboot: {p.RebootRequirement}  |  Rollback: {p.RollbackMethod}",
+            TargetsText = string.Join(Environment.NewLine, p.Targets.Select(t => $"  • [{t.ObjectType}] {t.Target}  =>  {t.Action}")),
+            BadgeText = !p.Eligible ? "Ineligible" : p.WillChange ? "Will Change" : "No-Op",
+            BadgeBrush = !p.Eligible
+                ? new SolidColorBrush(Color.FromRgb(110, 110, 110))
+                : p.WillChange
+                    ? (p.RollbackMethod == "ReinstallRequired"
+                        ? new SolidColorBrush(Color.FromRgb(157, 93, 0))
+                        : new SolidColorBrush(Color.FromRgb(0, 103, 192)))
+                    : new SolidColorBrush(Color.FromRgb(16, 124, 16))
+        }).ToList();
+
+        PlanList.ItemsSource = rows;
+        ConfirmButton.IsEnabled = willChange > 0;
+    }
+
+    private void ConfirmButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(RunIdBox.Text))
+        {
+            MessageBox.Show(this, "Please specify a Run ID for the snapshot.", "Jettison", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        DialogResult = true;
+    }
+}

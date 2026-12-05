@@ -1,0 +1,15 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsTrimmable>true</IsTrimmable>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\debloat\catalog.json" LogicalName="Jettison.Core.catalog.json" />
+    <EmbeddedResource Include="..\..\debloat\profiles.json" LogicalName="Jettison.Core.profiles.json" />
+    <EmbeddedResource Include="..\..\debloat\THIRD-PARTY-NOTICES.md" LogicalName="Jettison.Core.THIRD-PARTY-NOTICES.md" />
+  </ItemGroup>
+</Project>

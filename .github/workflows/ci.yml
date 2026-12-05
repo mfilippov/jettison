@@ -1,0 +1,62 @@
+name: Build & Test Jettison
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Run unit tests (Jettison.Tests)
+        shell: pwsh
+        run: dotnet test .\Jettison.sln -c Release --verbosity normal
+
+      - name: Publish & package win-arm64 and win-x64 single-file binaries
+        shell: powershell
+        run: |
+          .\build-app.ps1 -Rid all -SkipTests -PackageRelease
+
+      - name: Verify SHA-256 checksums
+        shell: pwsh
+        run: |
+          Get-Content .\dist\SHA256SUMS.txt
+          Get-Content .\dist\release-v*\SHA256SUMS.txt
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: jettison-windows-binaries
+          path: |
+            dist/win-arm64/Jettison.exe
+            dist/win-x64/Jettison.exe
+            dist/SHA256SUMS.txt
+            dist/release-v*/Jettison-v*-win-arm64.zip
+            dist/release-v*/Jettison-v*-win-x64.zip
+            dist/release-v*/SHA256SUMS.txt
+
+      - name: Create GitHub Release (on v* tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/release-v*/Jettison-v*-win-arm64.zip
+            dist/release-v*/Jettison-v*-win-x64.zip
+            dist/release-v*/SHA256SUMS.txt
