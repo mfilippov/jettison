@@ -21,17 +21,19 @@ public partial class PlanDialog : Window
     public PlanDialog(PlanReport plan)
     {
         InitializeComponent();
+        WindowBackdropHelper.ApplyWin11Chrome(this);
 
         RunIdBox.Text = $"run-{DateTime.Now:yyyyMMdd-HHmmss}";
         int willChange = plan.WillChangeItems;
         int appxChanges = plan.Items.Count(i => i.WillChange && i.RollbackMethod == "ReinstallRequired");
-        int regChanges = willChange - appxChanges;
+        int taskChanges = plan.Items.Count(i => i.WillChange && i.RollbackMethod == "RestoreTaskState");
+        int regChanges = willChange - appxChanges - taskChanges;
 
         SummaryText.Text =
-            $"Selected {plan.TotalItems} item(s): {willChange} will change ({regChanges} snapshot-reversible registry, {appxChanges} Appx removals), {plan.TotalItems - willChange} already compliant or ineligible.";
+            $"Selected {plan.TotalItems} item(s): {willChange} will change ({regChanges} registry, {taskChanges} scheduled-task, {appxChanges} Appx removals), {plan.TotalItems - willChange} already compliant or ineligible.";
 
         RollbackNotice.Text =
-            "A full pre-apply registry snapshot will be saved under C:\\ProgramData\\Jettison\\runs\\<RunId>\\snapshot.json. Registry tweaks support conflict-aware rollback; removed Appx packages require reinstallation from Microsoft Store / WinGet.";
+            "A full pre-apply snapshot will be saved under C:\\ProgramData\\Jettison\\runs\\<RunId>\\snapshot.json. Registry and scheduled-task tweaks support conflict-aware rollback; removed Appx packages can be reinstalled via Microsoft Store / WinGet.";
 
         var rows = plan.Items.Select(p => new PlanDialogRow
         {

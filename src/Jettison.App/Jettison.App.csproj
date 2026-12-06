@@ -8,9 +8,10 @@
     <AssemblyName>Jettison</AssemblyName>
     <RootNamespace>Jettison.App</RootNamespace>
     <StartupObject>Jettison.App.Program</StartupObject>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <Product>Jettison</Product>
     <Description>Reversible Windows 11 Debloat &amp; Audit Tool</Description>
+    <ApplicationIcon>Assets\Jettison.ico</ApplicationIcon>
 
     <!-- Single-file self-contained trimmed publishing defaults -->
     <PublishSingleFile>true</PublishSingleFile>
@@ -27,6 +28,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Jettison.Core\Jettison.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\Jettison.ico" />
+    <Resource Include="Assets\Jettison.png" />
   </ItemGroup>
 
   <ItemGroup>

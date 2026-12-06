@@ -302,6 +302,73 @@
       ]
     },
     {
+      "id": "ui.disable-startup-delay",
+      "title": "Disable artificial startup delay for logon desktop applications",
+      "category": "ui",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "SignOutOrReboot",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Deletes Startupdelayinmsec/WaitForIdleState (and empty Serialize key if created) or restores prior values with conflict detection.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Startup_Delay.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize",
+          "valueName": "Startupdelayinmsec",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize",
+          "valueName": "WaitForIdleState",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        }
+      ]
+    },
+    {
+      "id": "ui.disable-sticky-keys-shortcut",
+      "title": "Disable Sticky Keys 5x Shift popup shortcut",
+      "category": "ui",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "SignOutOrReboot",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores exact pre-apply StickyKeys Flags string value (typically 510) with conflict detection.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Sticky_Keys_Shortcut.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Control Panel\\Accessibility\\StickyKeys",
+          "valueName": "Flags",
+          "valueKind": "String",
+          "desiredValue": "506"
+        }
+      ]
+    },
+    {
       "id": "privacy.disable-advertising-and-tracking",
       "title": "Disable Advertising ID, Tailored Experiences, Start app tracking, Activity History & Feedback prompts",
       "category": "privacy",
@@ -789,6 +856,184 @@
       ]
     },
     {
+      "id": "privacy.disable-notepad-ai",
+      "title": "Disable AI / Copilot features in Windows Notepad via policy (24H2+)",
+      "category": "privacy",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 26100,
+      "rebootRequirement": "None (restart Notepad to apply)",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Deletes HKLM\\SOFTWARE\\Policies\\WindowsNotepad\\DisableAIFeatures (and empty policy key if created) or restores prior value.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Notepad_AI_Features.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\WindowsNotepad",
+          "valueName": "DisableAIFeatures",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
+      "id": "privacy.disable-paint-ai",
+      "title": "Disable Cocreator and generative AI features in Microsoft Paint via policy (24H2+)",
+      "category": "privacy",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 26100,
+      "rebootRequirement": "None (restart Paint to apply)",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Deletes created Paint AI policy values and empty Paint policy key (or restores prior values) with conflict detection.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Paint_AI_Features.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Paint",
+          "valueName": "DisableCocreator",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Paint",
+          "valueName": "DisableGenerativeFill",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Paint",
+          "valueName": "DisableImageCreator",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Paint",
+          "valueName": "DisableGenerativeErase",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Paint",
+          "valueName": "DisableRemoveBackground",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
+      "id": "privacy.disable-settings-home",
+      "title": "Hide promotional Home page in Windows Settings via policy",
+      "category": "privacy",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22621,
+      "rebootRequirement": "None (reopen Settings to apply)",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores exact pre-apply SettingsPageVisibility string value (or deletes if absent) with conflict detection.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Settings_Home.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer",
+          "valueName": "SettingsPageVisibility",
+          "valueKind": "String",
+          "desiredValue": "hide:home"
+        }
+      ]
+    },
+    {
+      "id": "privacy.disable-delivery-optimization-p2p",
+      "title": "Disable Delivery Optimization P2P update sharing via Group Policy (HTTP-only updates)",
+      "category": "privacy",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Deletes HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization\\DODownloadMode (or restores prior value); Windows Update continues normally over HTTP.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization",
+          "valueName": "DODownloadMode",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        }
+      ]
+    },
+    {
+      "id": "privacy.prevent-auto-reboot",
+      "title": "Prevent automatic Windows Update reboots while a user is signed in",
+      "category": "privacy",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Deletes NoAutoRebootWithLoggedOnUsers (and empty WindowsUpdate\\AU policy keys if created) or restores prior value; updates still download and install normally.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Prevent_Auto_Reboot.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU",
+          "valueName": "NoAutoRebootWithLoggedOnUsers",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
       "id": "edge.disable-ads-and-suggestions",
       "title": "Disable Microsoft Edge NTP news feed, shopping assistant, rewards, recommendations & desktop shortcut",
       "category": "edge",
@@ -1128,6 +1373,86 @@
       ]
     },
     {
+      "id": "tasks.disable-telemetry-ceip",
+      "title": "Disable Windows telemetry, Compatibility Appraiser (CompatTelRunner), CEIP & WER scheduled tasks",
+      "category": "tasks",
+      "kind": "scheduled-task",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreScheduledTaskSnapshot",
+      "rollbackNotes": "Re-enables every scheduled task that was enabled before Apply; external re-enabling is detected as Conflict unless --force is passed.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "taskOperations": [
+        { "taskPath": "\\Microsoft\\Windows\\Application Experience\\", "taskName": "Microsoft Compatibility Appraiser", "desiredState": "Disabled" },
+        { "taskPath": "\\Microsoft\\Windows\\Application Experience\\", "taskName": "Microsoft Compatibility Appraiser Exp", "desiredState": "Disabled" },
+        { "taskPath": "\\Microsoft\\Windows\\Application Experience\\", "taskName": "MareBackup", "desiredState": "Disabled" },
+        { "taskPath": "\\Microsoft\\Windows\\Application Experience\\", "taskName": "StartupAppTask", "desiredState": "Disabled" },
+        { "taskPath": "\\Microsoft\\Windows\\Customer Experience Improvement Program\\", "taskName": "Consolidator", "desiredState": "Disabled" },
+        { "taskPath": "\\Microsoft\\Windows\\Customer Experience Improvement Program\\", "taskName": "UsbCeip", "desiredState": "Disabled" },
+        { "taskPath": "\\Microsoft\\Windows\\DiskDiagnostic\\", "taskName": "Microsoft-Windows-DiskDiagnosticDataCollector", "desiredState": "Disabled" },
+        { "taskPath": "\\Microsoft\\Windows\\Windows Error Reporting\\", "taskName": "QueueReporting", "desiredState": "Disabled" }
+      ]
+    },
+    {
+      "id": "tasks.disable-maps-updates",
+      "title": "Disable offline Maps update and toast notification scheduled tasks",
+      "category": "tasks",
+      "kind": "scheduled-task",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreScheduledTaskSnapshot",
+      "rollbackNotes": "Re-enables MapsToastTask and MapsUpdateTask if they were enabled before Apply with conflict detection.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "taskOperations": [
+        { "taskPath": "\\Microsoft\\Windows\\Maps\\", "taskName": "MapsToastTask", "desiredState": "Disabled" },
+        { "taskPath": "\\Microsoft\\Windows\\Maps\\", "taskName": "MapsUpdateTask", "desiredState": "Disabled" }
+      ]
+    },
+    {
+      "id": "tasks.disable-edge-update-tasks",
+      "title": "Disable Microsoft Edge Update background scheduled tasks (stops MicrosoftEdgeUpdate.exe)",
+      "category": "tasks",
+      "kind": "scheduled-task",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreScheduledTaskSnapshot",
+      "rollbackNotes": "Re-enables all matched MicrosoftEdgeUpdateTaskMachine* scheduled tasks with conflict detection; Edge can still update manually via About Edge.",
+      "source": {
+        "repo": "ChrisTitusTech/winutil",
+        "commit": "70c23c80641d7370532af2f619b2842658600842",
+        "path": "config/tweaks.json",
+        "license": "MIT"
+      },
+      "taskOperations": [
+        { "taskPath": "\\", "taskName": "MicrosoftEdgeUpdateTaskMachine*", "desiredState": "Disabled" }
+      ]
+    },
+    {
       "id": "system.disable-game-dvr",
       "title": "Disable background Game DVR capture (opt-in)",
       "category": "system",
@@ -1265,6 +1590,103 @@
           "valueName": "AllowCrossDeviceClipboard",
           "valueKind": "DWord",
           "desiredValue": 0
+        }
+      ]
+    },
+    {
+      "id": "system.manual-ai-fabric-service",
+      "title": "Switch Windows AI Fabric Service (WSAIFabricSvc) from Automatic to Manual (24H2+/26H2)",
+      "category": "system",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 26100,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores WSAIFabricSvc Start type back to its exact pre-apply value (typically 2=Automatic) with conflict detection.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_AI_Service_Auto_Start.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\WSAIFabricSvc",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 3
+        }
+      ]
+    },
+    {
+      "id": "system.manual-maps-and-inventory-services",
+      "title": "Switch Offline Maps (MapsBroker) and App Inventory (InventorySvc) services to Manual",
+      "category": "system",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores MapsBroker and InventorySvc Start types back to pre-apply values (typically 2=Automatic) with conflict detection.",
+      "source": {
+        "repo": "ChrisTitusTech/winutil",
+        "commit": "70c23c80641d7370532af2f619b2842658600842",
+        "path": "config/tweaks.json",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\MapsBroker",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 3
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\InventorySvc",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 3
+        }
+      ]
+    },
+    {
+      "id": "system.disable-sysmain",
+      "title": "Disable SysMain (Superfetch) prefetcher service (opt-in; reduces background RAM/SSD activity)",
+      "category": "system",
+      "kind": "registry",
+      "risk": "medium",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores SysMain Start type back to its exact pre-apply value (typically 2=Automatic) with conflict detection.",
+      "source": {
+        "repo": "ChrisTitusTech/winutil",
+        "commit": "70c23c80641d7370532af2f619b2842658600842",
+        "path": "config/tweaks.json",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\SysMain",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
         }
       ]
     },
@@ -1605,6 +2027,162 @@
       "removeProvisioned": true,
       "storeId": "9MSSGKG348SP",
       "wingetId": "9MSSGKG348SP"
+    },
+    {
+      "id": "appx.remove-phone-link",
+      "title": "Remove Phone Link mobile companion app (Microsoft.YourPhone, opt-in)",
+      "category": "appx-optional",
+      "kind": "appx",
+      "risk": "low",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None (reboot recommended to verify package does not return)",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Reinstallable via Microsoft Store / WinGet (9NMPJ99VJBWV); local AppData state is reported separately.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Microsoft.YourPhone",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9NMPJ99VJBWV",
+      "wingetId": "9NMPJ99VJBWV"
+    },
+    {
+      "id": "appx.remove-cross-device",
+      "title": "Remove Cross Device Experience Host (MicrosoftWindows.CrossDevice, opt-in)",
+      "category": "appx-optional",
+      "kind": "appx",
+      "risk": "low",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22621,
+      "rebootRequirement": "None (reboot recommended to verify package does not return)",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Reinstallable via Microsoft Store / WinGet (9NTXGKQ8P7N0); local AppData state is reported separately.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "MicrosoftWindows.CrossDevice",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9NTXGKQ8P7N0",
+      "wingetId": "9NTXGKQ8P7N0"
+    },
+    {
+      "id": "appx.remove-xbox-gamebar",
+      "title": "Remove Xbox Game Bar overlay (Microsoft.XboxGamingOverlay, opt-in non-gaming PCs)",
+      "category": "appx-xbox",
+      "kind": "appx",
+      "risk": "medium",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Do not remove if you use Xbox Game Bar or Game Pass. Reinstallable via Microsoft Store / WinGet (9NZKPSTSNW4P).",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Microsoft.XboxGamingOverlay",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9NZKPSTSNW4P",
+      "wingetId": "9NZKPSTSNW4P"
+    },
+    {
+      "id": "appx.remove-xbox-tcui",
+      "title": "Remove Xbox Live In-Game Experience (Microsoft.Xbox.TCUI, opt-in non-gaming PCs)",
+      "category": "appx-xbox",
+      "kind": "appx",
+      "risk": "medium",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Do not remove if you play Xbox / Microsoft Store games. Restored via Gaming Services / Xbox App from Store (9MWPM2CQNLHN).",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Microsoft.Xbox.TCUI",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9MWPM2CQNLHN",
+      "wingetId": "9MWPM2CQNLHN"
+    },
+    {
+      "id": "appx.remove-xbox-speech",
+      "title": "Remove Xbox Game Speech Window (Microsoft.XboxSpeechToTextOverlay, opt-in non-gaming PCs)",
+      "category": "appx-xbox",
+      "kind": "appx",
+      "risk": "medium",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Do not remove if you use Xbox accessibility/game overlays. Restored via Gaming Services / Xbox App from Store (9MWPM2CQNLHN).",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Microsoft.XboxSpeechToTextOverlay",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9MWPM2CQNLHN",
+      "wingetId": "9MWPM2CQNLHN"
+    },
+    {
+      "id": "appx.remove-xbox-identity",
+      "title": "Remove Xbox Identity Provider (Microsoft.XboxIdentityProvider, opt-in non-gaming PCs)",
+      "category": "appx-xbox",
+      "kind": "appx",
+      "risk": "medium",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Required by Xbox Live / Game Pass / Minecraft sign-in; opt-in only for non-gaming machines. Reinstallable via Store / WinGet (9WZDNCRD1HKW).",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Microsoft.XboxIdentityProvider",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9WZDNCRD1HKW",
+      "wingetId": "9WZDNCRD1HKW"
     }
   ]
 }

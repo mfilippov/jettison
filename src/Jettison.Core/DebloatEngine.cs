@@ -63,7 +63,8 @@ public sealed class DebloatEngine
         var os = GetOsInfo();
         var items = ResolveItems(profileId, categories, itemIds);
         var appxStates = QueryAppxForItems(items);
-        var results = items.Select(it => ScanItem(it, os, appxStates)).ToList();
+        var liveTasks = QueryScheduledTasksForItems(items);
+        var results = items.Select(it => ScanItem(it, os, appxStates, liveTasks)).ToList();
         int compliant = results.Count(r => r.Compliant);
 
         return new ScanReport
@@ -87,11 +88,12 @@ public sealed class DebloatEngine
         var os = GetOsInfo();
         var items = ResolveItems(profileId, categories, itemIds);
         var appxStates = QueryAppxForItems(items);
+        var liveTasks = QueryScheduledTasksForItems(items);
         var planItems = new List<PlanItemResult>(items.Count);
 
         foreach (var item in items)
         {
-            var scan = ScanItem(item, os, appxStates);
+            var scan = ScanItem(item, os, appxStates, liveTasks);
             var targets = new List<PlanTarget>();
 
             if (item.Kind == "registry" && scan.Operations is not null)
@@ -103,6 +105,22 @@ public sealed class DebloatEngine
                         ObjectType = "RegistryValue",
                         Target = o.Path,
                         Action = o.Compliant ? "NoOp (already compliant)" : $"Set {o.DesiredKind}={o.DesiredValue}"
+                    });
+                }
+            }
+            else if (item.Kind == "scheduled-task" && scan.TaskOperations is not null)
+            {
+                foreach (var t in scan.TaskOperations)
+                {
+                    targets.Add(new PlanTarget
+                    {
+                        ObjectType = "ScheduledTask",
+                        Target = t.FullPath,
+                        Action = !t.Exists
+                            ? "NoOp (task not present on this build)"
+                            : t.Compliant
+                                ? $"NoOp (already {t.CurrentState})"
+                                : $"Set state {t.CurrentState} -> {t.DesiredState}"
                     });
                 }
             }
@@ -182,6 +200,7 @@ public sealed class DebloatEngine
         Directory.CreateDirectory(runPath);
 
         var appxBeforeAll = QueryAppxForItems(items);
+        var tasksBeforeAll = QueryScheduledTasksForItems(items);
         var itemRecords = new List<AppliedItemRecord>(items.Count);
         bool anyChanged = false;
 
@@ -274,6 +293,66 @@ public sealed class DebloatEngine
                     Status = itemChanged ? "Applied" : "AlreadyCompliant",
                     Changed = itemChanged,
                     Operations = opRecords
+                });
+            }
+            else if (item.Kind == "scheduled-task")
+            {
+                var evaluated = ScheduledTaskEngine.EvaluateOperations(item.TaskOperations ?? [], tasksBeforeAll);
+                var toChange = new List<(string TaskPath, string TaskName, bool Enable)>();
+                var taskRecords = new List<AppliedTaskOpRecord>(evaluated.Count);
+                bool itemChanged = false;
+
+                foreach (var t in evaluated)
+                {
+                    if (!t.Exists || t.Compliant)
+                    {
+                        taskRecords.Add(new AppliedTaskOpRecord
+                        {
+                            TaskPath = t.TaskPath,
+                            TaskName = t.TaskName,
+                            FullPath = t.FullPath,
+                            Status = t.Exists ? "AlreadyCompliant" : "NotPresent",
+                            Changed = false,
+                            ExistedBefore = t.Exists,
+                            OriginalState = t.CurrentState,
+                            AppliedState = t.DesiredState
+                        });
+                    }
+                    else
+                    {
+                        bool enable = !t.DesiredState.Equals("Disabled", StringComparison.OrdinalIgnoreCase);
+                        toChange.Add((t.TaskPath, t.TaskName, enable));
+                        itemChanged = true;
+                        anyChanged = true;
+                        taskRecords.Add(new AppliedTaskOpRecord
+                        {
+                            TaskPath = t.TaskPath,
+                            TaskName = t.TaskName,
+                            FullPath = t.FullPath,
+                            Status = "Applied",
+                            Changed = true,
+                            ExistedBefore = true,
+                            OriginalState = t.CurrentState,
+                            AppliedState = t.DesiredState
+                        });
+                    }
+                }
+
+                if (toChange.Count > 0)
+                {
+                    ScheduledTaskEngine.SetTaskStatesBatch(toChange);
+                }
+
+                itemRecords.Add(new AppliedItemRecord
+                {
+                    Id = item.Id,
+                    Title = item.Title,
+                    Category = item.Category,
+                    Kind = "scheduled-task",
+                    Scope = item.Scope,
+                    Status = itemChanged ? "Applied" : "AlreadyCompliant",
+                    Changed = itemChanged,
+                    TaskOperations = taskRecords
                 });
             }
             else if (item.Kind == "appx" && !string.IsNullOrWhiteSpace(item.PackageName))
@@ -415,13 +494,22 @@ public sealed class DebloatEngine
         }
         var snapItems = selected.ToList();
 
-        if (!dryRun && snapItems.Any(r => r.Kind == "registry" && (r.Operations?.Any(o => o.Changed && o.Hive.Equals("HKLM", StringComparison.OrdinalIgnoreCase)) ?? false)) && !os.IsElevated)
-            throw new UnauthorizedAccessException("Rollback of HKLM entries requires an elevated Administrator session.");
+        if (!dryRun && snapItems.Any(r =>
+                (r.Kind == "registry" && (r.Operations?.Any(o => o.Changed && o.Hive.Equals("HKLM", StringComparison.OrdinalIgnoreCase)) ?? false)) ||
+                (r.Kind == "scheduled-task" && (r.TaskOperations?.Any(t => t.Changed) ?? false))) && !os.IsElevated)
+            throw new UnauthorizedAccessException("Rollback of HKLM entries or Scheduled Tasks requires an elevated Administrator session.");
 
-        // Batch-query live Appx states once
+        // Batch-query live Appx & ScheduledTask states once
         var appxItems = snapItems.Where(r => r.Kind == "appx" && !string.IsNullOrWhiteSpace(r.PackageName)).ToList();
         var knownPfns = appxItems.ToDictionary(r => r.PackageName!, r => r.Before?.CurrentUserFamilyName, StringComparer.OrdinalIgnoreCase);
         var liveAppx = AppxEngine.QueryBatch(appxItems.Select(r => r.PackageName!), knownPfns);
+
+        bool hasTaskItems = snapItems.Any(r => r.Kind == "scheduled-task" && r.TaskOperations is { Count: > 0 });
+        var liveTasks = hasTaskItems ? ScheduledTaskEngine.QueryAll() : [];
+        var liveTaskLookup = liveTasks.ToDictionary(
+            t => ScheduledTaskEngine.NormalizeTaskPath(t.TaskPath) + t.TaskName,
+            t => t,
+            StringComparer.OrdinalIgnoreCase);
 
         int conflictCount = 0;
         var reversedResults = new List<RollbackItemResult>(snapItems.Count);
@@ -537,6 +625,111 @@ public sealed class DebloatEngine
                     Kind = "registry",
                     Status = itemStatus,
                     Operations = opResultsRev
+                });
+            }
+            else if (rec.Kind == "scheduled-task")
+            {
+                var taskOps = rec.TaskOperations ?? [];
+                var opResults = new List<RollbackOpResult>(taskOps.Count);
+                var batchRestore = new List<(string TaskPath, string TaskName, bool Enable)>();
+                bool itemHasConflict = false;
+                bool itemRestored = false;
+
+                foreach (var t in taskOps)
+                {
+                    if (!t.Changed)
+                    {
+                        opResults.Add(new RollbackOpResult { FullPath = t.FullPath, Status = "SkippedUnchanged" });
+                        continue;
+                    }
+
+                    bool existsNow = liveTaskLookup.TryGetValue(t.FullPath, out var liveTask);
+                    string actualState = existsNow ? liveTask!.State : "Missing";
+                    bool matchesApplied = existsNow && ScheduledTaskEngine.StatesEquivalent(actualState, t.AppliedState);
+                    bool matchesOriginal = existsNow && ScheduledTaskEngine.StatesEquivalent(actualState, t.OriginalState);
+
+                    if (matchesOriginal && !matchesApplied)
+                    {
+                        opResults.Add(new RollbackOpResult { FullPath = t.FullPath, Status = "AlreadyRestored" });
+                        continue;
+                    }
+
+                    if (!existsNow)
+                    {
+                        opResults.Add(new RollbackOpResult
+                        {
+                            FullPath = t.FullPath,
+                            Status = "SkippedUnchanged",
+                            Message = "Scheduled task no longer exists on this system."
+                        });
+                        continue;
+                    }
+
+                    if (!matchesApplied && !force)
+                    {
+                        itemHasConflict = true;
+                        conflictCount++;
+                        opResults.Add(new RollbackOpResult
+                        {
+                            FullPath = t.FullPath,
+                            Status = "Conflict",
+                            ExpectedKind = "TaskState",
+                            ExpectedValue = t.AppliedState,
+                            ActualExists = true,
+                            ActualKind = "TaskState",
+                            ActualValue = actualState,
+                            Message = "Scheduled task state was modified externally after Apply; refusing to overwrite without --force."
+                        });
+                        continue;
+                    }
+
+                    bool overridden = !matchesApplied && force;
+                    if (dryRun)
+                    {
+                        itemRestored = true;
+                        opResults.Add(new RollbackOpResult
+                        {
+                            FullPath = t.FullPath,
+                            Status = overridden ? "WillRestoreForced" : "WillRestore",
+                            ConflictOverridden = overridden,
+                            RestoredExisted = true,
+                            RestoredKind = "TaskState",
+                            RestoredValue = t.OriginalState
+                        });
+                        continue;
+                    }
+
+                    bool restoreEnable = !t.OriginalState.Equals("Disabled", StringComparison.OrdinalIgnoreCase);
+                    batchRestore.Add((t.TaskPath, t.TaskName, restoreEnable));
+                    itemRestored = true;
+                    opResults.Add(new RollbackOpResult
+                    {
+                        FullPath = t.FullPath,
+                        Status = overridden ? "RestoredForced" : "Restored",
+                        ConflictOverridden = overridden,
+                        RestoredExisted = true,
+                        RestoredKind = "TaskState",
+                        RestoredValue = t.OriginalState
+                    });
+                }
+
+                if (!dryRun && batchRestore.Count > 0)
+                {
+                    ScheduledTaskEngine.SetTaskStatesBatch(batchRestore);
+                }
+
+                string itemStatus = itemHasConflict
+                    ? "Conflict"
+                    : itemRestored ? (dryRun ? "WillRestore" : "Restored") : "AlreadyRestored";
+
+                reversedResults.Add(new RollbackItemResult
+                {
+                    Id = rec.Id,
+                    Title = rec.Title,
+                    Category = rec.Category,
+                    Kind = "scheduled-task",
+                    Status = itemStatus,
+                    Operations = opResults
                 });
             }
             else if (rec.Kind == "appx")
@@ -681,6 +874,11 @@ public sealed class DebloatEngine
         return pkgs.Count == 0 ? new Dictionary<string, AppxItemState>(StringComparer.OrdinalIgnoreCase) : AppxEngine.QueryBatch(pkgs);
     }
 
+    private static List<ScheduledTaskLiveInfo> QueryScheduledTasksForItems(IEnumerable<CatalogItem> items)
+    {
+        return items.Any(i => i.Kind == "scheduled-task") ? ScheduledTaskEngine.QueryAll() : [];
+    }
+
     private static (bool Eligible, List<string> Reasons) CheckEligibility(CatalogItem item, OsInfo os)
     {
         var reasons = new List<string>();
@@ -695,7 +893,11 @@ public sealed class DebloatEngine
         return (reasons.Count == 0, reasons);
     }
 
-    private static ItemScanResult ScanItem(CatalogItem item, OsInfo os, IReadOnlyDictionary<string, AppxItemState> appxStates)
+    private static ItemScanResult ScanItem(
+        CatalogItem item,
+        OsInfo os,
+        IReadOnlyDictionary<string, AppxItemState> appxStates,
+        IReadOnlyList<ScheduledTaskLiveInfo> liveTasks)
     {
         var (eligible, reasons) = CheckEligibility(item, os);
 
@@ -739,6 +941,30 @@ public sealed class DebloatEngine
                 RollbackNotes = item.RollbackNotes,
                 Source = item.Source,
                 Operations = ops
+            };
+        }
+
+        if (item.Kind == "scheduled-task")
+        {
+            var ops = ScheduledTaskEngine.EvaluateOperations(item.TaskOperations ?? [], liveTasks);
+            bool allCompliant = ops.All(o => o.Compliant);
+            return new ItemScanResult
+            {
+                Id = item.Id,
+                Title = item.Title,
+                Category = item.Category,
+                Kind = item.Kind,
+                Risk = item.Risk,
+                Scope = item.Scope,
+                RequiresElevation = item.RequiresElevation,
+                Eligible = eligible,
+                EligibilityNotes = reasons,
+                Compliant = allCompliant,
+                RebootRequirement = item.RebootRequirement,
+                RollbackMethod = item.RollbackMethod,
+                RollbackNotes = item.RollbackNotes,
+                Source = item.Source,
+                TaskOperations = ops
             };
         }
 

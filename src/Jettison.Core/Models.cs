@@ -43,6 +43,15 @@ public sealed class RegistryOperationSpec
     [JsonIgnore] public string FullPath => $"{Hive}:\\{SubKey}\\{ValueName}";
 }
 
+public sealed class ScheduledTaskOperationSpec
+{
+    [JsonPropertyName("taskPath")] public string TaskPath { get; set; } = "\\";
+    [JsonPropertyName("taskName")] public string TaskName { get; set; } = "";
+    [JsonPropertyName("desiredState")] public string DesiredState { get; set; } = "Disabled";
+
+    [JsonIgnore] public string FullPath => $"{ScheduledTaskEngine.NormalizeTaskPath(TaskPath)}{TaskName}";
+}
+
 public sealed class CatalogItem
 {
     [JsonPropertyName("id")] public string Id { get; set; } = "";
@@ -62,6 +71,9 @@ public sealed class CatalogItem
 
     // Registry-specific
     [JsonPropertyName("operations")] public List<RegistryOperationSpec>? Operations { get; set; }
+
+    // ScheduledTask-specific
+    [JsonPropertyName("taskOperations")] public List<ScheduledTaskOperationSpec>? TaskOperations { get; set; }
 
     // Appx-specific
     [JsonPropertyName("packageName")] public string? PackageName { get; set; }
@@ -126,6 +138,36 @@ public sealed class AppxItemState
     public bool AppDataExists { get; set; }
 }
 
+public sealed class ScheduledTaskLiveInfo
+{
+    public string TaskPath { get; set; } = "\\";
+    public string TaskName { get; set; } = "";
+    public string State { get; set; } = "Unknown";
+}
+
+public sealed class ScheduledTaskScanResult
+{
+    public string TaskPath { get; set; } = "\\";
+    public string TaskName { get; set; } = "";
+    public string FullPath { get; set; } = "";
+    public bool Exists { get; set; }
+    public string CurrentState { get; set; } = "Missing";
+    public string DesiredState { get; set; } = "Disabled";
+    public bool Compliant { get; set; }
+}
+
+public sealed class AppliedTaskOpRecord
+{
+    public string TaskPath { get; set; } = "\\";
+    public string TaskName { get; set; } = "";
+    public string FullPath { get; set; } = "";
+    public string Status { get; set; } = "";
+    public bool Changed { get; set; }
+    public bool ExistedBefore { get; set; }
+    public string OriginalState { get; set; } = "Missing";
+    public string AppliedState { get; set; } = "Disabled";
+}
+
 public sealed class ItemScanResult
 {
     public string Id { get; set; } = "";
@@ -143,6 +185,7 @@ public sealed class ItemScanResult
     public string RollbackNotes { get; set; } = "";
     public SourceProvenance? Source { get; set; }
     public List<RegistryOpScanResult>? Operations { get; set; }
+    public List<ScheduledTaskScanResult>? TaskOperations { get; set; }
     public AppxItemState? AppxState { get; set; }
 }
 
@@ -224,6 +267,7 @@ public sealed class AppliedItemRecord
     public bool Changed { get; set; }
     public string? Reason { get; set; }
     public List<AppliedRegistryOpRecord>? Operations { get; set; }
+    public List<AppliedTaskOpRecord>? TaskOperations { get; set; }
 
     // Appx-specific
     public string? PackageName { get; set; }
@@ -340,6 +384,7 @@ internal sealed class AppxQueryResultItem
 [JsonSerializable(typeof(RollbackReport))]
 [JsonSerializable(typeof(List<RunSummary>))]
 [JsonSerializable(typeof(List<AppxQueryResultItem>))]
+[JsonSerializable(typeof(List<ScheduledTaskLiveInfo>))]
 internal partial class JettisonJsonContext : JsonSerializerContext
 {
 }

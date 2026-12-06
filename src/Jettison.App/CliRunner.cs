@@ -126,6 +126,11 @@ public static class CliRunner
                                 Console.WriteLine($"    {o.Path} : current={cur} -> target={o.DesiredKind}={o.DesiredValue}");
                             }
                         }
+                        else if (r.TaskOperations is not null)
+                        {
+                            foreach (var t in r.TaskOperations)
+                                Console.WriteLine($"    {t.FullPath} : current={t.CurrentState} -> target={t.DesiredState}");
+                        }
                         else if (r.AppxState is not null)
                         {
                             var a = r.AppxState;

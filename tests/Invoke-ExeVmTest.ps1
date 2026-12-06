@@ -1,11 +1,11 @@
 ﻿# Full end-to-end verification of the single-file self-contained trimmed Jettison.exe
 # inside a clean offline Windows 11 ARM64 VM (NO .NET runtime installed in the guest!).
 # Uploads ONLY dist\win-arm64\Jettison.exe and verifies:
-#   1. CLI --scan / --plan / --apply (18-item 'recommended' profile)
-#   2. Real Windows reboot + persistence (18/18 compliant, 6/6 Appx absent in user+provisioned)
+#   1. CLI --scan / --plan / --apply (registry + scheduled-task + appx items)
+#   2. Real Windows reboot + persistence (all items compliant post-reboot)
 #   3. Idempotent re-apply + HKCU & HKLM external edit conflict detection (exit 2)
 #   4. Live WPF Fluent GUI launch inside the clean VM (verifies MainWindowHandle, zero trim crashes, captures screenshot!)
-#   5. Forced rollback + exact 37/37 registry restoration check + clean overlay removal (Leftover processes: 0).
+#   5. Forced rollback + exact registry & scheduled-task baseline restoration check + clean overlay removal (Leftover processes: 0).
 param(
     [string]$Profile = 'recommended',
     [string]$RunName = 'exe-e2e',
@@ -134,6 +134,7 @@ try {
     $plan     = Download-GuestJson 'C:\Windows\Temp\exe-test\01-plan.json' '01-plan.json'
     $totalItems = @($scanBase.Items).Count
     $regItemsBase  = @($scanBase.Items | Where-Object { $_.Kind -eq 'registry' })
+    $taskItemsBase = @($scanBase.Items | Where-Object { $_.Kind -eq 'scheduled-task' })
     $appxItemsBase = @($scanBase.Items | Where-Object { $_.Kind -eq 'appx' })
 
     Assert-Check 'Single-file exe --scan loaded embedded catalog' ($totalItems -ge 30 -and $scanBase.OS.Architecture -eq 'Arm64') "Profile=$Profile Items=$totalItems Build=$($scanBase.OS.BuildString)"
@@ -190,7 +191,7 @@ Write-Output ("GUI_ALIVE PID=$($p.Id) Title='$($p.MainWindowTitle)'")
     $rb1 = Download-GuestJson 'C:\Windows\Temp\exe-test\05-rb-conflict.json' '05-rb-conflict.json'
     Assert-Check 'Rollback without --force exits 2 with 2 conflicts (HKCU+HKLM)' ($rRb1.ExitCode -eq 2 -and $rb1.ConflictCount -eq 2) "Exit=$($rRb1.ExitCode) Conflicts=$($rb1.ConflictCount)"
 
-    Write-Output "=== Phase 5: Forced Rollback & Exact 37/37 Baseline Restoration ==="
+    Write-Output "=== Phase 5: Forced Rollback & Exact Registry + Scheduled-Task Baseline Restoration ==="
     $rRb2 = Run-GuestExe "--rollback --run-id exe-01 --force --restart-explorer --json-out C:\Windows\Temp\exe-test\06-rb-force.json"
     Write-Output $rRb2.Output
     $rb2 = Download-GuestJson 'C:\Windows\Temp\exe-test\06-rb-force.json' '06-rb-force.json'
@@ -211,6 +212,23 @@ Write-Output ("GUI_ALIVE PID=$($p.Id) Title='$($p.MainWindowTitle)'")
         }
     }
     Assert-Check "ALL $regOpCount registry ops match baseline after rollback" ($mismatches.Count -eq 0) "$regOpCount/$regOpCount"
+
+    $taskOpCount = 0; $taskMismatches = @()
+    foreach ($bItem in $taskItemsBase) {
+        $fItem = $scanFin.Items | Where-Object { $_.Id -eq $bItem.Id } | Select-Object -First 1
+        foreach ($bo in @($bItem.TaskOperations)) {
+            $taskOpCount++
+            $fo = @($fItem.TaskOperations) | Where-Object { $_.FullPath -ieq $bo.FullPath } | Select-Object -First 1
+            if (-not $fo) { $taskMismatches += "$($bo.FullPath) (missing after rollback)"; continue }
+            $bDis = ($bo.CurrentState -ieq 'Disabled')
+            $fDis = ($fo.CurrentState -ieq 'Disabled')
+            $same = ($bo.Exists -eq $fo.Exists) -and (($bo.CurrentState -ieq 'Missing') -eq ($fo.CurrentState -ieq 'Missing')) -and ($bDis -eq $fDis)
+            if (-not $same) { $taskMismatches += "$($bo.FullPath) ($($bo.CurrentState) -> $($fo.CurrentState))" }
+        }
+    }
+    if ($taskOpCount -gt 0) {
+        Assert-Check "ALL $taskOpCount scheduled-task ops match baseline after rollback" ($taskMismatches.Count -eq 0) "$taskOpCount/$taskOpCount"
+    }
 
     $sw.Stop()
     Write-Output ""

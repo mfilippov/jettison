@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.3.0 — 2026-12-06
+
+### Highlights
+- **Reversible Scheduled-Task Engine (`ScheduledTaskEngine`)**:
+  - Full `Scan`, `Plan`, `Apply`, and snapshot-backed `Rollback` support for `kind: "scheduled-task"` items with wildcard matching (`\MicrosoftEdgeUpdateTaskMachine*`), batched `Get-ScheduledTask` / `Enable-ScheduledTask` / `Disable-ScheduledTask`, and external-edit awareness.
+- **Wave 3 Catalog Expansion — 60 Items & 10 Profiles** (+19 items, +2 profiles `tasks-clean` and `no-xbox`):
+  - **`ui` (+2 → 12, HKCU-only):** Zero startup app delay (`StartupDelayInMSec=0`) and Sticky Keys 5× Shift shortcut off.
+  - **`privacy` (+5 → 14):** Notepad AI (`DisableAIFeatures=1`), Paint AI (`DisableCocreator/DisableGenerativeFill/DisableImageCreator=1`), hide Settings Home (`SettingsPageVisibility=hide:home`), Delivery Optimization LAN/Internet P2P off (`DODownloadMode=0`), and prevent forced WU auto-reboot with logged-on users (`NoAutoRebootWithLoggedOnUsers=1`).
+  - **`tasks` (+3 → 3, new `tasks-clean` profile):** Telemetry/CEIP tasks (8 tasks), Maps update/toast tasks (2 tasks), and Edge background update tasks (`\MicrosoftEdgeUpdateTaskMachine*`).
+  - **`system` (+3 → 7, opt-in):** Set `WSAIFabricSvc`, `MapsBroker`, and `InventorySvc` to `Manual` (`Start=3`), plus opt-in `SysMain` disabled (`Start=4`).
+  - **`appx-optional` (+2 → 6, opt-in):** Phone Link (`Microsoft.YourPhone`, `9NMPJ99VJBWV`) and Cross-Device Experience Host (`MicrosoftWindows.CrossDevice`, `9NTXGKQ8P7N0`).
+  - **`appx-xbox` (+4 → 4, dedicated `no-xbox` profile — excluded from `recommended` and `lean`):** Xbox Game Bar, Xbox TCUI, Xbox Speech-to-Text Overlay, and Xbox Identity Provider.
+- **Modernized Windows 11 Settings-Style Fluent UI + Brand Icon** (still ONE single self-contained trimmed `.exe`, ~36.3 MB ARM64 / ~38.7 MB x64):
+  - Custom multi-resolution **`Jettison.ico` / `Jettison.png`** embedded across the `.exe`, taskbar, window title bars (`MainWindow` & `PlanDialog`), sidebar header, and `About` tab.
+  - Native Windows 11 **Mica** backdrop, rounded window corners, and synced Dark/Light title bar (`WindowBackdropHelper`).
+  - Left Win11 Settings-style navigation rail with accent indicator pill, **Segoe Fluent Icons**, 4-card KPI strip, category filter pills (`All`, `UI`, `Privacy`, `Edge`, `Tasks`, `Apps`, `System`, `Optional`, `Xbox`), enhanced search bar with clear button, **Export Audit Report** (Markdown/JSON), and live **Theme switcher (`System / Light / Dark`)**.
+  - Verified full Dark Mode & Light Mode contrast (`tests/Capture-UiScreenshots.ps1`), cleaner user-facing card labels (`Details & targets`, `Current user · Reversible snapshot`), and third-party license notices consolidated under **About**.
+- **Verification**:
+  - **17/17 xUnit unit tests** passing in ~58 ms (including 60-item / 10-profile schema checks and `ScheduledTaskEngine` wildcard/state tests).
+  - **12/12 clean-VM offline E2E checks** (`tests/Invoke-ExeVmTest.ps1 -Profile lean`) on .NET-free Windows 11 ARM64 `26300.9457`: **56/56** items applied and persisted across reboot, HKCU+HKLM conflict rollback exit `2`, forced rollback restored **105/105 registry ops** and **12/12 scheduled-task ops** to exact baseline.
+
 ## v0.2.0 — 2026-12-05
 
 ### Highlights

@@ -14,20 +14,26 @@
     {
       "id": "ui-safe",
       "title": "Safe UI & Explorer tweaks (HKCU only)",
-      "description": "Reversible taskbar, Start, desktop Spotlight, and File Explorer UX improvements. No Appx removal, no HKLM changes, no elevation required.",
+      "description": "Reversible taskbar, Start, Spotlight, Explorer, Startup Delay, and Sticky Keys improvements. No Appx removal, no HKLM changes, no elevation required.",
       "categories": ["ui"]
     },
     {
       "id": "privacy-safe",
-      "title": "Safe privacy, widgets, telemetry & AI policies",
-      "description": "Reversible ad/suggestion/widgets/consumer-features/telemetry/Copilot/Recall/Click-to-Do policies without disabling Windows services or breaking Store/Windows Update.",
+      "title": "Safe privacy, widgets, AI & update policies",
+      "description": "Reversible ad/suggestion/widgets/telemetry/Copilot/Recall/Click-to-Do/Notepad AI/Paint AI/Settings Home/Delivery Optimization P2P/NoAutoReboot policies.",
       "categories": ["privacy"]
     },
     {
       "id": "edge-clean",
       "title": "Clean Microsoft Edge & Start WebView2 policies",
-      "description": "Reversible official Edge policies (ads, AI sidebar, Startup Boost, telemetry, edgeupdate Manual) plus disabling Start/Search Chromium WebView2 (~330 MB RAM) without uninstalling Edge or WebView2.",
+      "description": "Reversible official Edge policies (ads, AI sidebar, Startup Boost, telemetry, edgeupdate Manual) plus disabling Start/Search Chromium WebView2 (~338 MB RAM).",
       "categories": ["edge"]
+    },
+    {
+      "id": "tasks-clean",
+      "title": "Disable telemetry, Maps & EdgeUpdate scheduled tasks",
+      "description": "Disables CompatTelRunner, CEIP, WER QueueReporting, Maps, and EdgeUpdate background scheduled tasks with conflict-aware rollback.",
+      "categories": ["tasks"]
     },
     {
       "id": "apps-safe",
@@ -37,21 +43,27 @@
     },
     {
       "id": "apps-optional",
-      "title": "Optional Appx removal (Teams, Outlook, Bing, Widgets)",
-      "description": "Opt-in removal of Teams consumer, New Outlook, Bing Search, and Widgets Web Experience Pack (all reinstallable from Store/WinGet).",
+      "title": "Optional Appx (Teams, Outlook, Bing, Widgets, Phone Link)",
+      "description": "Opt-in removal of Teams consumer, New Outlook, Bing Search, Widgets Web Experience Pack, Phone Link, and Cross Device Host.",
       "categories": ["appx-optional"]
+    },
+    {
+      "id": "no-xbox",
+      "title": "Remove Xbox stack (non-gaming / work PCs only)",
+      "description": "Opt-in removal of Xbox Game Bar, TCUI, Speech Overlay, and Xbox Identity Provider. Do NOT use on gaming / Game Pass / Minecraft machines.",
+      "categories": ["appx-xbox"]
     },
     {
       "id": "recommended",
       "title": "Recommended full safe profile",
-      "description": "All 33 curated low-risk reversible UI, privacy, Edge/WebView2 policies, and safe consumer Appx removals. Keeps OneDrive, Search Indexer, Teams, Outlook, Store, Defender, and Windows Update intact.",
-      "categories": ["ui", "privacy", "edge", "appx"]
+      "description": "All 43 curated low-risk reversible UI, privacy, Edge/WebView2, scheduled tasks, and safe consumer Appx removals. Keeps OneDrive, Search Indexer, SysMain, Xbox, Store, Defender, and Windows Update intact.",
+      "categories": ["ui", "privacy", "edge", "tasks", "appx"]
     },
     {
       "id": "lean",
       "title": "Lean / Low-RAM profile (opt-in)",
-      "description": "All 41 items: Recommended plus Game DVR off, OneDrive sync policy off (keeps local files), WSearch indexer off, Clipboard History off, and optional Appx removal (Teams, New Outlook, Bing Search, Widgets).",
-      "categories": ["ui", "privacy", "edge", "appx", "system", "appx-optional"]
+      "description": "All 56 items: Recommended plus Game DVR off, OneDrive policy off, WSearch & SysMain off, WSAIFabricSvc/MapsBroker/InventorySvc Manual, Clipboard History off, and Optional Apps. Keeps Xbox, Store, Defender, and Windows Update intact.",
+      "categories": ["ui", "privacy", "edge", "tasks", "appx", "system", "appx-optional"]
     }
   ]
 }

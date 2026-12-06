@@ -1,20 +1,96 @@
-﻿using System.Windows;
+﻿using System.IO;
+using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Microsoft.Win32;
 
 namespace Jettison.App;
 
 public partial class MainWindow : Window
 {
     private readonly MainViewModel _vm = new();
+    private string? _screenshotOutPath;
 
     public MainWindow()
     {
         InitializeComponent();
+        WindowBackdropHelper.ApplyWin11Chrome(this);
         var wa = SystemParameters.WorkArea;
         if (Width > wa.Width - 16) Width = Math.Max(MinWidth, wa.Width - 16);
         if (Height > wa.Height - 16) Height = Math.Max(MinHeight, wa.Height - 16);
         DataContext = _vm;
-        Loaded += async (_, _) => await _vm.RefreshAllAsync();
+
+        ApplyStartupUiArgs();
+        SourceInitialized += (_, _) => WindowBackdropHelper.SyncTitleBarTheme(this, _vm.CurrentForcedDarkMode);
+        Loaded += async (_, _) =>
+        {
+            await _vm.RefreshAllAsync();
+            if (!string.IsNullOrWhiteSpace(_screenshotOutPath))
+            {
+                await Task.Delay(350);
+                RenderWindowToPng(_screenshotOutPath);
+                Close();
+            }
+        };
+    }
+
+    private void ApplyStartupUiArgs()
+    {
+        var args = Environment.GetCommandLineArgs();
+        for (int i = 1; i < args.Length - 1; i++)
+        {
+            if (args[i].Equals("--ui-theme", StringComparison.OrdinalIgnoreCase))
+                _vm.SetThemeMode(args[i + 1]);
+            else if (args[i].Equals("--ui-section", StringComparison.OrdinalIgnoreCase))
+            {
+                var sec = args[i + 1].ToLowerInvariant();
+                if (sec is "catalog" or "history" or "about")
+                    _vm.ActiveSection = sec;
+            }
+            else if (args[i].Equals("--ui-screenshot", StringComparison.OrdinalIgnoreCase))
+            {
+                _screenshotOutPath = args[i + 1];
+            }
+        }
+    }
+
+    private void RenderWindowToPng(string outPath)
+    {
+        if (Content is not FrameworkElement root) return;
+        UpdateLayout();
+        int w = Math.Max(1, (int)Math.Ceiling(root.ActualWidth));
+        int h = Math.Max(1, (int)Math.Ceiling(root.ActualHeight));
+
+        var dv = new DrawingVisual();
+        using (var dc = dv.RenderOpen())
+        {
+            Brush? bg = Background;
+            if (bg is null || (bg is SolidColorBrush scb && scb.Color.A == 0))
+            {
+                bg = _vm.CurrentForcedDarkMode == true
+                    ? new SolidColorBrush(Color.FromRgb(32, 32, 32))
+                    : new SolidColorBrush(Color.FromRgb(243, 243, 243));
+            }
+            dc.DrawRectangle(bg, null, new Rect(0, 0, w, h));
+            dc.DrawRectangle(new VisualBrush(root), null, new Rect(0, 0, w, h));
+        }
+
+        var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+        rtb.Render(dv);
+
+        var dir = Path.GetDirectoryName(outPath);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        var enc = new PngBitmapEncoder();
+        enc.Frames.Add(BitmapFrame.Create(rtb));
+        using var fs = File.Create(outPath);
+        enc.Save(fs);
+    }
+
+    private void NavSection_Checked(object sender, RoutedEventArgs e)
+    {
+        if (sender is RadioButton { Tag: string section })
+            _vm.ActiveSection = section;
     }
 
     private void ElevateButton_Click(object sender, RoutedEventArgs e)
@@ -32,6 +108,27 @@ public partial class MainWindow : Window
     private async void RescanButton_Click(object sender, RoutedEventArgs e)
         => await _vm.RefreshAllAsync();
 
+    private void ExportButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new SaveFileDialog
+        {
+            Title = "Export Jettison Audit Report",
+            FileName = $"jettison-audit-{DateTime.Now:yyyyMMdd-HHmmss}.md",
+            Filter = "Markdown Report (*.md)|*.md|JSON Report (*.json)|*.json",
+            DefaultExt = ".md"
+        };
+        if (dlg.ShowDialog(this) != true) return;
+
+        try
+        {
+            _vm.ExportAuditReport(dlg.FileName);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Export Error", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
     private void ProfileButton_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: string profileId })
@@ -40,10 +137,16 @@ public partial class MainWindow : Window
 
     private void SelectAllButton_Click(object sender, RoutedEventArgs e) => _vm.SelectAll(true);
     private void ClearAllButton_Click(object sender, RoutedEventArgs e) => _vm.SelectAll(false);
-
-    private void CategoryFilter_Click(object sender, RoutedEventArgs e)
+    private void CycleThemeButton_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: string cat })
+        _vm.CycleThemeMode();
+        WindowBackdropHelper.SyncTitleBarTheme(this, _vm.CurrentForcedDarkMode);
+    }
+    private void ClearSearchButton_Click(object sender, RoutedEventArgs e) => _vm.SearchText = "";
+
+    private void CategoryFilter_Checked(object sender, RoutedEventArgs e)
+    {
+        if (sender is RadioButton { Tag: string cat })
             _vm.SelectedCategory = cat;
     }
 
