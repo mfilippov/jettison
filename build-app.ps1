@@ -99,10 +99,14 @@ foreach ($r in $rids) {
         }
         $items = (& $exe --list-items --profile recommended | Out-String).Trim()
         $itemLines = @($items -split "`r?`n" | Where-Object { $_ -match '^- \[' })
-        if ($LASTEXITCODE -ne 0 -or $itemLines.Count -lt 43) {
+        if ($LASTEXITCODE -ne 0 -or $itemLines.Count -lt 46) {
             throw "Smoke check --list-items failed for $r ($LASTEXITCODE): $items"
         }
-        Write-Output "Smoke OK ($r): $verOut | --list-profiles + --list-items ($($itemLines.Count) items in recommended)"
+        $stOut = (& $exe --list-startup | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0 -or $stOut -notmatch 'Jettison STARTUP APPS') {
+            throw "Smoke check --list-startup failed for $r ($LASTEXITCODE): $stOut"
+        }
+        Write-Output "Smoke OK ($r): $verOut | --list-profiles + --list-items ($($itemLines.Count) items in recommended) + --list-startup"
     }
 }
 

@@ -13,8 +13,8 @@ public sealed class CatalogTests
         var notices = CatalogLoader.LoadThirdPartyNotices();
 
         Assert.Equal(1, cat.SchemaVersion);
-        Assert.Equal(60, cat.Items.Count);
-        Assert.Equal(10, profs.Profiles.Count);
+        Assert.Equal(85, cat.Items.Count);
+        Assert.Equal(13, profs.Profiles.Count);
         Assert.Contains("Win11Debloat", notices);
         Assert.Contains("Sophia Script", notices);
         Assert.Contains("WinUtil", notices);
@@ -30,8 +30,8 @@ public sealed class CatalogTests
         {
             Assert.True(seenIds.Add(item.Id), $"Duplicate item id: {item.Id}");
             Assert.False(string.IsNullOrWhiteSpace(item.Title));
-            Assert.Contains(item.Category, new[] { "ui", "privacy", "edge", "tasks", "system", "appx", "appx-optional", "appx-xbox" });
-            Assert.Contains(item.Kind, new[] { "registry", "scheduled-task", "appx" });
+            Assert.Contains(item.Category, new[] { "ui", "privacy", "edge", "tasks", "features", "dev", "system", "appx", "appx-optional", "appx-xbox" });
+            Assert.Contains(item.Kind, new[] { "registry", "scheduled-task", "optional-feature", "appx" });
             Assert.False(string.IsNullOrWhiteSpace(item.Scope));
             Assert.False(string.IsNullOrWhiteSpace(item.RollbackMethod));
             Assert.NotNull(item.Source);
@@ -54,7 +54,9 @@ public sealed class CatalogTests
                 {
                     Assert.Contains(op.Hive, new[] { "HKCU", "HKLM" });
                     Assert.False(string.IsNullOrWhiteSpace(op.SubKey));
-                    Assert.False(string.IsNullOrWhiteSpace(op.ValueName));
+                    bool allowDefaultUnnamed = op.SubKey.EndsWith("\\InprocServer32", StringComparison.OrdinalIgnoreCase);
+                    if (!allowDefaultUnnamed)
+                        Assert.False(string.IsNullOrWhiteSpace(op.ValueName));
                     _ = RegistryEngine.ParseKind(op.ValueKind);
                     _ = RegistryEngine.SerializeDesiredValue(op);
                 }
@@ -71,6 +73,18 @@ public sealed class CatalogTests
                     Assert.Contains(t.DesiredState, new[] { "Disabled", "Enabled" });
                 }
             }
+            else if (item.Kind == "optional-feature")
+            {
+                Assert.Equal("RestoreOptionalFeature", item.RollbackMethod);
+                Assert.True(item.RequiresElevation, $"Optional feature {item.Id} must require elevation");
+                Assert.NotNull(item.FeatureOperations);
+                Assert.NotEmpty(item.FeatureOperations!);
+                foreach (var f in item.FeatureOperations!)
+                {
+                    Assert.False(string.IsNullOrWhiteSpace(f.FeatureName));
+                    Assert.Contains(f.DesiredState, new[] { "Disabled", "Enabled" });
+                }
+            }
             else
             {
                 Assert.Equal("ReinstallRequired", item.RollbackMethod);
@@ -84,14 +98,17 @@ public sealed class CatalogTests
     [Theory]
     [InlineData("smoke", 3)]
     [InlineData("ui-safe", 12)]
-    [InlineData("privacy-safe", 14)]
+    [InlineData("privacy-safe", 15)]
     [InlineData("edge-clean", 5)]
-    [InlineData("tasks-clean", 3)]
+    [InlineData("tasks-clean", 5)]
+    [InlineData("features-clean", 4)]
+    [InlineData("dev-tweaks", 8)]
     [InlineData("apps-safe", 9)]
-    [InlineData("apps-optional", 6)]
+    [InlineData("apps-optional", 11)]
     [InlineData("no-xbox", 4)]
-    [InlineData("recommended", 43)]
-    [InlineData("lean", 56)]
+    [InlineData("recommended", 46)]
+    [InlineData("lean", 69)]
+    [InlineData("all", 85)]
     public void Profiles_ResolveToExpectedItemCounts(string profileId, int expectedCount)
     {
         var engine = new DebloatEngine();
@@ -124,6 +141,100 @@ public sealed class CatalogTests
         Assert.False(res[2].Compliant); // MapsUpdateTask Running -> Disabled
         Assert.True(res[3].Compliant);  // Missing task is compliant when desired Disabled
         Assert.False(res[3].Exists);
+    }
+
+    [Fact]
+    public void OptionalFeatureEngine_StateEvaluationAndAdminFallback_WorksCleanly()
+    {
+        var live = new List<OptionalFeatureLiveInfo>
+        {
+            new() { FeatureName = "WorkFolders-Client", State = "Enabled" },
+            new() { FeatureName = "Recall", State = "DisabledWithPayloadRemoved" },
+            new() { FeatureName = "Printing-XPSServices-Features", State = "Disabled" }
+        };
+
+        var specs = new List<OptionalFeatureOperationSpec>
+        {
+            new() { FeatureName = "WorkFolders-Client", DesiredState = "Disabled" },
+            new() { FeatureName = "Recall", DesiredState = "Disabled" },
+            new() { FeatureName = "Printing-XPSServices-Features", DesiredState = "Disabled" },
+            new() { FeatureName = "NotInstalledOnEdition", DesiredState = "Disabled" }
+        };
+
+        var eval = OptionalFeatureEngine.EvaluateOperations(specs, live);
+        Assert.Equal(4, eval.Count);
+        Assert.False(eval[0].Compliant);
+        Assert.True(eval[1].Compliant);
+        Assert.True(eval[2].Compliant);
+        Assert.True(eval[3].Compliant);
+        Assert.False(eval[3].Exists);
+
+        var unavail = OptionalFeatureEngine.EvaluateOperations(specs, [], queryUnavailable: true);
+        Assert.All(unavail, r =>
+        {
+            Assert.Equal("RequiresAdmin", r.CurrentState);
+            Assert.False(r.Compliant);
+        });
+    }
+
+    [Fact]
+    public void StartupAppsEngine_ApprovedBinaryFormatAndTempRegistryToggle_WorksCleanly()
+    {
+        Assert.True(StartupAppsEngine.IsApprovedEnabled(null));
+        Assert.True(StartupAppsEngine.IsApprovedEnabled(StartupAppsEngine.BuildApprovedBytes(true)));
+        Assert.False(StartupAppsEngine.IsApprovedEnabled(StartupAppsEngine.BuildApprovedBytes(false)));
+
+        var disabledBytes = StartupAppsEngine.BuildApprovedBytes(false, new DateTime(2026, 12, 8, 12, 0, 0, DateTimeKind.Utc));
+        Assert.Equal(12, disabledBytes.Length);
+        Assert.Equal(0x03, disabledBytes[0]);
+        Assert.NotEqual(0L, BitConverter.ToInt64(disabledBytes, 4));
+
+        var tempKey = $@"Software\JettisonTest\{Guid.NewGuid():N}\StartupApproved";
+        try
+        {
+            StartupAppsEngine.SetEnabled("HKCU", tempKey, "TestApp", false);
+            var st1 = RegistryEngine.ReadState("HKCU", tempKey, "TestApp");
+            Assert.True(st1.ValueExists);
+            Assert.Equal("Binary", st1.Kind);
+            Assert.False(StartupAppsEngine.IsApprovedEnabled(Convert.FromBase64String(st1.ValueSerialized!)));
+
+            StartupAppsEngine.SetEnabled("HKCU", tempKey, "TestApp", true);
+            var st2 = RegistryEngine.ReadState("HKCU", tempKey, "TestApp");
+            Assert.True(StartupAppsEngine.IsApprovedEnabled(Convert.FromBase64String(st2.ValueSerialized!)));
+        }
+        finally
+        {
+            RegistryEngine.RemoveValueAndPruneEmptyKeys("HKCU", tempKey, "TestApp", true, @"Software\JettisonTest");
+        }
+    }
+
+    [Fact]
+    public void RegistryEngine_DefaultUnnamedValue_RoundTripsAndPrunesClsidHierarchy()
+    {
+        var baseKey = $@"Software\JettisonTest\{Guid.NewGuid():N}";
+        var clsidKey = $@"{baseKey}\{{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}}\InprocServer32";
+        try
+        {
+            var before = RegistryEngine.ReadState("HKCU", clsidKey, "");
+            Assert.False(before.KeyExists);
+            Assert.False(before.ValueExists);
+
+            RegistryEngine.WriteValue("HKCU", clsidKey, "", "String", "");
+            var after = RegistryEngine.ReadState("HKCU", clsidKey, "");
+            Assert.True(after.KeyExists);
+            Assert.True(after.ValueExists);
+            Assert.Equal("String", after.Kind);
+            Assert.Equal("", after.ValueSerialized);
+
+            var deleted = RegistryEngine.RemoveValueAndPruneEmptyKeys("HKCU", clsidKey, "", true, before.ExistingAncestorSubKey);
+            Assert.True(deleted.Count >= 2);
+            Assert.False(RegistryEngine.ReadState("HKCU", clsidKey, "").KeyExists);
+        }
+        finally
+        {
+            using var root = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\JettisonTest", writable: true);
+            try { root?.DeleteSubKeyTree(Path.GetFileName(baseKey), throwOnMissingSubKey: false); } catch { }
+        }
     }
 
     [Fact]

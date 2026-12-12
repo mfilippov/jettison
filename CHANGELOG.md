@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.4.0 — 2026-12-12
+
+### Highlights
+- **Windows Optional Features Engine (`OptionalFeatureEngine`, DISM)**:
+  - Full `Scan`, `Plan`, `Apply`, and conflict-aware `Rollback` support for `kind: "optional-feature"` items using batched `Get-WindowsOptionalFeature`, `Disable-WindowsOptionalFeature`, and `Enable-WindowsOptionalFeature` (`-NoRestart`).
+  - Graceful non-admin fallback: when launched as a Standard User, scanning never errors and clearly badges DISM items as `Needs Admin`.
+- **Native Startup Apps Manager (`StartupAppsEngine` + GUI tab + CLI)**:
+  - Instant pure-.NET audit across `HKCU\Run`, `HKLM\Run`, `HKLM\WOW6432Node\Run`, and user/common Startup folders.
+  - Non-destructive 1-click Disable/Enable using Windows Task Manager's native 12-byte `StartupApproved` binary format (never deletes keys or shortcuts), plus `System` badges for security/tray components.
+  - Dedicated **Startup Apps** section in the left Fluent navigation rail + CLI `--list-startup`, `--disable-startup <name>`, and `--enable-startup <name>`.
+- **SCM Fallback for Protected Service Keys (`RegistryEngine`)**:
+  - Automatically falls back to Windows Service Control Manager (`sc.exe config <service> start= <mode>`) when a service registry key denies direct `RegSetValueEx` writes (such as `DPS`), preserving exact snapshot-backed apply and rollback.
+- **Apply Everything at Once (`all` profile) & Smart UAC Prompt**:
+  - Added the **`all`** profile (all **85** items at once: `lean` + `features-clean` + `dev-tweaks` + `no-xbox`) in both GUI sidebar and CLI (`--apply --profile all`).
+  - Clicking **Plan & Apply** as a Standard User when selected tweaks require elevation now offers a 1-click UAC restart prompt.
+- **Wave 4 Catalog Expansion — 85 Items & 13 Profiles** (+25 items, +3 profiles `features-clean`, `dev-tweaks`, `all`):
+  - **`features` (+4, `features-clean`):** Recall (`24H2+`), Work Folders Client, Microsoft XPS Document Writer, Legacy Windows Media Player 12.
+  - **`dev` (+8, `dev-tweaks`):** Classic right-click context menu (with full CLSID hierarchy pruning on rollback), show hidden files, taskbar clock seconds, hide Edge tabs from `Alt+Tab`, disable mouse acceleration, Win32 long paths (`>260`), verbose boot/shutdown status, disable Fast Startup (`HiberbootEnabled=0`).
+  - **`privacy` (+1 → 15):** Disable Microsoft 365 & OneDrive account banners in Settings (`DisableConsumerAccountStateContent=1`).
+  - **`tasks` (+2 → 5, +15 tasks):** Feedback SIUF (`DmClient*`), Flighting `UsageData*` & `GovernedFeatureUsageProcessing`, `SustainabilityTelemetry`, `Autochk\Proxy`, `Power Efficiency Diagnostics\AnalyzeSystem`, `FamilySafetyMonitor/RefreshTask`, `Diagnosis\Scheduled`, `WinSAT`, `RetailDemo`, and `PcaPatchDbTask`.
+  - **`system` (+5 → 12):** `DiagTrack` + `WerSvc` disabled, Cross-Device Resume (`IsResumeAllowed=0`, `IsOneDriveResumeAllowed=0`) + `EnableCdp`/`Activity` + `CDPSvc`/`CDPUserSvc` disabled, `DPS` disabled, `DusmSvc` disabled, `Spooler` disabled (opt-in for PCs without a printer), plus `OneDriveSetup` disabled via native `StartupApproved\Run` binary in `system.disable-onedrive-sync-policy`.
+  - **`appx-optional` (+5 → 11):** `Microsoft.WidgetsPlatformRuntime`, `Microsoft.GetHelp`, `Microsoft.MicrosoftStickyNotes`, `Microsoft.WindowsAlarms`, and `Microsoft.WindowsSoundRecorder`.
+- **Verification**:
+  - **23/23 xUnit unit tests** passing (~92 ms), covering 85 items / 13 profiles, `OptionalFeatureEngine`, `StartupAppsEngine`, and default unnamed registry values with CLSID key pruning.
+  - **13/13 clean-VM offline E2E checks — `lean` (69 items, `tests/Invoke-ExeVmTest.ps1`, 293.0s)** on .NET-free Windows 11 ARM64 `26300.9457`: `69/69` applied & persisted across reboot, **0** disabled services (`DiagTrack`, `WerSvc`, `CDPSvc`, `DPS`, `DusmSvc`, `Spooler`, `WSearch`, `SysMain`) and **0** bloat processes (`msedgewebview2`, `OneDrive`, `OneDriveSetup`, `spoolsv`) running post-reboot, HKCU+HKLM conflict rollback exit `2`, forced rollback restored **119/119 registry ops** and **27/27 scheduled-task ops** to exact baseline.
+  - **12/12 clean-VM Wave 4 offline E2E checks (`tests/Invoke-Wave4VmTest.ps1`, 422.0s):** Startup Apps CLI toggle, `dev-tweaks` 8/8 apply + 10/10 exact rollback & `CLSID=PRUNED`, and `features-clean` DISM disable → real reboot (`4/4 Compliant`, Secure Boot & TPM intact) → clean DISM rollback (`0 conflicts`, `0 mismatches`).
+  - Visually verified all 4 Fluent UI renders (`dark-catalog`, `light-catalog`, `dark-startup`, `dark-about`) via `tests/Capture-UiScreenshots.ps1`.
+
 ## v0.3.0 — 2026-12-06
 
 ### Highlights

@@ -21,4 +21,5 @@ function Capture-Shot([string]$name, [string]$theme, [string]$section) {
 
 Capture-Shot 'dark-catalog'  'dark'  'catalog'
 Capture-Shot 'light-catalog' 'light' 'catalog'
+Capture-Shot 'dark-startup'  'dark'  'startup'
 Capture-Shot 'dark-about'    'dark'  'about'

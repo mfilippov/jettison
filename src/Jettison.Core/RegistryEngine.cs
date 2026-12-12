@@ -1,4 +1,6 @@
-﻿using System.Globalization;
+﻿using System.Diagnostics;
+using System.Globalization;
+using System.Security;
 using System.Text.Json;
 using Microsoft.Win32;
 
@@ -124,10 +126,64 @@ public static class RegistryEngine
         var kind = ParseKind(kindName);
         object typed = DeserializeValue(serializedValue, kind);
 
-        // CreateSubKey opens an existing key without disturbing subkeys/values, or creates missing hierarchy atomically.
-        using var key = root.CreateSubKey(subKey, writable: true)
-            ?? throw new InvalidOperationException($"Failed to open/create registry key {hiveName}:\\{subKey}");
-        key.SetValue(valueName, typed, kind);
+        try
+        {
+            // CreateSubKey opens an existing key without disturbing subkeys/values, or creates missing hierarchy atomically.
+            using var key = root.CreateSubKey(subKey, writable: true)
+                ?? throw new InvalidOperationException($"Failed to open/create registry key {hiveName}:\\{subKey}");
+            key.SetValue(valueName, typed, kind);
+        }
+        catch (Exception ex) when ((ex is UnauthorizedAccessException or SecurityException)
+            && TryConfigureProtectedServiceStart(hiveName, subKey, valueName, kind, serializedValue))
+        {
+            // Service key is ACL-protected against direct RegSetValueEx (e.g. DPS),
+            // so we updated Start cleanly via Windows Service Control Manager (sc.exe config).
+        }
+    }
+
+    private static bool TryConfigureProtectedServiceStart(
+        string hiveName,
+        string subKey,
+        string valueName,
+        RegistryValueKind kind,
+        string? serializedValue)
+    {
+        const string prefix = @"SYSTEM\CurrentControlSet\Services\";
+        if (!hiveName.Equals("HKLM", StringComparison.OrdinalIgnoreCase)) return false;
+        if (!valueName.Equals("Start", StringComparison.OrdinalIgnoreCase)) return false;
+        if (kind != RegistryValueKind.DWord) return false;
+        if (!subKey.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+
+        var serviceName = subKey[prefix.Length..].Trim('\\');
+        if (string.IsNullOrWhiteSpace(serviceName) || serviceName.Contains('\\')) return false;
+
+        if (!int.TryParse(serializedValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out int startVal))
+            return false;
+
+        string? startMode = startVal switch
+        {
+            0 => "boot",
+            1 => "system",
+            2 => "auto",
+            3 => "demand",
+            4 => "disabled",
+            _ => null
+        };
+        if (startMode is null) return false;
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = Path.Combine(Environment.SystemDirectory, "sc.exe"),
+            Arguments = $"config \"{serviceName}\" start= {startMode}",
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        using var proc = Process.Start(psi);
+        if (proc is null) return false;
+        proc.WaitForExit(15_000);
+        return proc.ExitCode == 0;
     }
 
     public static List<string> RemoveValueAndPruneEmptyKeys(

@@ -64,7 +64,8 @@ public sealed class DebloatEngine
         var items = ResolveItems(profileId, categories, itemIds);
         var appxStates = QueryAppxForItems(items);
         var liveTasks = QueryScheduledTasksForItems(items);
-        var results = items.Select(it => ScanItem(it, os, appxStates, liveTasks)).ToList();
+        var (liveFeatures, featuresUnavailable) = QueryOptionalFeaturesForItems(items, os);
+        var results = items.Select(it => ScanItem(it, os, appxStates, liveTasks, liveFeatures, featuresUnavailable)).ToList();
         int compliant = results.Count(r => r.Compliant);
 
         return new ScanReport
@@ -89,11 +90,12 @@ public sealed class DebloatEngine
         var items = ResolveItems(profileId, categories, itemIds);
         var appxStates = QueryAppxForItems(items);
         var liveTasks = QueryScheduledTasksForItems(items);
+        var (liveFeatures, featuresUnavailable) = QueryOptionalFeaturesForItems(items, os);
         var planItems = new List<PlanItemResult>(items.Count);
 
         foreach (var item in items)
         {
-            var scan = ScanItem(item, os, appxStates, liveTasks);
+            var scan = ScanItem(item, os, appxStates, liveTasks, liveFeatures, featuresUnavailable);
             var targets = new List<PlanTarget>();
 
             if (item.Kind == "registry" && scan.Operations is not null)
@@ -121,6 +123,24 @@ public sealed class DebloatEngine
                             : t.Compliant
                                 ? $"NoOp (already {t.CurrentState})"
                                 : $"Set state {t.CurrentState} -> {t.DesiredState}"
+                    });
+                }
+            }
+            else if (item.Kind == "optional-feature" && scan.FeatureOperations is not null)
+            {
+                foreach (var f in scan.FeatureOperations)
+                {
+                    targets.Add(new PlanTarget
+                    {
+                        ObjectType = "WindowsOptionalFeature",
+                        Target = f.FeatureName,
+                        Action = f.CurrentState == "RequiresAdmin"
+                            ? "Requires Administrator elevation to inspect & modify"
+                            : !f.Exists
+                                ? "NoOp (feature not present on this build)"
+                                : f.Compliant
+                                    ? $"NoOp (already {f.CurrentState})"
+                                    : $"DISM {f.CurrentState} -> {f.DesiredState}"
                     });
                 }
             }
@@ -201,6 +221,7 @@ public sealed class DebloatEngine
 
         var appxBeforeAll = QueryAppxForItems(items);
         var tasksBeforeAll = QueryScheduledTasksForItems(items);
+        var (featuresBeforeAll, _) = QueryOptionalFeaturesForItems(items, os);
         var itemRecords = new List<AppliedItemRecord>(items.Count);
         bool anyChanged = false;
 
@@ -355,6 +376,62 @@ public sealed class DebloatEngine
                     TaskOperations = taskRecords
                 });
             }
+            else if (item.Kind == "optional-feature")
+            {
+                var evaluated = OptionalFeatureEngine.EvaluateOperations(item.FeatureOperations ?? [], featuresBeforeAll);
+                var toChange = new List<(string FeatureName, bool Enable)>();
+                var featRecords = new List<AppliedFeatureOpRecord>(evaluated.Count);
+                bool itemChanged = false;
+
+                foreach (var f in evaluated)
+                {
+                    if (!f.Exists || f.Compliant)
+                    {
+                        featRecords.Add(new AppliedFeatureOpRecord
+                        {
+                            FeatureName = f.FeatureName,
+                            Status = f.Exists ? "AlreadyCompliant" : "NotPresent",
+                            Changed = false,
+                            ExistedBefore = f.Exists,
+                            OriginalState = f.CurrentState,
+                            AppliedState = f.DesiredState
+                        });
+                    }
+                    else
+                    {
+                        bool enable = !OptionalFeatureEngine.IsDisabledState(f.DesiredState);
+                        toChange.Add((f.FeatureName, enable));
+                        itemChanged = true;
+                        anyChanged = true;
+                        featRecords.Add(new AppliedFeatureOpRecord
+                        {
+                            FeatureName = f.FeatureName,
+                            Status = "Applied",
+                            Changed = true,
+                            ExistedBefore = true,
+                            OriginalState = f.CurrentState,
+                            AppliedState = f.DesiredState
+                        });
+                    }
+                }
+
+                if (toChange.Count > 0)
+                {
+                    OptionalFeatureEngine.SetFeatureStatesBatch(toChange);
+                }
+
+                itemRecords.Add(new AppliedItemRecord
+                {
+                    Id = item.Id,
+                    Title = item.Title,
+                    Category = item.Category,
+                    Kind = "optional-feature",
+                    Scope = item.Scope,
+                    Status = itemChanged ? "Applied" : "AlreadyCompliant",
+                    Changed = itemChanged,
+                    FeatureOperations = featRecords
+                });
+            }
             else if (item.Kind == "appx" && !string.IsNullOrWhiteSpace(item.PackageName))
             {
                 var before = appxBeforeAll.TryGetValue(item.PackageName, out var st)
@@ -496,10 +573,11 @@ public sealed class DebloatEngine
 
         if (!dryRun && snapItems.Any(r =>
                 (r.Kind == "registry" && (r.Operations?.Any(o => o.Changed && o.Hive.Equals("HKLM", StringComparison.OrdinalIgnoreCase)) ?? false)) ||
-                (r.Kind == "scheduled-task" && (r.TaskOperations?.Any(t => t.Changed) ?? false))) && !os.IsElevated)
-            throw new UnauthorizedAccessException("Rollback of HKLM entries or Scheduled Tasks requires an elevated Administrator session.");
+                (r.Kind == "scheduled-task" && (r.TaskOperations?.Any(t => t.Changed) ?? false)) ||
+                (r.Kind == "optional-feature" && (r.FeatureOperations?.Any(f => f.Changed) ?? false))) && !os.IsElevated)
+            throw new UnauthorizedAccessException("Rollback of HKLM entries, Scheduled Tasks, or Windows Optional Features requires an elevated Administrator session.");
 
-        // Batch-query live Appx & ScheduledTask states once
+        // Batch-query live Appx, ScheduledTask & OptionalFeature states once
         var appxItems = snapItems.Where(r => r.Kind == "appx" && !string.IsNullOrWhiteSpace(r.PackageName)).ToList();
         var knownPfns = appxItems.ToDictionary(r => r.PackageName!, r => r.Before?.CurrentUserFamilyName, StringComparer.OrdinalIgnoreCase);
         var liveAppx = AppxEngine.QueryBatch(appxItems.Select(r => r.PackageName!), knownPfns);
@@ -509,6 +587,13 @@ public sealed class DebloatEngine
         var liveTaskLookup = liveTasks.ToDictionary(
             t => ScheduledTaskEngine.NormalizeTaskPath(t.TaskPath) + t.TaskName,
             t => t,
+            StringComparer.OrdinalIgnoreCase);
+
+        bool hasFeatureItems = snapItems.Any(r => r.Kind == "optional-feature" && r.FeatureOperations is { Count: > 0 });
+        var liveFeatures = (hasFeatureItems && os.IsElevated) ? OptionalFeatureEngine.QueryAll() : [];
+        var liveFeatureLookup = liveFeatures.ToDictionary(
+            f => f.FeatureName,
+            f => f,
             StringComparer.OrdinalIgnoreCase);
 
         int conflictCount = 0;
@@ -732,6 +817,126 @@ public sealed class DebloatEngine
                     Operations = opResults
                 });
             }
+            else if (rec.Kind == "optional-feature")
+            {
+                var featOps = rec.FeatureOperations ?? [];
+                var opResults = new List<RollbackOpResult>(featOps.Count);
+                var batchRestore = new List<(string FeatureName, bool Enable)>();
+                bool itemHasConflict = false;
+                bool itemRestored = false;
+
+                foreach (var f in featOps)
+                {
+                    if (!f.Changed)
+                    {
+                        opResults.Add(new RollbackOpResult { FullPath = f.FeatureName, Status = "SkippedUnchanged" });
+                        continue;
+                    }
+
+                    if (!os.IsElevated)
+                    {
+                        opResults.Add(new RollbackOpResult
+                        {
+                            FullPath = f.FeatureName,
+                            Status = "WillRestore",
+                            RestoredExisted = true,
+                            RestoredKind = "OptionalFeature",
+                            RestoredValue = f.OriginalState,
+                            Message = "Run as Administrator to inspect or restore Windows Optional Features."
+                        });
+                        itemRestored = true;
+                        continue;
+                    }
+
+                    bool existsNow = liveFeatureLookup.TryGetValue(f.FeatureName, out var liveFeat);
+                    string actualState = existsNow ? liveFeat!.State : "NotPresent";
+                    bool matchesApplied = existsNow && OptionalFeatureEngine.StatesEquivalent(actualState, f.AppliedState);
+                    bool matchesOriginal = existsNow && OptionalFeatureEngine.StatesEquivalent(actualState, f.OriginalState);
+
+                    if (matchesOriginal && !matchesApplied)
+                    {
+                        opResults.Add(new RollbackOpResult { FullPath = f.FeatureName, Status = "AlreadyRestored" });
+                        continue;
+                    }
+
+                    if (!existsNow)
+                    {
+                        opResults.Add(new RollbackOpResult
+                        {
+                            FullPath = f.FeatureName,
+                            Status = "SkippedUnchanged",
+                            Message = "Optional feature no longer exists on this system."
+                        });
+                        continue;
+                    }
+
+                    if (!matchesApplied && !force)
+                    {
+                        itemHasConflict = true;
+                        conflictCount++;
+                        opResults.Add(new RollbackOpResult
+                        {
+                            FullPath = f.FeatureName,
+                            Status = "Conflict",
+                            ExpectedKind = "OptionalFeature",
+                            ExpectedValue = f.AppliedState,
+                            ActualExists = true,
+                            ActualKind = "OptionalFeature",
+                            ActualValue = actualState,
+                            Message = "Optional feature state was modified externally after Apply; refusing to overwrite without --force."
+                        });
+                        continue;
+                    }
+
+                    bool overridden = !matchesApplied && force;
+                    if (dryRun)
+                    {
+                        itemRestored = true;
+                        opResults.Add(new RollbackOpResult
+                        {
+                            FullPath = f.FeatureName,
+                            Status = overridden ? "WillRestoreForced" : "WillRestore",
+                            ConflictOverridden = overridden,
+                            RestoredExisted = true,
+                            RestoredKind = "OptionalFeature",
+                            RestoredValue = f.OriginalState
+                        });
+                        continue;
+                    }
+
+                    bool restoreEnable = OptionalFeatureEngine.IsEnabledState(f.OriginalState);
+                    batchRestore.Add((f.FeatureName, restoreEnable));
+                    itemRestored = true;
+                    opResults.Add(new RollbackOpResult
+                    {
+                        FullPath = f.FeatureName,
+                        Status = overridden ? "RestoredForced" : "Restored",
+                        ConflictOverridden = overridden,
+                        RestoredExisted = true,
+                        RestoredKind = "OptionalFeature",
+                        RestoredValue = f.OriginalState
+                    });
+                }
+
+                if (!dryRun && batchRestore.Count > 0)
+                {
+                    OptionalFeatureEngine.SetFeatureStatesBatch(batchRestore);
+                }
+
+                string itemStatus = itemHasConflict
+                    ? "Conflict"
+                    : itemRestored ? (dryRun ? "WillRestore" : "Restored") : "AlreadyRestored";
+
+                reversedResults.Add(new RollbackItemResult
+                {
+                    Id = rec.Id,
+                    Title = rec.Title,
+                    Category = rec.Category,
+                    Kind = "optional-feature",
+                    Status = itemStatus,
+                    Operations = opResults
+                });
+            }
             else if (rec.Kind == "appx")
             {
                 if (!rec.Changed)
@@ -864,6 +1069,7 @@ public sealed class DebloatEngine
     public static string SerializeJson(ApplyReport r) => JsonSerializer.Serialize(r, JettisonJsonContext.Default.ApplyReport);
     public static string SerializeJson(RollbackReport r) => JsonSerializer.Serialize(r, JettisonJsonContext.Default.RollbackReport);
     public static string SerializeJson(List<RunSummary> r) => JsonSerializer.Serialize(r, JettisonJsonContext.Default.ListRunSummary);
+    public static string SerializeJson(List<StartupAppEntry> r) => JsonSerializer.Serialize(r, JettisonJsonContext.Default.ListStartupAppEntry);
 
     private static Dictionary<string, AppxItemState> QueryAppxForItems(IEnumerable<CatalogItem> items)
     {
@@ -877,6 +1083,15 @@ public sealed class DebloatEngine
     private static List<ScheduledTaskLiveInfo> QueryScheduledTasksForItems(IEnumerable<CatalogItem> items)
     {
         return items.Any(i => i.Kind == "scheduled-task") ? ScheduledTaskEngine.QueryAll() : [];
+    }
+
+    private static (List<OptionalFeatureLiveInfo> Features, bool Unavailable) QueryOptionalFeaturesForItems(IEnumerable<CatalogItem> items, OsInfo os)
+    {
+        if (!items.Any(i => i.Kind == "optional-feature"))
+            return ([], false);
+        if (!os.IsElevated)
+            return ([], true);
+        return (OptionalFeatureEngine.QueryAll(), false);
     }
 
     private static (bool Eligible, List<string> Reasons) CheckEligibility(CatalogItem item, OsInfo os)
@@ -897,7 +1112,9 @@ public sealed class DebloatEngine
         CatalogItem item,
         OsInfo os,
         IReadOnlyDictionary<string, AppxItemState> appxStates,
-        IReadOnlyList<ScheduledTaskLiveInfo> liveTasks)
+        IReadOnlyList<ScheduledTaskLiveInfo> liveTasks,
+        IReadOnlyList<OptionalFeatureLiveInfo> liveFeatures,
+        bool featuresUnavailable)
     {
         var (eligible, reasons) = CheckEligibility(item, os);
 
@@ -965,6 +1182,33 @@ public sealed class DebloatEngine
                 RollbackNotes = item.RollbackNotes,
                 Source = item.Source,
                 TaskOperations = ops
+            };
+        }
+
+        if (item.Kind == "optional-feature")
+        {
+            var ops = OptionalFeatureEngine.EvaluateOperations(item.FeatureOperations ?? [], liveFeatures, featuresUnavailable);
+            bool allCompliant = !featuresUnavailable && ops.All(o => o.Compliant);
+            if (featuresUnavailable)
+                reasons.Add("Run as Administrator to inspect/modify Windows Optional Features");
+
+            return new ItemScanResult
+            {
+                Id = item.Id,
+                Title = item.Title,
+                Category = item.Category,
+                Kind = item.Kind,
+                Risk = item.Risk,
+                Scope = item.Scope,
+                RequiresElevation = item.RequiresElevation,
+                Eligible = eligible,
+                EligibilityNotes = reasons,
+                Compliant = allCompliant,
+                RebootRequirement = item.RebootRequirement,
+                RollbackMethod = item.RollbackMethod,
+                RollbackNotes = item.RollbackNotes,
+                Source = item.Source,
+                FeatureOperations = ops
             };
         }
 

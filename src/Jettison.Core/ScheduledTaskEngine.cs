@@ -84,6 +84,7 @@ public static class ScheduledTaskEngine
         if (list.Count == 0) return;
 
         var sb = new StringBuilder();
+        sb.AppendLine("$ProgressPreference = 'SilentlyContinue'");
         sb.AppendLine("$ErrorActionPreference = 'Stop'");
         foreach (var (path, name, enable) in list)
         {

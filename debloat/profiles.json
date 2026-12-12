@@ -31,9 +31,21 @@
     },
     {
       "id": "tasks-clean",
-      "title": "Disable telemetry, Maps & EdgeUpdate scheduled tasks",
-      "description": "Disables CompatTelRunner, CEIP, WER QueueReporting, Maps, and EdgeUpdate background scheduled tasks with conflict-aware rollback.",
+      "title": "Disable telemetry, AI, Maps & EdgeUpdate scheduled tasks",
+      "description": "Disables CompatTelRunner, CEIP, WER, Feedback SIUF, Flighting UsageData, Sustainability, ClickToDo caching, FamilySafety, Maps, and EdgeUpdate background tasks with conflict-aware rollback.",
       "categories": ["tasks"]
+    },
+    {
+      "id": "features-clean",
+      "title": "Disable legacy Windows Optional Features (DISM)",
+      "description": "Opt-in reversible DISM cleanup: disables Recall, Work Folders Client, XPS Document Writer, and Legacy Windows Media Player 12.",
+      "categories": ["features"]
+    },
+    {
+      "id": "dev-tweaks",
+      "title": "Power User & Developer tweaks (opt-in)",
+      "description": "Classic right-click menu, show hidden files, taskbar seconds, hide Edge tabs in Alt+Tab, disable mouse acceleration, Win32 long paths, verbose status, and disable Fast Startup.",
+      "categories": ["dev"]
     },
     {
       "id": "apps-safe",
@@ -43,8 +55,8 @@
     },
     {
       "id": "apps-optional",
-      "title": "Optional Appx (Teams, Outlook, Bing, Widgets, Phone Link)",
-      "description": "Opt-in removal of Teams consumer, New Outlook, Bing Search, Widgets Web Experience Pack, Phone Link, and Cross Device Host.",
+      "title": "Optional Appx (Teams, Outlook, Widgets, Phone Link, Get Help, Notes)",
+      "description": "Opt-in removal of Teams consumer, New Outlook, Bing Search, Widgets Web Experience & Runtime, Phone Link, Cross Device Host, Get Help, Sticky Notes, Clock, and Sound Recorder.",
       "categories": ["appx-optional"]
     },
     {
@@ -56,14 +68,20 @@
     {
       "id": "recommended",
       "title": "Recommended full safe profile",
-      "description": "All 43 curated low-risk reversible UI, privacy, Edge/WebView2, scheduled tasks, and safe consumer Appx removals. Keeps OneDrive, Search Indexer, SysMain, Xbox, Store, Defender, and Windows Update intact.",
+      "description": "All 46 curated low-risk reversible UI, privacy, Edge/WebView2, scheduled tasks, and safe consumer Appx removals. Keeps OneDrive, Search Indexer, Print Spooler, DiagTrack, SysMain, Xbox, Store, Defender, and Windows Update intact.",
       "categories": ["ui", "privacy", "edge", "tasks", "appx"]
     },
     {
       "id": "lean",
       "title": "Lean / Low-RAM profile (opt-in)",
-      "description": "All 56 items: Recommended plus Game DVR off, OneDrive policy off, WSearch & SysMain off, WSAIFabricSvc/MapsBroker/InventorySvc Manual, Clipboard History off, and Optional Apps. Keeps Xbox, Store, Defender, and Windows Update intact.",
+      "description": "All 69 items: Recommended plus Game DVR, OneDrive policy + StartupApproved, DiagTrack/WerSvc, CrossDeviceResume/CDPSvc, WSearch, SysMain, DPS, DusmSvc, Print Spooler, AI/Maps/Inventory services, Clipboard History, and Optional Apps. Keeps Xbox, Store, Defender, and Windows Update intact.",
       "categories": ["ui", "privacy", "edge", "tasks", "appx", "system", "appx-optional"]
+    },
+    {
+      "id": "all",
+      "title": "Everything (all 85 tweaks at once)",
+      "description": "Applies the entire 85-item catalog at once: Lean + DISM Optional Features + Dev & Power tweaks + Xbox stack removal. Keeps Store, Windows Update, and Defender intact.",
+      "categories": ["ui", "privacy", "edge", "tasks", "features", "dev", "appx", "system", "appx-optional", "appx-xbox"]
     }
   ]
 }

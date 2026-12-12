@@ -52,6 +52,12 @@ public sealed class ScheduledTaskOperationSpec
     [JsonIgnore] public string FullPath => $"{ScheduledTaskEngine.NormalizeTaskPath(TaskPath)}{TaskName}";
 }
 
+public sealed class OptionalFeatureOperationSpec
+{
+    [JsonPropertyName("featureName")] public string FeatureName { get; set; } = "";
+    [JsonPropertyName("desiredState")] public string DesiredState { get; set; } = "Disabled";
+}
+
 public sealed class CatalogItem
 {
     [JsonPropertyName("id")] public string Id { get; set; } = "";
@@ -74,6 +80,9 @@ public sealed class CatalogItem
 
     // ScheduledTask-specific
     [JsonPropertyName("taskOperations")] public List<ScheduledTaskOperationSpec>? TaskOperations { get; set; }
+
+    // OptionalFeature-specific (DISM)
+    [JsonPropertyName("featureOperations")] public List<OptionalFeatureOperationSpec>? FeatureOperations { get; set; }
 
     // Appx-specific
     [JsonPropertyName("packageName")] public string? PackageName { get; set; }
@@ -168,6 +177,31 @@ public sealed class AppliedTaskOpRecord
     public string AppliedState { get; set; } = "Disabled";
 }
 
+public sealed class OptionalFeatureLiveInfo
+{
+    public string FeatureName { get; set; } = "";
+    public string State { get; set; } = "Unknown";
+}
+
+public sealed class OptionalFeatureScanResult
+{
+    public string FeatureName { get; set; } = "";
+    public bool Exists { get; set; }
+    public string CurrentState { get; set; } = "NotPresent";
+    public string DesiredState { get; set; } = "Disabled";
+    public bool Compliant { get; set; }
+}
+
+public sealed class AppliedFeatureOpRecord
+{
+    public string FeatureName { get; set; } = "";
+    public string Status { get; set; } = "";
+    public bool Changed { get; set; }
+    public bool ExistedBefore { get; set; }
+    public string OriginalState { get; set; } = "NotPresent";
+    public string AppliedState { get; set; } = "Disabled";
+}
+
 public sealed class ItemScanResult
 {
     public string Id { get; set; } = "";
@@ -186,6 +220,7 @@ public sealed class ItemScanResult
     public SourceProvenance? Source { get; set; }
     public List<RegistryOpScanResult>? Operations { get; set; }
     public List<ScheduledTaskScanResult>? TaskOperations { get; set; }
+    public List<OptionalFeatureScanResult>? FeatureOperations { get; set; }
     public AppxItemState? AppxState { get; set; }
 }
 
@@ -268,6 +303,7 @@ public sealed class AppliedItemRecord
     public string? Reason { get; set; }
     public List<AppliedRegistryOpRecord>? Operations { get; set; }
     public List<AppliedTaskOpRecord>? TaskOperations { get; set; }
+    public List<AppliedFeatureOpRecord>? FeatureOperations { get; set; }
 
     // Appx-specific
     public string? PackageName { get; set; }
@@ -385,6 +421,8 @@ internal sealed class AppxQueryResultItem
 [JsonSerializable(typeof(List<RunSummary>))]
 [JsonSerializable(typeof(List<AppxQueryResultItem>))]
 [JsonSerializable(typeof(List<ScheduledTaskLiveInfo>))]
+[JsonSerializable(typeof(List<OptionalFeatureLiveInfo>))]
+[JsonSerializable(typeof(List<StartupAppEntry>))]
 internal partial class JettisonJsonContext : JsonSerializerContext
 {
 }

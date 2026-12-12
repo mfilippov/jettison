@@ -57,7 +57,8 @@ public sealed class CatalogItemVm : ObservableObject
     public string RollbackLabel => Scan.RollbackMethod switch
     {
         "RestoreRegistrySnapshot" => "Reversible snapshot",
-        "RestoreTaskState" => "Reversible task state",
+        "RestoreTaskState" or "RestoreScheduledTaskSnapshot" => "Reversible task state",
+        "RestoreOptionalFeature" => "Reversible Windows feature",
         "ReinstallRequired" => "Reinstall via Store / WinGet",
         _ => Scan.RollbackMethod
     };
@@ -65,6 +66,8 @@ public sealed class CatalogItemVm : ObservableObject
     public bool Eligible => Scan.Eligible;
     public bool Compliant => Scan.Compliant;
     public bool RequiresElevation => Scan.RequiresElevation;
+    public bool FeatureNeedsAdmin => Scan.FeatureOperations is { Count: > 0 } &&
+                                     Scan.FeatureOperations.Any(f => f.CurrentState == "RequiresAdmin");
 
     public string CategoryGlyph => Scan.Category.ToLowerInvariant() switch
     {
@@ -72,6 +75,8 @@ public sealed class CatalogItemVm : ObservableObject
         "privacy" => "\uE72E",       // Lock / Privacy
         "edge" => "\uE774",          // Globe / Edge
         "tasks" => "\uE823",         // Clock / Scheduled Tasks
+        "features" => "\uE950",      // Component / Optional Features
+        "dev" => "\uE943",           // Code / Power & Dev
         "appx" => "\uE71D",          // AllApps
         "system" => "\uE713",        // Settings / System
         "appx-optional" => "\uE74C", // Package / Optional Apps
@@ -85,6 +90,8 @@ public sealed class CatalogItemVm : ObservableObject
         "privacy" => new SolidColorBrush(Color.FromArgb(36, 16, 124, 16)),
         "edge" => new SolidColorBrush(Color.FromArgb(36, 0, 153, 188)),
         "tasks" => new SolidColorBrush(Color.FromArgb(36, 0, 130, 114)),
+        "features" => new SolidColorBrush(Color.FromArgb(36, 116, 77, 169)),
+        "dev" => new SolidColorBrush(Color.FromArgb(36, 0, 120, 212)),
         "appx" => new SolidColorBrush(Color.FromArgb(36, 135, 100, 184)),
         "system" => new SolidColorBrush(Color.FromArgb(36, 202, 80, 16)),
         "appx-optional" => new SolidColorBrush(Color.FromArgb(36, 157, 93, 0)),
@@ -98,13 +105,15 @@ public sealed class CatalogItemVm : ObservableObject
         set => SetField(ref _isSelected, value);
     }
 
-    public string StatusText => !Eligible ? "Ineligible" : Compliant ? "Applied" : "Pending";
+    public string StatusText => !Eligible ? "Ineligible" : FeatureNeedsAdmin ? "Needs Admin" : Compliant ? "Applied" : "Pending";
 
     public Brush StatusBackground => !Eligible
         ? new SolidColorBrush(Color.FromRgb(110, 110, 110))
-        : Compliant
-            ? new SolidColorBrush(Color.FromRgb(16, 124, 16))
-            : new SolidColorBrush(Color.FromRgb(0, 103, 192));
+        : FeatureNeedsAdmin
+            ? new SolidColorBrush(Color.FromRgb(157, 93, 0))
+            : Compliant
+                ? new SolidColorBrush(Color.FromRgb(16, 124, 16))
+                : new SolidColorBrush(Color.FromRgb(0, 103, 192));
 
     public string SourceText => Scan.Source is null
         ? "Built-in"
@@ -130,6 +139,14 @@ public sealed class CatalogItemVm : ObservableObject
                 {
                     var mark = t.Compliant ? "[OK]" : "[CHANGE]";
                     lines.Add($"{mark} {t.FullPath}  |  current: {t.CurrentState}  ->  target: {t.DesiredState}");
+                }
+            }
+            else if (Scan.FeatureOperations is { Count: > 0 })
+            {
+                foreach (var f in Scan.FeatureOperations)
+                {
+                    var mark = f.CurrentState == "RequiresAdmin" ? "[ADMIN]" : f.Compliant ? "[OK]" : "[CHANGE]";
+                    lines.Add($"{mark} DISM Feature: {f.FeatureName}  |  current: {f.CurrentState}  ->  target: {f.DesiredState}");
                 }
             }
             else if (Scan.AppxState is not null)
@@ -189,7 +206,12 @@ public sealed class RollbackItemVm
                 }
                 int will = Item.Operations.Count(o => o.Status is "WillRestore" or "Restored" or "RestoredForced");
                 int already = Item.Operations.Count(o => o.Status is "AlreadyRestored" or "SkippedUnchanged");
-                var kindLabel = Item.Kind == "scheduled-task" ? "Scheduled task operations" : "Registry operations";
+                var kindLabel = Item.Kind switch
+                {
+                    "scheduled-task" => "Scheduled task operations",
+                    "optional-feature" => "Windows Optional Feature operations",
+                    _ => "Registry operations"
+                };
                 return $"{kindLabel}: {will} to restore / restored, {already} unchanged or already restored.";
             }
             return Item.Note ?? "";
@@ -222,13 +244,60 @@ public sealed class ProfileButtonVm : ObservableObject
         : new SolidColorBrush(Color.FromArgb(38, 128, 128, 128));
 }
 
+public sealed class StartupAppVm : ObservableObject
+{
+    public StartupAppVm(StartupAppEntry entry)
+    {
+        Entry = entry;
+    }
+
+    public StartupAppEntry Entry { get; }
+    public string Id => Entry.Id;
+    public string Name => Entry.Name;
+    public string Command => Entry.Command;
+    public string LocationLabel => Entry.LocationLabel;
+    public bool RequiresElevation => Entry.RequiresElevation;
+    public bool IsSystemEntry => Entry.IsSystemEntry;
+
+    public bool Enabled
+    {
+        get => Entry.Enabled;
+        set
+        {
+            if (Entry.Enabled == value) return;
+            Entry.Enabled = value;
+            Notify();
+            Notify(nameof(StatusText));
+            Notify(nameof(StatusBackground));
+            Notify(nameof(ToggleButtonText));
+        }
+    }
+
+    public string StatusText => Enabled ? "Enabled" : "Disabled";
+    public string ToggleButtonText => Enabled ? "Disable" : "Enable";
+
+    public Brush StatusBackground => Enabled
+        ? new SolidColorBrush(Color.FromRgb(16, 124, 16))
+        : new SolidColorBrush(Color.FromRgb(110, 110, 110));
+
+    public string IconGlyph => Entry.Location.Contains("Folder", StringComparison.OrdinalIgnoreCase)
+        ? "\uE8B7"
+        : Entry.RequiresElevation ? "\uE7F4" : "\uE77B";
+
+    public Brush IconAccentBrush => Entry.RequiresElevation
+        ? new SolidColorBrush(Color.FromArgb(36, 135, 100, 184))
+        : new SolidColorBrush(Color.FromArgb(36, 0, 120, 212));
+}
+
 public sealed class MainViewModel : ObservableObject
 {
     private readonly DebloatEngine _engine = new();
     private List<CatalogItemVm> _allItems = [];
+    private List<StartupAppVm> _allStartupApps = [];
     private ScanReport? _lastScanReport;
     private string _selectedCategory = "all";
     private string _searchText = "";
+    private string _startupSearchText = "";
     private string _activeSection = "catalog";
     private string _activeProfileId = "recommended";
     private string _themeLabel = "Theme: System";
@@ -244,6 +313,9 @@ public sealed class MainViewModel : ObservableObject
     private int _appliedCount;
     private int _pendingCount;
     private int _selectedCount;
+    private int _startupTotalCount;
+    private int _startupEnabledCount;
+    private int _startupDisabledCount;
     private RunSummary? _selectedRun;
     private RollbackReport? _selectedRunPreview;
     private bool _rollbackRestartExplorer = true;
@@ -252,6 +324,7 @@ public sealed class MainViewModel : ObservableObject
 
     public ObservableCollection<ProfileButtonVm> Profiles { get; } = [];
     public ObservableCollection<CatalogItemVm> VisibleItems { get; } = [];
+    public ObservableCollection<StartupAppVm> VisibleStartupApps { get; } = [];
     public ObservableCollection<RunSummary> Runs { get; } = [];
     public ObservableCollection<RollbackItemVm> RollbackItems { get; } = [];
 
@@ -289,6 +362,7 @@ public sealed class MainViewModel : ObservableObject
             if (SetField(ref _activeSection, value))
             {
                 Notify(nameof(IsCatalogSection));
+                Notify(nameof(IsStartupSection));
                 Notify(nameof(IsHistorySection));
                 Notify(nameof(IsAboutSection));
             }
@@ -296,8 +370,28 @@ public sealed class MainViewModel : ObservableObject
     }
 
     public bool IsCatalogSection => ActiveSection == "catalog";
+    public bool IsStartupSection => ActiveSection == "startup";
     public bool IsHistorySection => ActiveSection == "history";
     public bool IsAboutSection => ActiveSection == "about";
+
+    public int StartupTotalCount { get => _startupTotalCount; set => SetField(ref _startupTotalCount, value); }
+    public int StartupEnabledCount { get => _startupEnabledCount; set => SetField(ref _startupEnabledCount, value); }
+    public int StartupDisabledCount { get => _startupDisabledCount; set => SetField(ref _startupDisabledCount, value); }
+    public bool HasStartupSearchText => !string.IsNullOrEmpty(_startupSearchText);
+    public bool HasNoVisibleStartupApps => VisibleStartupApps.Count == 0;
+
+    public string StartupSearchText
+    {
+        get => _startupSearchText;
+        set
+        {
+            if (SetField(ref _startupSearchText, value))
+            {
+                Notify(nameof(HasStartupSearchText));
+                RefreshStartupFilter();
+            }
+        }
+    }
 
     public string ThemeLabel { get => _themeLabel; set => SetField(ref _themeLabel, value); }
     public string OsBanner { get => _osBanner; set => SetField(ref _osBanner, value); }
@@ -512,8 +606,12 @@ public sealed class MainViewModel : ObservableObject
             var prevSelection = _allItems.ToDictionary(i => i.Id, i => i.IsSelected, StringComparer.OrdinalIgnoreCase);
             bool hadPrev = prevSelection.Count > 0;
 
-            var (scan, runs) = await Task.Run(() => (_engine.Scan(), _engine.ListRuns()));
+            var (scan, runs, startups) = await Task.Run(() => (_engine.Scan(), _engine.ListRuns(), StartupAppsEngine.ListAll()));
             _lastScanReport = scan;
+
+            _allStartupApps = startups.Select(s => new StartupAppVm(s)).ToList();
+            UpdateStartupCounts();
+            RefreshStartupFilter();
 
             OsBanner = $"Windows 11 {scan.OS.EditionId} ({scan.OS.DisplayVersion})  ·  Build {scan.OS.BuildString}  ·  {scan.OS.Architecture}  ·  {scan.OS.User}";
             IsElevated = scan.OS.IsElevated;
@@ -584,6 +682,9 @@ public sealed class MainViewModel : ObservableObject
 
     public List<string> GetSelectedIds()
         => _allItems.Where(i => i.IsSelected).Select(i => i.Id).ToList();
+
+    public bool SelectedRequiresElevation
+        => _allItems.Any(i => i.IsSelected && i.RequiresElevation);
 
     public async Task<PlanReport> BuildPlanForSelectedAsync()
     {
@@ -718,6 +819,49 @@ public sealed class MainViewModel : ObservableObject
         if (string.IsNullOrWhiteSpace(exe)) return;
         Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, Verb = "runas" });
         Application.Current.Shutdown();
+    }
+
+    public void ToggleStartupApp(StartupAppVm vm)
+    {
+        if (vm.RequiresElevation && !IsElevated)
+            throw new UnauthorizedAccessException($"'{vm.Name}' is an all-users startup entry. Click 'Restart as Admin' in the top bar to change it.");
+
+        bool nextState = !vm.Enabled;
+        StartupAppsEngine.SetEnabled(vm.Entry, nextState);
+        vm.Enabled = nextState;
+        UpdateStartupCounts();
+        StatusMessage = $"{(nextState ? "Enabled" : "Disabled")} startup app '{vm.Name}' ({vm.LocationLabel}).";
+    }
+
+    public void RefreshStartupApps()
+    {
+        _allStartupApps = StartupAppsEngine.ListAll().Select(s => new StartupAppVm(s)).ToList();
+        UpdateStartupCounts();
+        RefreshStartupFilter();
+        StatusMessage = $"Refreshed Startup Apps: {StartupEnabledCount} enabled, {StartupDisabledCount} disabled.";
+    }
+
+    private void RefreshStartupFilter()
+    {
+        VisibleStartupApps.Clear();
+        var q = _startupSearchText.Trim();
+        foreach (var item in _allStartupApps)
+        {
+            if (!string.IsNullOrEmpty(q) &&
+                !item.Name.Contains(q, StringComparison.OrdinalIgnoreCase) &&
+                !item.Command.Contains(q, StringComparison.OrdinalIgnoreCase) &&
+                !item.LocationLabel.Contains(q, StringComparison.OrdinalIgnoreCase))
+                continue;
+            VisibleStartupApps.Add(item);
+        }
+        Notify(nameof(HasNoVisibleStartupApps));
+    }
+
+    private void UpdateStartupCounts()
+    {
+        StartupTotalCount = _allStartupApps.Count;
+        StartupEnabledCount = _allStartupApps.Count(s => s.Enabled);
+        StartupDisabledCount = StartupTotalCount - StartupEnabledCount;
     }
 
     private void RefreshFilter()

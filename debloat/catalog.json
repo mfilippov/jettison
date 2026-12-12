@@ -1034,6 +1034,36 @@
       ]
     },
     {
+      "id": "privacy.disable-settings-365-ads",
+      "title": "Disable Microsoft 365 & OneDrive account banners in Windows Settings",
+      "category": "privacy",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Deletes HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent\\DisableConsumerAccountStateContent (or restores prior value) with conflict detection.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Settings_365_Ads.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent",
+          "valueName": "DisableConsumerAccountStateContent",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
       "id": "edge.disable-ads-and-suggestions",
       "title": "Disable Microsoft Edge NTP news feed, shopping assistant, rewards, recommendations & desktop shortcut",
       "category": "edge",
@@ -1453,6 +1483,67 @@
       ]
     },
     {
+      "id": "tasks.disable-feedback-and-flighting-telemetry",
+      "title": "Disable Feedback SIUF, Flighting UsageData, Sustainability, Autochk & Power Diagnostics tasks",
+      "category": "tasks",
+      "kind": "scheduled-task",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreScheduledTaskSnapshot",
+      "rollbackNotes": "Re-enables each telemetry/flighting scheduled task that was enabled before Apply with conflict detection.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Scripts/Features/Telemetry-ScheduledTasks.ps1",
+        "license": "MIT"
+      },
+      "taskOperations": [
+        { "taskPath": "\\Microsoft\\Windows\\Autochk\\", "taskName": "Proxy", "desiredState": "Disabled" },
+        { "taskPath": "\\Microsoft\\Windows\\Feedback\\Siuf\\", "taskName": "DmClient", "desiredState": "Disabled" },
+        { "taskPath": "\\Microsoft\\Windows\\Feedback\\Siuf\\", "taskName": "DmClientOnScenarioDownload", "desiredState": "Disabled" },
+        { "taskPath": "\\Microsoft\\Windows\\Flighting\\FeatureConfig\\", "taskName": "UsageDataFlushing", "desiredState": "Disabled" },
+        { "taskPath": "\\Microsoft\\Windows\\Flighting\\FeatureConfig\\", "taskName": "UsageDataReceiver", "desiredState": "Disabled" },
+        { "taskPath": "\\Microsoft\\Windows\\Flighting\\FeatureConfig\\", "taskName": "UsageDataReporting", "desiredState": "Disabled" },
+        { "taskPath": "\\Microsoft\\Windows\\Flighting\\FeatureConfig\\", "taskName": "GovernedFeatureUsageProcessing", "desiredState": "Disabled" },
+        { "taskPath": "\\Microsoft\\Windows\\Sustainability\\", "taskName": "SustainabilityTelemetry", "desiredState": "Disabled" },
+        { "taskPath": "\\Microsoft\\Windows\\Power Efficiency Diagnostics\\", "taskName": "AnalyzeSystem", "desiredState": "Disabled" }
+      ]
+    },
+    {
+      "id": "tasks.disable-ai-family-and-legacy-maintenance",
+      "title": "Disable FamilySafety, Scheduled Diagnostics, WinSAT, RetailDemo & PCA scheduled tasks",
+      "category": "tasks",
+      "kind": "scheduled-task",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreScheduledTaskSnapshot",
+      "rollbackNotes": "Re-enables each matched FamilySafety/diagnostics/maintenance scheduled task that was enabled before Apply with conflict detection.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "taskOperations": [
+        { "taskPath": "\\Microsoft\\Windows\\Shell\\", "taskName": "FamilySafetyMonitor", "desiredState": "Disabled" },
+        { "taskPath": "\\Microsoft\\Windows\\Shell\\", "taskName": "FamilySafetyRefreshTask", "desiredState": "Disabled" },
+        { "taskPath": "\\Microsoft\\Windows\\Diagnosis\\", "taskName": "Scheduled", "desiredState": "Disabled" },
+        { "taskPath": "\\Microsoft\\Windows\\Maintenance\\", "taskName": "WinSAT", "desiredState": "Disabled" },
+        { "taskPath": "\\Microsoft\\Windows\\RetailDemo\\", "taskName": "CleanupOfflineContent", "desiredState": "Disabled" },
+        { "taskPath": "\\Microsoft\\Windows\\Application Experience\\", "taskName": "PcaPatchDbTask", "desiredState": "Disabled" }
+      ]
+    },
+    {
       "id": "system.disable-game-dvr",
       "title": "Disable background Game DVR capture (opt-in)",
       "category": "system",
@@ -1498,18 +1589,18 @@
     },
     {
       "id": "system.disable-onedrive-sync-policy",
-      "title": "Disable OneDrive background sync client via Group Policy (opt-in; keeps local files untouched)",
+      "title": "Disable OneDrive background sync & startup via Group Policy + StartupApproved (opt-in; keeps local files untouched)",
       "category": "system",
       "kind": "registry",
       "risk": "medium",
-      "scope": "Machine",
+      "scope": "CurrentUser+Machine",
       "requiresElevation": true,
       "supportedEditions": ["All"],
       "architectures": ["Arm64", "X64"],
       "minBuild": 22000,
       "rebootRequirement": "SignOutOrReboot",
       "rollbackMethod": "RestoreRegistrySnapshot",
-      "rollbackNotes": "Deletes HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive\\DisableFileSyncNGSC (and empty OneDrive policy key); never uninstalls OneDrive or modifies local user files.",
+      "rollbackNotes": "Restores OneDrive policy and StartupApproved\\Run\\OneDriveSetup cleanly; never uninstalls OneDrive or modifies local user files.",
       "source": {
         "repo": "farag2/Sophia-Script-for-Windows",
         "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
@@ -1523,6 +1614,13 @@
           "valueName": "DisableFileSyncNGSC",
           "valueKind": "DWord",
           "desiredValue": 1
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run",
+          "valueName": "OneDriveSetup",
+          "valueKind": "Binary",
+          "desiredValue": "AwAAAAAAAAAAAAAA"
         }
       ]
     },
@@ -1684,6 +1782,205 @@
         {
           "hive": "HKLM",
           "subKey": "SYSTEM\\CurrentControlSet\\Services\\SysMain",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        }
+      ]
+    },
+    {
+      "id": "system.disable-diagtrack-and-wer",
+      "title": "Disable DiagTrack telemetry & Windows Error Reporting (WerSvc) services (opt-in; frees ~52 MB)",
+      "category": "system",
+      "kind": "registry",
+      "risk": "medium",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores DiagTrack (typically 2=Automatic) and WerSvc (typically 3=Manual) Start values with conflict detection; Windows Update & Store are unaffected.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Telemetry.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\DiagTrack",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\WerSvc",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        }
+      ]
+    },
+    {
+      "id": "system.disable-cross-device-resume",
+      "title": "Disable Cross-Device Resume, Activity History & Connected Devices Platform (CDPSvc/CDPUserSvc)",
+      "category": "system",
+      "kind": "registry",
+      "risk": "medium",
+      "scope": "CurrentUser+Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores CrossDeviceResume, EnableCdp/Activity policies, and CDPSvc/CDPUserSvc Start types with conflict detection. Re-enable if you use Nearby Share or Phone Resume.",
+      "source": {
+        "repo": "ChrisTitusTech/winutil",
+        "commit": "70c23c80641d7370532af2f619b2842658600842",
+        "path": "config/tweaks.json",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\CrossDeviceResume\\Configuration",
+          "valueName": "IsResumeAllowed",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\CrossDeviceResume\\Configuration",
+          "valueName": "IsOneDriveResumeAllowed",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\System",
+          "valueName": "EnableCdp",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\System",
+          "valueName": "PublishUserActivities",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\System",
+          "valueName": "UploadUserActivities",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\CDPSvc",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\CDPUserSvc",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        }
+      ]
+    },
+    {
+      "id": "system.disable-diagnostic-policy-service",
+      "title": "Disable Diagnostic Policy Service (DPS, opt-in; frees ~16 MB)",
+      "category": "system",
+      "kind": "registry",
+      "risk": "medium",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores DPS Start type back to its original value (typically 2=Automatic). Only needed when running built-in Windows Troubleshooters.",
+      "source": {
+        "repo": "ChrisTitusTech/winutil",
+        "commit": "70c23c80641d7370532af2f619b2842658600842",
+        "path": "config/tweaks.json",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\DPS",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        }
+      ]
+    },
+    {
+      "id": "system.disable-data-usage-service",
+      "title": "Disable Data Usage meter service (DusmSvc, opt-in)",
+      "category": "system",
+      "kind": "registry",
+      "risk": "medium",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores DusmSvc Start type back to its original value (typically 2=Automatic). Re-enable if you track per-app network data usage in Settings.",
+      "source": {
+        "repo": "ChrisTitusTech/winutil",
+        "commit": "70c23c80641d7370532af2f619b2842658600842",
+        "path": "config/tweaks.json",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\DusmSvc",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        }
+      ]
+    },
+    {
+      "id": "system.disable-print-spooler",
+      "title": "Disable Print Spooler service (Spooler, opt-in for PCs without a printer; frees ~22 MB)",
+      "category": "system",
+      "kind": "registry",
+      "risk": "medium",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores Spooler Start type back to its original value (typically 2=Automatic). Roll back or re-enable when you need to print or use Print to PDF.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\Spooler",
           "valueName": "Start",
           "valueKind": "DWord",
           "desiredValue": 4
@@ -2081,6 +2378,136 @@
       "wingetId": "9NTXGKQ8P7N0"
     },
     {
+      "id": "appx.remove-widgets-platform-runtime",
+      "title": "Remove Widgets Platform Runtime (Microsoft.WidgetsPlatformRuntime, opt-in)",
+      "category": "appx-optional",
+      "kind": "appx",
+      "risk": "low",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22621,
+      "rebootRequirement": "None",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Restored alongside Windows Web Experience Pack via Microsoft Store / WinGet (9MSSGKG348SP).",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Microsoft.WidgetsPlatformRuntime",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9MSSGKG348SP",
+      "wingetId": "9MSSGKG348SP"
+    },
+    {
+      "id": "appx.remove-get-help",
+      "title": "Remove Microsoft Get Help app (Microsoft.GetHelp, opt-in)",
+      "category": "appx-optional",
+      "kind": "appx",
+      "risk": "low",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Reinstallable via Microsoft Store / WinGet (9PKDZBMV1H3T); local AppData state is reported separately.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Microsoft.GetHelp",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9PKDZBMV1H3T",
+      "wingetId": "9PKDZBMV1H3T"
+    },
+    {
+      "id": "appx.remove-sticky-notes",
+      "title": "Remove Microsoft Sticky Notes (Microsoft.MicrosoftStickyNotes, opt-in)",
+      "category": "appx-optional",
+      "kind": "appx",
+      "risk": "low",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Reinstallable via Microsoft Store / WinGet (9NBLGGH4QGHW); local AppData state is reported separately.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Microsoft.MicrosoftStickyNotes",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9NBLGGH4QGHW",
+      "wingetId": "9NBLGGH4QGHW"
+    },
+    {
+      "id": "appx.remove-alarms-clock",
+      "title": "Remove Windows Clock & Alarms (Microsoft.WindowsAlarms, opt-in)",
+      "category": "appx-optional",
+      "kind": "appx",
+      "risk": "low",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Reinstallable via Microsoft Store / WinGet (9WZDNCRFJ3PR); local AppData state is reported separately.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Microsoft.WindowsAlarms",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9WZDNCRFJ3PR",
+      "wingetId": "9WZDNCRFJ3PR"
+    },
+    {
+      "id": "appx.remove-sound-recorder",
+      "title": "Remove Windows Sound Recorder (Microsoft.WindowsSoundRecorder, opt-in)",
+      "category": "appx-optional",
+      "kind": "appx",
+      "risk": "low",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Reinstallable via Microsoft Store / WinGet (9WZDNCRFHWKN); local AppData state is reported separately.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Microsoft.WindowsSoundRecorder",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9WZDNCRFHWKN",
+      "wingetId": "9WZDNCRFHWKN"
+    },
+    {
       "id": "appx.remove-xbox-gamebar",
       "title": "Remove Xbox Game Bar overlay (Microsoft.XboxGamingOverlay, opt-in non-gaming PCs)",
       "category": "appx-xbox",
@@ -2183,6 +2610,356 @@
       "removeProvisioned": true,
       "storeId": "9WZDNCRD1HKW",
       "wingetId": "9WZDNCRD1HKW"
+    },
+    {
+      "id": "features.disable-recall",
+      "title": "Disable Windows Recall optional feature via DISM (Copilot+ / 24H2+)",
+      "category": "features",
+      "kind": "optional-feature",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 26100,
+      "rebootRequirement": "Reboot",
+      "rollbackMethod": "RestoreOptionalFeature",
+      "rollbackNotes": "Re-enables the Recall Windows Optional Feature via Enable-WindowsOptionalFeature if it was enabled before Apply.",
+      "source": {
+        "repo": "ChrisTitusTech/winutil",
+        "commit": "70c23c80641d7370532af2f619b2842658600842",
+        "path": "config/tweaks.json",
+        "license": "MIT"
+      },
+      "featureOperations": [
+        { "featureName": "Recall", "desiredState": "Disabled" }
+      ]
+    },
+    {
+      "id": "features.disable-work-folders",
+      "title": "Disable Work Folders Client optional feature via DISM",
+      "category": "features",
+      "kind": "optional-feature",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreOptionalFeature",
+      "rollbackNotes": "Re-enables WorkFolders-Client offline via Enable-WindowsOptionalFeature if it was enabled before Apply.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "featureOperations": [
+        { "featureName": "WorkFolders-Client", "desiredState": "Disabled" }
+      ]
+    },
+    {
+      "id": "features.disable-xps-services",
+      "title": "Disable legacy Microsoft XPS Document Writer optional feature via DISM",
+      "category": "features",
+      "kind": "optional-feature",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreOptionalFeature",
+      "rollbackNotes": "Re-enables Printing-XPSServices-Features via Enable-WindowsOptionalFeature if it was enabled before Apply; Print to PDF remains intact.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "featureOperations": [
+        { "featureName": "Printing-XPSServices-Features", "desiredState": "Disabled" }
+      ]
+    },
+    {
+      "id": "features.disable-windows-media-player-legacy",
+      "title": "Disable legacy Windows Media Player 12 optional feature via DISM (keeps modern Media Player)",
+      "category": "features",
+      "kind": "optional-feature",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreOptionalFeature",
+      "rollbackNotes": "Re-enables legacy WindowsMediaPlayer via Enable-WindowsOptionalFeature if it was enabled before Apply; keeps MediaPlayback codecs and modern Media Player intact.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "featureOperations": [
+        { "featureName": "WindowsMediaPlayer", "desiredState": "Disabled" }
+      ]
+    },
+    {
+      "id": "dev.classic-context-menu",
+      "title": "Restore classic full right-click context menu in File Explorer (no 'Show more options')",
+      "category": "dev",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "ExplorerRestart",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Deletes the HKCU CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\\InprocServer32 override and prunes both empty keys back to CLSID.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Show_More_Options_Context_Menu.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\\InprocServer32",
+          "valueName": "",
+          "valueKind": "String",
+          "desiredValue": ""
+        }
+      ]
+    },
+    {
+      "id": "dev.show-hidden-files",
+      "title": "Show hidden files and folders in File Explorer",
+      "category": "dev",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "ExplorerRestart",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores Explorer\\Advanced\\Hidden back to its exact pre-apply value (typically 2=Hidden).",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Show_Hidden_Folders.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+          "valueName": "Hidden",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
+      "id": "dev.show-seconds-in-clock",
+      "title": "Show seconds in the Windows 11 taskbar system clock",
+      "category": "dev",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22621,
+      "rebootRequirement": "ExplorerRestart",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Deletes ShowSecondsInSystemClock (or restores prior value) with conflict detection.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+          "valueName": "ShowSecondsInSystemClock",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
+      "id": "dev.hide-tabs-in-alt-tab",
+      "title": "Hide Microsoft Edge browser tabs from Alt+Tab window switcher",
+      "category": "dev",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Deletes MultiTaskingAltTabFilter (or restores prior value) with conflict detection.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Hide_Tabs_In_Alt_Tab.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+          "valueName": "MultiTaskingAltTabFilter",
+          "valueKind": "DWord",
+          "desiredValue": 3
+        }
+      ]
+    },
+    {
+      "id": "dev.disable-mouse-acceleration",
+      "title": "Disable Enhance Pointer Precision (mouse acceleration) for 1:1 cursor tracking",
+      "category": "dev",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "SignOutOrReboot",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores exact pre-apply MouseSpeed, MouseThreshold1, and MouseThreshold2 string values (typically 1 / 6 / 10).",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Enhance_Pointer_Precision.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Control Panel\\Mouse",
+          "valueName": "MouseSpeed",
+          "valueKind": "String",
+          "desiredValue": "0"
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Control Panel\\Mouse",
+          "valueName": "MouseThreshold1",
+          "valueKind": "String",
+          "desiredValue": "0"
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Control Panel\\Mouse",
+          "valueName": "MouseThreshold2",
+          "valueKind": "String",
+          "desiredValue": "0"
+        }
+      ]
+    },
+    {
+      "id": "dev.enable-long-paths",
+      "title": "Enable Win32 long file paths (>260 characters) for Git, Node, Rust & C++ builds",
+      "category": "dev",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem\\LongPathsEnabled back to its original value (typically 0).",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Control\\FileSystem",
+          "valueName": "LongPathsEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
+      "id": "dev.enable-verbose-status",
+      "title": "Enable verbose sign-in, shutdown, and Windows Update status messages",
+      "category": "dev",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Deletes HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\VerboseStatus (or restores prior value).",
+      "source": {
+        "repo": "ChrisTitusTech/winutil",
+        "commit": "70c23c80641d7370532af2f619b2842658600842",
+        "path": "config/tweaks.json",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+          "valueName": "VerboseStatus",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
+      "id": "dev.disable-fast-startup",
+      "title": "Disable Fast Startup (hybrid hibernation) for clean cold boots and safe dual-boot",
+      "category": "dev",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power\\HiberbootEnabled back to its original value (typically 1).",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Fast_Startup.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power",
+          "valueName": "HiberbootEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        }
+      ]
     }
   ]
 }

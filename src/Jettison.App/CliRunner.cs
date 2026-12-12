@@ -9,7 +9,10 @@ public static class CliRunner
 {
     private static readonly HashSet<string> CliFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "--scan", "--plan", "--apply", "--rollback", "--list-profiles", "--list-items", "--list-runs", "--version", "-v", "--help", "-h"
+        "--scan", "--plan", "--apply", "--rollback",
+        "--list-profiles", "--list-items", "--list-runs",
+        "--list-startup", "--disable-startup", "--enable-startup",
+        "--version", "-v", "--help", "-h"
     };
 
     public static bool IsCliInvocation(string[] args)
@@ -26,6 +29,7 @@ public static class CliRunner
             string? stateDir = null;
             string? runId = null;
             string? jsonOut = null;
+            string? startupTarget = null;
             bool force = false;
             bool dryRun = false;
             bool restartExplorer = false;
@@ -52,6 +56,9 @@ public static class CliRunner
                     case "--list-profiles": action = "list-profiles"; break;
                     case "--list-items": action = "list-items"; break;
                     case "--list-runs": action = "list-runs"; break;
+                    case "--list-startup": action = "list-startup"; break;
+                    case "--disable-startup": action = "disable-startup"; startupTarget = NextArg(args, ref i, a); break;
+                    case "--enable-startup": action = "enable-startup"; startupTarget = NextArg(args, ref i, a); break;
                     case "--scan": action = "scan"; break;
                     case "--plan": action = "plan"; break;
                     case "--apply": action = "apply"; break;
@@ -108,6 +115,45 @@ public static class CliRunner
                         Console.WriteLine($"- {r.RunId,-22} {r.Timestamp} | profile={r.Profile ?? "custom"} | changed={r.ChangedItems}/{r.TotalItems}");
                     return 0;
 
+                case "list-startup":
+                {
+                    var startups = StartupAppsEngine.ListAll();
+                    WriteJsonIfRequested(jsonOut, DebloatEngine.SerializeJson(startups));
+                    int enabledCnt = startups.Count(s => s.Enabled);
+                    Console.WriteLine($"=== Jettison STARTUP APPS (Total={startups.Count}, Enabled={enabledCnt}, Disabled={startups.Count - enabledCnt}) ===");
+                    foreach (var s in startups)
+                    {
+                        var st = s.Enabled ? "ENABLED" : "DISABLED";
+                        Console.WriteLine($"[{st,-8}] [{s.Location,-13}] {s.Name} -> {s.Command}");
+                    }
+                    return 0;
+                }
+
+                case "disable-startup":
+                case "enable-startup":
+                {
+                    bool wantEnable = action == "enable-startup";
+                    var startups = StartupAppsEngine.ListAll();
+                    var matches = startups
+                        .Where(s => s.Name.Equals(startupTarget, StringComparison.OrdinalIgnoreCase)
+                                 || s.Id.Equals(startupTarget, StringComparison.OrdinalIgnoreCase))
+                        .ToList();
+                    if (matches.Count == 0)
+                    {
+                        Console.Error.WriteLine($"Startup app not found: {startupTarget}");
+                        return 1;
+                    }
+                    var osInfo = DebloatEngine.GetOsInfo();
+                    foreach (var m in matches)
+                    {
+                        if (m.RequiresElevation && !osInfo.IsElevated)
+                            throw new UnauthorizedAccessException($"Modifying all-users startup entry '{m.Name}' ({m.Location}) requires Administrator elevation.");
+                        StartupAppsEngine.SetEnabled(m, wantEnable);
+                        Console.WriteLine($"{(wantEnable ? "Enabled" : "Disabled")} startup app: {m.Name} ({m.Location})");
+                    }
+                    return 0;
+                }
+
                 case "scan":
                 {
                     var report = engine.Scan(profile, catList, idList);
@@ -130,6 +176,11 @@ public static class CliRunner
                         {
                             foreach (var t in r.TaskOperations)
                                 Console.WriteLine($"    {t.FullPath} : current={t.CurrentState} -> target={t.DesiredState}");
+                        }
+                        else if (r.FeatureOperations is not null)
+                        {
+                            foreach (var f in r.FeatureOperations)
+                                Console.WriteLine($"    {f.FeatureName} : current={f.CurrentState} -> target={f.DesiredState}");
                         }
                         else if (r.AppxState is not null)
                         {
@@ -218,7 +269,8 @@ public static class CliRunner
             Jettison — Reversible Windows 11 Debloat & Audit Tool
             Launch with no arguments to open the WPF Fluent GUI, or pass CLI flags:
               --version | -v | --help | -h
-              --list-profiles | --list-items | --list-runs
+              --list-profiles | --list-items | --list-runs | --list-startup
+              --disable-startup <name> | --enable-startup <name>
               --scan [--profile <id>] [--category <cat>] [--item <id>] [--json-out <file>]
               --plan [--profile <id>] [--category <cat>] [--item <id>] [--json-out <file>]
               --apply [--profile <id>] [--run-id <id>] [--restart-explorer] [--json-out <file>]

@@ -45,7 +45,7 @@ public partial class MainWindow : Window
             else if (args[i].Equals("--ui-section", StringComparison.OrdinalIgnoreCase))
             {
                 var sec = args[i + 1].ToLowerInvariant();
-                if (sec is "catalog" or "history" or "about")
+                if (sec is "catalog" or "startup" or "history" or "about")
                     _vm.ActiveSection = sec;
             }
             else if (args[i].Equals("--ui-screenshot", StringComparison.OrdinalIgnoreCase))
@@ -143,6 +143,21 @@ public partial class MainWindow : Window
         WindowBackdropHelper.SyncTitleBarTheme(this, _vm.CurrentForcedDarkMode);
     }
     private void ClearSearchButton_Click(object sender, RoutedEventArgs e) => _vm.SearchText = "";
+    private void ClearStartupSearchButton_Click(object sender, RoutedEventArgs e) => _vm.StartupSearchText = "";
+    private void RefreshStartupButton_Click(object sender, RoutedEventArgs e) => _vm.RefreshStartupApps();
+
+    private void ToggleStartupAppButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: StartupAppVm item }) return;
+        try
+        {
+            _vm.ToggleStartupApp(item);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Startup Apps", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
 
     private void CategoryFilter_Checked(object sender, RoutedEventArgs e)
     {
@@ -156,6 +171,22 @@ public partial class MainWindow : Window
         if (ids.Count == 0)
         {
             MessageBox.Show(this, "Select at least one item or profile first.", "Jettison", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (!_vm.IsElevated && _vm.SelectedRequiresElevation)
+        {
+            var ans = MessageBox.Show(
+                this,
+                "One or more selected tweaks require Administrator privileges (HKLM policies, services, tasks, DISM features, or provisioned apps).\n\nRestart Jettison as Administrator now?",
+                "Administrator Elevation Required",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+            if (ans == MessageBoxResult.Yes)
+            {
+                try { MainViewModel.RelaunchAsAdministrator(); }
+                catch (Exception ex) { MessageBox.Show(this, $"Could not relaunch elevated: {ex.Message}", "Jettison", MessageBoxButton.OK, MessageBoxImage.Warning); }
+            }
             return;
         }
 

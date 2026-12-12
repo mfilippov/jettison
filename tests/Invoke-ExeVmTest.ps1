@@ -110,9 +110,19 @@ function Wait-GuestAfterReboot([int]$timeoutSec = 180) {
 }
 
 $sw = [Diagnostics.Stopwatch]::StartNew()
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class Win32E2eKeepAwake {
+    [DllImport("kernel32.dll")]
+    public static extern uint SetThreadExecutionState(uint esFlags);
+}
+"@ -ErrorAction SilentlyContinue
+# ES_CONTINUOUS (0x80000000) | ES_SYSTEM_REQUIRED (0x00000001) = 2147483649
+$null = [Win32E2eKeepAwake]::SetThreadExecutionState([uint32]2147483649)
 try {
     Write-Output "=== Phase 0: Start clean offline VM (NO .NET installed) & upload ONLY Jettison.exe ==="
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $overlay -Action Start -RunName $RunName -TpmPort $TpmPort -QgaPort $QgaPort -QmpPort $QmpPort
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $overlay -Action Start -RunName $RunName -TpmPort $TpmPort -QgaPort $QgaPort -QmpPort $QmpPort -WaitTimeoutSec 300
     if ($LASTEXITCODE -ne 0) { throw "OverlayVm Start failed ($LASTEXITCODE)" }
 
     $null = Invoke-GuestPs "New-Item -ItemType Directory -Force 'C:\Tools', 'C:\Windows\Temp\exe-test' | Out-Null"
@@ -164,7 +174,7 @@ Write-Output ("GUI_ALIVE PID=$($p.Id) Title='$($p.MainWindowTitle)'")
     $null = Invoke-GuestPs "Get-Process Jettison -ErrorAction SilentlyContinue | ForEach-Object { `$_.CloseMainWindow() | Out-Null }; Start-Sleep -Seconds 2; Get-Process Jettison -ErrorAction SilentlyContinue | Stop-Process -Force" -AsTester
 
     Write-Output "=== Phase 3: Apply + Real Windows Reboot + Persistence ==="
-    $rApply = Run-GuestExe "--apply --profile $Profile --run-id exe-01 --restart-explorer --json-out C:\Windows\Temp\exe-test\02-apply.json"
+    $rApply = Run-GuestExe "--apply --profile $Profile --run-id exe-01 --restart-explorer --json-out C:\Windows\Temp\exe-test\02-apply.json" -TimeoutSec 420
     Write-Output $rApply.Output
     $apply1 = Download-GuestJson 'C:\Windows\Temp\exe-test\02-apply.json' '02-apply.json'
     Assert-Check "Apply created snapshot & applied all $totalItems items" ($apply1.SnapshotAction -eq 'Created' -and $apply1.AnyChanged -and (@($apply1.Items | Where-Object { $_.Status -in @('Applied','AlreadyCompliant') })).Count -eq $totalItems)
@@ -179,6 +189,17 @@ Write-Output ("GUI_ALIVE PID=$($p.Id) Title='$($p.MainWindowTitle)'")
 
     Assert-Check "Post-reboot ALL $totalItems items remain Compliant" ($scanReb.CompliantItems -eq $totalItems) "Compliant=$($scanReb.CompliantItems)/$totalItems"
     Assert-Check 'Post-reboot SecureBoot & TPM intact' ($stReb.SecureBootEnabled -and $stReb.TpmReady)
+
+    if ($Profile -eq 'lean') {
+        $tailCheck = Invoke-GuestPs @'
+$badSvcs = @(Get-Service DiagTrack,WerSvc,CDPSvc,DPS,DusmSvc,Spooler,WSearch,SysMain -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Running' } | ForEach-Object { $_.Name })
+$badProcs = @(Get-Process msedgewebview2,OneDrive,OneDriveSetup,spoolsv -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName } | Select-Object -Unique)
+Write-Output ("RUNNING_SVCS=" + ($badSvcs -join ','))
+Write-Output ("RUNNING_PROCS=" + ($badProcs -join ','))
+'@ -AsTester
+        Write-Output $tailCheck.Output
+        Assert-Check 'Post-reboot ZERO disabled services/bloat processes running' (($tailCheck.Output -match '(?m)^RUNNING_SVCS=\s*$') -and ($tailCheck.Output -match '(?m)^RUNNING_PROCS=\s*$'))
+    }
 
     Write-Output "=== Phase 4: Idempotent Re-Apply + HKCU/HKLM Conflict Rollback + GUI Rollback Screenshot ==="
     $rReapply = Run-GuestExe "--apply --profile $Profile --run-id exe-01 --json-out C:\Windows\Temp\exe-test\04-reapply.json"
@@ -242,6 +263,7 @@ Write-Output ("GUI_ALIVE PID=$($p.Id) Title='$($p.MainWindowTitle)'")
     } catch {}
     throw
 } finally {
+    try { $null = [Win32E2eKeepAwake]::SetThreadExecutionState([uint32]2147483648) } catch {}
     $stopArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $overlay, '-Action', 'Stop', '-RunName', $RunName)
     if (-not $KeepOverlay) { $stopArgs += '-Remove' }
     & powershell @stopArgs
