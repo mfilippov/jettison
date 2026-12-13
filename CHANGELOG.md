@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.5.0 — 2026-12-12
+
+### Highlights
+- **Windows Capabilities Engine (`WindowsCapabilityEngine`, Features on Demand)**:
+  - Full `Scan`, `Plan`, `Apply`, and honest `Rollback` support for `kind: "windows-capability"` items with wildcard pattern matching (`App.StepsRecorder*`, `Browser.InternetExplorer*`, `VBSCRIPT*`, `Microsoft.Windows.PowerShell.ISE*`, `MathRecognizer*`).
+  - Graceful non-admin fallback (`Needs Admin` badge when launched as Standard User) and honest `ReinstallRequired` rollback reporting exact `Add-WindowsCapability -Online -Name '<fullName>'` commands.
+- **Wave 5 Catalog Expansion — 101 Items & 15 Profiles** (+16 items, +2 opt-in profiles `capabilities-clean` & `hardening`, `all` updated to **101 items**):
+  - **`capabilities` (+5, new `capabilities-clean` profile):** Remove deprecated Steps Recorder, legacy Internet Explorer 11 mode, legacy VBScript engine, legacy PowerShell 5.1 ISE (keeps `powershell.exe`), and Math Input Recognizer.
+  - **`features` (+4 → 8 in `features-clean`, 100% offline-reversible DISM):** Disable `SmbDirect` (RDMA), `Printing-Foundation-InternetPrinting-Client` (legacy IPP 1.0), `MSRDC-Infrastructure`, and `WCF-TCP-PortSharing45`.
+  - **`hardening` (+7, new `hardening` profile, 100% reversible):** Disable Modern Standby Networking (saves laptop battery), Location policy & `lfsvc`, OEM Device Auto-App download, BitLocker Auto-Encryption (preserves existing BitLocker), SMB file-sharing Server (`LanmanServer`, port 445) / `SSDPSRV` / `wisvc` (keeps outgoing SMB `LanmanWorkstation`), Hide Explorer `Home` pin (prunes CLSID key on rollback), and Hibernation (`hiberfil.sys`) off.
+- **UI**: Added `Capabilities` and `Hardening` category filter pills, glyphs, and Plan/Rollback summaries (verified in Dark & Light modes via `tests/Capture-UiScreenshots.ps1`).
+- **Verification**:
+  - **26/26 xUnit unit tests** passing (~153 ms), adding `WindowsCapabilityEngine` wildcard & non-admin fallback coverage.
+  - **13/13 clean-VM Wave 5 offline E2E checks (`tests/Invoke-Wave5VmTest.ps1`, 320.9s)** on .NET-free Windows 11 ARM64 `26300.9457`: `hardening` 7/7 apply + 12/12 exact rollback & `HomeCLSID=PRUNED`, 8 DISM features + 5 capabilities apply → real Windows reboot (`8/8` features + `5/5` capabilities Compliant, Secure Boot & TPM intact) → DISM rollback (`0 mismatches`) + `5/5` honest `ReinstallRequired`.
+
 ## v0.4.0 — 2026-12-12
 
 ### Highlights

@@ -2960,6 +2960,467 @@
           "desiredValue": 0
         }
       ]
+    },
+    {
+      "id": "features.disable-smb-direct",
+      "title": "Disable SMB Direct (RDMA) optional feature via DISM (enterprise RDMA NICs only)",
+      "category": "features",
+      "kind": "optional-feature",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreOptionalFeature",
+      "rollbackNotes": "Re-enables SmbDirect offline via Enable-WindowsOptionalFeature if it was enabled before Apply; standard SMB file sharing is unaffected.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "featureOperations": [
+        { "featureName": "SmbDirect", "desiredState": "Disabled" }
+      ]
+    },
+    {
+      "id": "features.disable-internet-printing-client",
+      "title": "Disable legacy Internet Printing Client (IPP 1.0) optional feature via DISM",
+      "category": "features",
+      "kind": "optional-feature",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreOptionalFeature",
+      "rollbackNotes": "Re-enables Printing-Foundation-InternetPrinting-Client offline via Enable-WindowsOptionalFeature; standard local/LAN/PDF printing stays intact.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "featureOperations": [
+        { "featureName": "Printing-Foundation-InternetPrinting-Client", "desiredState": "Disabled" }
+      ]
+    },
+    {
+      "id": "features.disable-msrdc",
+      "title": "Disable Remote Differential Compression (MSRDC-Infrastructure) optional feature via DISM",
+      "category": "features",
+      "kind": "optional-feature",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreOptionalFeature",
+      "rollbackNotes": "Re-enables MSRDC-Infrastructure offline via Enable-WindowsOptionalFeature if it was enabled before Apply.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "featureOperations": [
+        { "featureName": "MSRDC-Infrastructure", "desiredState": "Disabled" }
+      ]
+    },
+    {
+      "id": "features.disable-wcf-port-sharing",
+      "title": "Disable legacy .NET 4.5 WCF Net.Tcp Port Sharing optional feature via DISM",
+      "category": "features",
+      "kind": "optional-feature",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreOptionalFeature",
+      "rollbackNotes": "Re-enables WCF-TCP-PortSharing45 offline via Enable-WindowsOptionalFeature if it was enabled before Apply; keeps .NET 4.8 runtime intact.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "featureOperations": [
+        { "featureName": "WCF-TCP-PortSharing45", "desiredState": "Disabled" }
+      ]
+    },
+    {
+      "id": "capabilities.remove-steps-recorder",
+      "title": "Remove deprecated Windows Steps Recorder capability (App.StepsRecorder)",
+      "category": "capabilities",
+      "kind": "windows-capability",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "ReinstallCapability",
+      "rollbackNotes": "Removed Windows Capability (Feature on Demand) can be reinstalled via Add-WindowsCapability -Online (requires Windows Update).",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "capabilityOperations": [
+        { "capabilityPattern": "App.StepsRecorder*", "desiredState": "NotPresent" }
+      ]
+    },
+    {
+      "id": "capabilities.remove-ie-mode",
+      "title": "Remove legacy Internet Explorer 11 mode capability (Browser.InternetExplorer)",
+      "category": "capabilities",
+      "kind": "windows-capability",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "ReinstallCapability",
+      "rollbackNotes": "Reinstallable via Add-WindowsCapability -Online (requires Windows Update); keeps Microsoft Edge and WebView2 intact.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "capabilityOperations": [
+        { "capabilityPattern": "Browser.InternetExplorer*", "desiredState": "NotPresent" }
+      ]
+    },
+    {
+      "id": "capabilities.remove-vbscript",
+      "title": "Remove deprecated legacy VBScript engine capability (VBSCRIPT)",
+      "category": "capabilities",
+      "kind": "windows-capability",
+      "risk": "medium",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 26100,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "ReinstallCapability",
+      "rollbackNotes": "Opt-in security hardening (do not remove if you run legacy .vbs scripts). Reinstallable via Add-WindowsCapability -Online.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "capabilityOperations": [
+        { "capabilityPattern": "VBSCRIPT*", "desiredState": "NotPresent" }
+      ]
+    },
+    {
+      "id": "capabilities.remove-powershell-ise",
+      "title": "Remove legacy Windows PowerShell 5.1 ISE editor capability (keeps powershell.exe)",
+      "category": "capabilities",
+      "kind": "windows-capability",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "ReinstallCapability",
+      "rollbackNotes": "Removes only the legacy PowerShell ISE GUI editor (powershell.exe and Windows Terminal stay intact). Reinstallable via Add-WindowsCapability -Online.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "capabilityOperations": [
+        { "capabilityPattern": "Microsoft.Windows.PowerShell.ISE*", "desiredState": "NotPresent" }
+      ]
+    },
+    {
+      "id": "capabilities.remove-math-recognizer",
+      "title": "Remove legacy handwritten Math Input Recognizer capability (MathRecognizer)",
+      "category": "capabilities",
+      "kind": "windows-capability",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "ReinstallCapability",
+      "rollbackNotes": "Reinstallable via Add-WindowsCapability -Online (requires Windows Update).",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "capabilityOperations": [
+        { "capabilityPattern": "MathRecognizer*", "desiredState": "NotPresent" }
+      ]
+    },
+    {
+      "id": "hardening.disable-modern-standby-networking",
+      "title": "Disable network connectivity during Modern Standby sleep (saves laptop battery)",
+      "category": "hardening",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Deletes PowerSettings policy GUID f15576e8-98b7-4186-b944-eafa664402d9 AC/DC values (or restores prior values) with conflict detection.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Modern_Standby_Networking.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Power\\PowerSettings\\f15576e8-98b7-4186-b944-eafa664402d9",
+          "valueName": "ACSettingIndex",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Power\\PowerSettings\\f15576e8-98b7-4186-b944-eafa664402d9",
+          "valueName": "DCSettingIndex",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        }
+      ]
+    },
+    {
+      "id": "hardening.disable-location-tracking",
+      "title": "Disable Windows Location Services policy & Geolocation service (lfsvc)",
+      "category": "hardening",
+      "kind": "registry",
+      "risk": "medium",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Deletes LocationAndSensors\\DisableLocation policy and restores lfsvc Start type (typically 3=Manual).",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Location_Services.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\LocationAndSensors",
+          "valueName": "DisableLocation",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\lfsvc",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        }
+      ]
+    },
+    {
+      "id": "hardening.disable-device-auto-app-download",
+      "title": "Disable automatic OEM companion app & metadata downloads when plugging in hardware",
+      "category": "hardening",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Deletes HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Device Metadata\\PreventDeviceMetadataFromNetwork (or restores prior value).",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Device_Auto_App_Download.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\Device Metadata",
+          "valueName": "PreventDeviceMetadataFromNetwork",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
+      "id": "hardening.disable-bitlocker-auto-encryption",
+      "title": "Prevent automatic BitLocker Device Encryption on clean/new drives (keeps existing BitLocker intact)",
+      "category": "hardening",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores or removes Control\\BitLocker\\PreventDeviceEncryption; never decrypts already-encrypted volumes.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Bitlocker_Auto_Encryption.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Control\\BitLocker",
+          "valueName": "PreventDeviceEncryption",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
+      "id": "hardening.disable-smb-server-ssdp-insider",
+      "title": "Disable SMB file-sharing Server (LanmanServer, closes port 445), SSDP/UPnP & Windows Insider service",
+      "category": "hardening",
+      "kind": "registry",
+      "risk": "medium",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores LanmanServer, SSDPSRV, and wisvc Start values with conflict detection. Outgoing access to remote SMB shares (LanmanWorkstation) remains intact.",
+      "source": {
+        "repo": "ChrisTitusTech/winutil",
+        "commit": "70c23c80641d7370532af2f619b2842658600842",
+        "path": "config/tweaks.json",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\LanmanServer",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\SSDPSRV",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\wisvc",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        }
+      ]
+    },
+    {
+      "id": "hardening.hide-explorer-home",
+      "title": "Hide 'Home' quick-access pin from File Explorer navigation sidebar (HKCU)",
+      "category": "hardening",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22621,
+      "rebootRequirement": "ExplorerRestart",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Deletes the HKCU CLSID\\{f874310e-b6b7-47dc-bc84-b9e6b38f5903} override and prunes the created key.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Hide_Home_from_Explorer.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Classes\\CLSID\\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}",
+          "valueName": "System.IsPinnedToNameSpaceTree",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        }
+      ]
+    },
+    {
+      "id": "hardening.disable-hibernation",
+      "title": "Disable Hibernation policy & menu option (opt-in for desktops; frees hiberfil.sys on reboot)",
+      "category": "hardening",
+      "kind": "registry",
+      "risk": "medium",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores HibernateEnabled and ShowHibernateOption back to their pre-apply values. Do not use on laptops that rely on Hibernate.",
+      "source": {
+        "repo": "ChrisTitusTech/winutil",
+        "commit": "70c23c80641d7370532af2f619b2842658600842",
+        "path": "config/tweaks.json",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power",
+          "valueName": "HibernateEnabled",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FlyoutMenuSettings",
+          "valueName": "ShowHibernateOption",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        }
+      ]
     }
   ]
 }

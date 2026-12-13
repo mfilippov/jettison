@@ -26,12 +26,13 @@ public partial class PlanDialog : Window
         RunIdBox.Text = $"run-{DateTime.Now:yyyyMMdd-HHmmss}";
         int willChange = plan.WillChangeItems;
         int appxChanges = plan.Items.Count(i => i.WillChange && i.RollbackMethod == "ReinstallRequired");
+        int capChanges = plan.Items.Count(i => i.WillChange && i.RollbackMethod == "ReinstallCapability");
         int taskChanges = plan.Items.Count(i => i.WillChange && (i.RollbackMethod == "RestoreTaskState" || i.RollbackMethod == "RestoreScheduledTaskSnapshot"));
         int featChanges = plan.Items.Count(i => i.WillChange && i.RollbackMethod == "RestoreOptionalFeature");
-        int regChanges = willChange - appxChanges - taskChanges - featChanges;
+        int regChanges = willChange - appxChanges - capChanges - taskChanges - featChanges;
 
         SummaryText.Text =
-            $"Selected {plan.TotalItems} item(s): {willChange} will change ({regChanges} registry, {taskChanges} scheduled-task, {featChanges} optional-feature, {appxChanges} Appx), {plan.TotalItems - willChange} already compliant or ineligible.";
+            $"Selected {plan.TotalItems} item(s): {willChange} will change ({regChanges} registry, {taskChanges} tasks, {featChanges} features, {capChanges} capabilities, {appxChanges} Appx), {plan.TotalItems - willChange} already compliant or ineligible.";
 
         RollbackNotice.Text =
             "A full pre-apply snapshot will be saved under C:\\ProgramData\\Jettison\\runs\\<RunId>\\snapshot.json. Registry, scheduled-task, and optional-feature tweaks support conflict-aware rollback; removed Appx packages can be reinstalled via Microsoft Store / WinGet.";

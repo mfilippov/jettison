@@ -59,6 +59,7 @@ public sealed class CatalogItemVm : ObservableObject
         "RestoreRegistrySnapshot" => "Reversible snapshot",
         "RestoreTaskState" or "RestoreScheduledTaskSnapshot" => "Reversible task state",
         "RestoreOptionalFeature" => "Reversible Windows feature",
+        "ReinstallCapability" => "Reinstall via Windows Update",
         "ReinstallRequired" => "Reinstall via Store / WinGet",
         _ => Scan.RollbackMethod
     };
@@ -66,8 +67,9 @@ public sealed class CatalogItemVm : ObservableObject
     public bool Eligible => Scan.Eligible;
     public bool Compliant => Scan.Compliant;
     public bool RequiresElevation => Scan.RequiresElevation;
-    public bool FeatureNeedsAdmin => Scan.FeatureOperations is { Count: > 0 } &&
-                                     Scan.FeatureOperations.Any(f => f.CurrentState == "RequiresAdmin");
+    public bool FeatureNeedsAdmin =>
+        (Scan.FeatureOperations is { Count: > 0 } && Scan.FeatureOperations.Any(f => f.CurrentState == "RequiresAdmin"))
+        || (Scan.CapabilityOperations is { Count: > 0 } && Scan.CapabilityOperations.Any(c => c.CurrentState == "RequiresAdmin"));
 
     public string CategoryGlyph => Scan.Category.ToLowerInvariant() switch
     {
@@ -76,6 +78,8 @@ public sealed class CatalogItemVm : ObservableObject
         "edge" => "\uE774",          // Globe / Edge
         "tasks" => "\uE823",         // Clock / Scheduled Tasks
         "features" => "\uE950",      // Component / Optional Features
+        "capabilities" => "\uE7B8",  // Package / Windows Capabilities
+        "hardening" => "\uE83D",     // Shield / Hardening & Power
         "dev" => "\uE943",           // Code / Power & Dev
         "appx" => "\uE71D",          // AllApps
         "system" => "\uE713",        // Settings / System
@@ -91,6 +95,8 @@ public sealed class CatalogItemVm : ObservableObject
         "edge" => new SolidColorBrush(Color.FromArgb(36, 0, 153, 188)),
         "tasks" => new SolidColorBrush(Color.FromArgb(36, 0, 130, 114)),
         "features" => new SolidColorBrush(Color.FromArgb(36, 116, 77, 169)),
+        "capabilities" => new SolidColorBrush(Color.FromArgb(36, 177, 70, 194)),
+        "hardening" => new SolidColorBrush(Color.FromArgb(36, 196, 43, 28)),
         "dev" => new SolidColorBrush(Color.FromArgb(36, 0, 120, 212)),
         "appx" => new SolidColorBrush(Color.FromArgb(36, 135, 100, 184)),
         "system" => new SolidColorBrush(Color.FromArgb(36, 202, 80, 16)),
@@ -149,6 +155,14 @@ public sealed class CatalogItemVm : ObservableObject
                     lines.Add($"{mark} DISM Feature: {f.FeatureName}  |  current: {f.CurrentState}  ->  target: {f.DesiredState}");
                 }
             }
+            else if (Scan.CapabilityOperations is { Count: > 0 })
+            {
+                foreach (var c in Scan.CapabilityOperations)
+                {
+                    var mark = c.CurrentState == "RequiresAdmin" ? "[ADMIN]" : c.Compliant ? "[OK]" : "[CHANGE]";
+                    lines.Add($"{mark} Windows Capability: {c.FullName}  |  current: {c.CurrentState}  ->  target: {c.DesiredState}");
+                }
+            }
             else if (Scan.AppxState is not null)
             {
                 var a = Scan.AppxState;
@@ -195,6 +209,12 @@ public sealed class RollbackItemVm
             if (Item.Kind == "appx")
             {
                 return $"Package={Item.PackageName} | CurrentUserNow={Item.CurrentUserInstalledNow} | ProvisionedNow={Item.ProvisionedInstalledNow} | AppDataBefore={Item.AppDataExistedBefore} -> Now={Item.AppDataExistsNow}";
+            }
+            if (Item.Kind == "windows-capability")
+            {
+                return !string.IsNullOrWhiteSpace(Item.ReinstallCommand)
+                    ? $"Reinstall (requires Windows Update): {Item.ReinstallCommand}"
+                    : Item.Note ?? "No capability changes.";
             }
             if (Item.Operations is { Count: > 0 })
             {

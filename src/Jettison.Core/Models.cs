@@ -58,6 +58,12 @@ public sealed class OptionalFeatureOperationSpec
     [JsonPropertyName("desiredState")] public string DesiredState { get; set; } = "Disabled";
 }
 
+public sealed class WindowsCapabilityOperationSpec
+{
+    [JsonPropertyName("capabilityPattern")] public string CapabilityPattern { get; set; } = "";
+    [JsonPropertyName("desiredState")] public string DesiredState { get; set; } = "NotPresent";
+}
+
 public sealed class CatalogItem
 {
     [JsonPropertyName("id")] public string Id { get; set; } = "";
@@ -83,6 +89,9 @@ public sealed class CatalogItem
 
     // OptionalFeature-specific (DISM)
     [JsonPropertyName("featureOperations")] public List<OptionalFeatureOperationSpec>? FeatureOperations { get; set; }
+
+    // WindowsCapability-specific (DISM Features on Demand)
+    [JsonPropertyName("capabilityOperations")] public List<WindowsCapabilityOperationSpec>? CapabilityOperations { get; set; }
 
     // Appx-specific
     [JsonPropertyName("packageName")] public string? PackageName { get; set; }
@@ -202,6 +211,33 @@ public sealed class AppliedFeatureOpRecord
     public string AppliedState { get; set; } = "Disabled";
 }
 
+public sealed class WindowsCapabilityLiveInfo
+{
+    public string Name { get; set; } = "";
+    public string State { get; set; } = "Unknown";
+}
+
+public sealed class WindowsCapabilityScanResult
+{
+    public string CapabilityPattern { get; set; } = "";
+    public string FullName { get; set; } = "";
+    public bool Exists { get; set; }
+    public string CurrentState { get; set; } = "NotPresent";
+    public string DesiredState { get; set; } = "NotPresent";
+    public bool Compliant { get; set; }
+}
+
+public sealed class AppliedCapabilityOpRecord
+{
+    public string CapabilityPattern { get; set; } = "";
+    public string FullName { get; set; } = "";
+    public string Status { get; set; } = "";
+    public bool Changed { get; set; }
+    public bool ExistedBefore { get; set; }
+    public string OriginalState { get; set; } = "NotPresent";
+    public string AppliedState { get; set; } = "NotPresent";
+}
+
 public sealed class ItemScanResult
 {
     public string Id { get; set; } = "";
@@ -221,6 +257,7 @@ public sealed class ItemScanResult
     public List<RegistryOpScanResult>? Operations { get; set; }
     public List<ScheduledTaskScanResult>? TaskOperations { get; set; }
     public List<OptionalFeatureScanResult>? FeatureOperations { get; set; }
+    public List<WindowsCapabilityScanResult>? CapabilityOperations { get; set; }
     public AppxItemState? AppxState { get; set; }
 }
 
@@ -304,6 +341,7 @@ public sealed class AppliedItemRecord
     public List<AppliedRegistryOpRecord>? Operations { get; set; }
     public List<AppliedTaskOpRecord>? TaskOperations { get; set; }
     public List<AppliedFeatureOpRecord>? FeatureOperations { get; set; }
+    public List<AppliedCapabilityOpRecord>? CapabilityOperations { get; set; }
 
     // Appx-specific
     public string? PackageName { get; set; }
@@ -422,6 +460,7 @@ internal sealed class AppxQueryResultItem
 [JsonSerializable(typeof(List<AppxQueryResultItem>))]
 [JsonSerializable(typeof(List<ScheduledTaskLiveInfo>))]
 [JsonSerializable(typeof(List<OptionalFeatureLiveInfo>))]
+[JsonSerializable(typeof(List<WindowsCapabilityLiveInfo>))]
 [JsonSerializable(typeof(List<StartupAppEntry>))]
 internal partial class JettisonJsonContext : JsonSerializerContext
 {

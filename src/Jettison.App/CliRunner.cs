@@ -182,6 +182,11 @@ public static class CliRunner
                             foreach (var f in r.FeatureOperations)
                                 Console.WriteLine($"    {f.FeatureName} : current={f.CurrentState} -> target={f.DesiredState}");
                         }
+                        else if (r.CapabilityOperations is not null)
+                        {
+                            foreach (var c in r.CapabilityOperations)
+                                Console.WriteLine($"    {c.FullName} : current={c.CurrentState} -> target={c.DesiredState}");
+                        }
                         else if (r.AppxState is not null)
                         {
                             var a = r.AppxState;
@@ -232,7 +237,10 @@ public static class CliRunner
                         }
                         else if (r.Status == "ReinstallRequired")
                         {
-                            Console.WriteLine($"    Reinstall: {r.ReinstallCommand} | AppDataBefore={r.AppDataExistedBefore} AppDataNow={r.AppDataExistsNow}");
+                            if (r.Kind == "windows-capability")
+                                Console.WriteLine($"    Reinstall: {r.ReinstallCommand}");
+                            else
+                                Console.WriteLine($"    Reinstall: {r.ReinstallCommand} | AppDataBefore={r.AppDataExistedBefore} AppDataNow={r.AppDataExistsNow}");
                         }
                     }
                     return report.ConflictCount > 0 ? 2 : 0;

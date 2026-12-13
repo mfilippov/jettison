@@ -13,8 +13,8 @@ public sealed class CatalogTests
         var notices = CatalogLoader.LoadThirdPartyNotices();
 
         Assert.Equal(1, cat.SchemaVersion);
-        Assert.Equal(85, cat.Items.Count);
-        Assert.Equal(13, profs.Profiles.Count);
+        Assert.Equal(101, cat.Items.Count);
+        Assert.Equal(15, profs.Profiles.Count);
         Assert.Contains("Win11Debloat", notices);
         Assert.Contains("Sophia Script", notices);
         Assert.Contains("WinUtil", notices);
@@ -30,8 +30,8 @@ public sealed class CatalogTests
         {
             Assert.True(seenIds.Add(item.Id), $"Duplicate item id: {item.Id}");
             Assert.False(string.IsNullOrWhiteSpace(item.Title));
-            Assert.Contains(item.Category, new[] { "ui", "privacy", "edge", "tasks", "features", "dev", "system", "appx", "appx-optional", "appx-xbox" });
-            Assert.Contains(item.Kind, new[] { "registry", "scheduled-task", "optional-feature", "appx" });
+            Assert.Contains(item.Category, new[] { "ui", "privacy", "edge", "tasks", "features", "capabilities", "hardening", "dev", "system", "appx", "appx-optional", "appx-xbox" });
+            Assert.Contains(item.Kind, new[] { "registry", "scheduled-task", "optional-feature", "windows-capability", "appx" });
             Assert.False(string.IsNullOrWhiteSpace(item.Scope));
             Assert.False(string.IsNullOrWhiteSpace(item.RollbackMethod));
             Assert.NotNull(item.Source);
@@ -85,6 +85,18 @@ public sealed class CatalogTests
                     Assert.Contains(f.DesiredState, new[] { "Disabled", "Enabled" });
                 }
             }
+            else if (item.Kind == "windows-capability")
+            {
+                Assert.Equal("ReinstallCapability", item.RollbackMethod);
+                Assert.True(item.RequiresElevation, $"Capability {item.Id} must require elevation");
+                Assert.NotNull(item.CapabilityOperations);
+                Assert.NotEmpty(item.CapabilityOperations!);
+                foreach (var c in item.CapabilityOperations!)
+                {
+                    Assert.False(string.IsNullOrWhiteSpace(c.CapabilityPattern));
+                    Assert.Contains(c.DesiredState, new[] { "NotPresent", "Installed" });
+                }
+            }
             else
             {
                 Assert.Equal("ReinstallRequired", item.RollbackMethod);
@@ -101,14 +113,16 @@ public sealed class CatalogTests
     [InlineData("privacy-safe", 15)]
     [InlineData("edge-clean", 5)]
     [InlineData("tasks-clean", 5)]
-    [InlineData("features-clean", 4)]
+    [InlineData("features-clean", 8)]
+    [InlineData("capabilities-clean", 5)]
+    [InlineData("hardening", 7)]
     [InlineData("dev-tweaks", 8)]
     [InlineData("apps-safe", 9)]
     [InlineData("apps-optional", 11)]
     [InlineData("no-xbox", 4)]
     [InlineData("recommended", 46)]
     [InlineData("lean", 69)]
-    [InlineData("all", 85)]
+    [InlineData("all", 101)]
     public void Profiles_ResolveToExpectedItemCounts(string profileId, int expectedCount)
     {
         var engine = new DebloatEngine();
@@ -235,6 +249,38 @@ public sealed class CatalogTests
             using var root = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\JettisonTest", writable: true);
             try { root?.DeleteSubKeyTree(Path.GetFileName(baseKey), throwOnMissingSubKey: false); } catch { }
         }
+    }
+
+    [Fact]
+    public void WindowsCapabilityEngine_WildcardAndAdminFallback_WorksCleanly()
+    {
+        var live = new List<WindowsCapabilityLiveInfo>
+        {
+            new() { Name = "App.StepsRecorder~~~~0.0.1.0", State = "Installed" },
+            new() { Name = "Browser.InternetExplorer~~~~0.0.11.0", State = "NotPresent" }
+        };
+
+        var specs = new List<WindowsCapabilityOperationSpec>
+        {
+            new() { CapabilityPattern = "App.StepsRecorder*", DesiredState = "NotPresent" },
+            new() { CapabilityPattern = "Browser.InternetExplorer*", DesiredState = "NotPresent" },
+            new() { CapabilityPattern = "VBSCRIPT*", DesiredState = "NotPresent" }
+        };
+
+        var eval = WindowsCapabilityEngine.EvaluateOperations(specs, live);
+        Assert.Equal(3, eval.Count);
+        Assert.False(eval[0].Compliant);
+        Assert.Equal("App.StepsRecorder~~~~0.0.1.0", eval[0].FullName);
+        Assert.True(eval[1].Compliant);
+        Assert.True(eval[2].Compliant);
+        Assert.False(eval[2].Exists);
+
+        var unavail = WindowsCapabilityEngine.EvaluateOperations(specs, [], queryUnavailable: true);
+        Assert.All(unavail, r =>
+        {
+            Assert.Equal("RequiresAdmin", r.CurrentState);
+            Assert.False(r.Compliant);
+        });
     }
 
     [Fact]

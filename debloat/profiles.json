@@ -38,8 +38,20 @@
     {
       "id": "features-clean",
       "title": "Disable legacy Windows Optional Features (DISM)",
-      "description": "Opt-in reversible DISM cleanup: disables Recall, Work Folders Client, XPS Document Writer, and Legacy Windows Media Player 12.",
+      "description": "Opt-in reversible DISM cleanup (8 features): Recall, Work Folders, XPS, Legacy WMP 12, SMB Direct RDMA, Internet Printing Client, MSRDC, and WCF Port Sharing.",
       "categories": ["features"]
+    },
+    {
+      "id": "capabilities-clean",
+      "title": "Remove deprecated Windows Capabilities (FoD)",
+      "description": "Opt-in removal of deprecated Features on Demand: Steps Recorder, Internet Explorer mode, VBScript, PowerShell 5.1 ISE, and Math Recognizer (requires Windows Update to reinstall).",
+      "categories": ["capabilities"]
+    },
+    {
+      "id": "hardening",
+      "title": "Battery, Network & Privacy Hardening (opt-in)",
+      "description": "Modern Standby Networking off, Location off, OEM Device Auto-App off, BitLocker Auto-Encryption off, SMB Server/SSDP/Insider services off, Hide Explorer Home, and Hibernation off.",
+      "categories": ["hardening"]
     },
     {
       "id": "dev-tweaks",
@@ -79,9 +91,9 @@
     },
     {
       "id": "all",
-      "title": "Everything (all 85 tweaks at once)",
-      "description": "Applies the entire 85-item catalog at once: Lean + DISM Optional Features + Dev & Power tweaks + Xbox stack removal. Keeps Store, Windows Update, and Defender intact.",
-      "categories": ["ui", "privacy", "edge", "tasks", "features", "dev", "appx", "system", "appx-optional", "appx-xbox"]
+      "title": "Everything (all 101 tweaks at once)",
+      "description": "Applies the entire 101-item catalog at once: Lean + DISM Optional Features + Windows Capabilities + Hardening + Dev & Power tweaks + Xbox removal. Keeps Store, Windows Update, and Defender intact.",
+      "categories": ["ui", "privacy", "edge", "tasks", "features", "capabilities", "hardening", "dev", "appx", "system", "appx-optional", "appx-xbox"]
     }
   ]
 }

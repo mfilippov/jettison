@@ -65,7 +65,8 @@ public sealed class DebloatEngine
         var appxStates = QueryAppxForItems(items);
         var liveTasks = QueryScheduledTasksForItems(items);
         var (liveFeatures, featuresUnavailable) = QueryOptionalFeaturesForItems(items, os);
-        var results = items.Select(it => ScanItem(it, os, appxStates, liveTasks, liveFeatures, featuresUnavailable)).ToList();
+        var (liveCaps, capsUnavailable) = QueryCapabilitiesForItems(items, os);
+        var results = items.Select(it => ScanItem(it, os, appxStates, liveTasks, liveFeatures, featuresUnavailable, liveCaps, capsUnavailable)).ToList();
         int compliant = results.Count(r => r.Compliant);
 
         return new ScanReport
@@ -91,11 +92,12 @@ public sealed class DebloatEngine
         var appxStates = QueryAppxForItems(items);
         var liveTasks = QueryScheduledTasksForItems(items);
         var (liveFeatures, featuresUnavailable) = QueryOptionalFeaturesForItems(items, os);
+        var (liveCaps, capsUnavailable) = QueryCapabilitiesForItems(items, os);
         var planItems = new List<PlanItemResult>(items.Count);
 
         foreach (var item in items)
         {
-            var scan = ScanItem(item, os, appxStates, liveTasks, liveFeatures, featuresUnavailable);
+            var scan = ScanItem(item, os, appxStates, liveTasks, liveFeatures, featuresUnavailable, liveCaps, capsUnavailable);
             var targets = new List<PlanTarget>();
 
             if (item.Kind == "registry" && scan.Operations is not null)
@@ -141,6 +143,24 @@ public sealed class DebloatEngine
                                 : f.Compliant
                                     ? $"NoOp (already {f.CurrentState})"
                                     : $"DISM {f.CurrentState} -> {f.DesiredState}"
+                    });
+                }
+            }
+            else if (item.Kind == "windows-capability" && scan.CapabilityOperations is not null)
+            {
+                foreach (var c in scan.CapabilityOperations)
+                {
+                    targets.Add(new PlanTarget
+                    {
+                        ObjectType = "WindowsCapability (FoD)",
+                        Target = c.FullName,
+                        Action = c.CurrentState == "RequiresAdmin"
+                            ? "Requires Administrator elevation to inspect & remove"
+                            : !c.Exists
+                                ? "NoOp (capability not installed on this build)"
+                                : c.Compliant
+                                    ? $"NoOp (already {c.CurrentState})"
+                                    : $"Remove-WindowsCapability ({c.CurrentState} -> {c.DesiredState})"
                     });
                 }
             }
@@ -222,6 +242,7 @@ public sealed class DebloatEngine
         var appxBeforeAll = QueryAppxForItems(items);
         var tasksBeforeAll = QueryScheduledTasksForItems(items);
         var (featuresBeforeAll, _) = QueryOptionalFeaturesForItems(items, os);
+        var (capsBeforeAll, _) = QueryCapabilitiesForItems(items, os);
         var itemRecords = new List<AppliedItemRecord>(items.Count);
         bool anyChanged = false;
 
@@ -432,6 +453,63 @@ public sealed class DebloatEngine
                     FeatureOperations = featRecords
                 });
             }
+            else if (item.Kind == "windows-capability")
+            {
+                var evaluated = WindowsCapabilityEngine.EvaluateOperations(item.CapabilityOperations ?? [], capsBeforeAll);
+                var toRemove = new List<string>();
+                var capRecords = new List<AppliedCapabilityOpRecord>(evaluated.Count);
+                bool itemChanged = false;
+
+                foreach (var c in evaluated)
+                {
+                    if (!c.Exists || c.Compliant)
+                    {
+                        capRecords.Add(new AppliedCapabilityOpRecord
+                        {
+                            CapabilityPattern = c.CapabilityPattern,
+                            FullName = c.FullName,
+                            Status = c.Exists ? "AlreadyCompliant" : "NotPresent",
+                            Changed = false,
+                            ExistedBefore = c.Exists,
+                            OriginalState = c.CurrentState,
+                            AppliedState = c.DesiredState
+                        });
+                    }
+                    else
+                    {
+                        toRemove.Add(c.FullName);
+                        itemChanged = true;
+                        anyChanged = true;
+                        capRecords.Add(new AppliedCapabilityOpRecord
+                        {
+                            CapabilityPattern = c.CapabilityPattern,
+                            FullName = c.FullName,
+                            Status = "Applied",
+                            Changed = true,
+                            ExistedBefore = true,
+                            OriginalState = c.CurrentState,
+                            AppliedState = c.DesiredState
+                        });
+                    }
+                }
+
+                if (toRemove.Count > 0)
+                {
+                    WindowsCapabilityEngine.RemoveCapabilitiesBatch(toRemove);
+                }
+
+                itemRecords.Add(new AppliedItemRecord
+                {
+                    Id = item.Id,
+                    Title = item.Title,
+                    Category = item.Category,
+                    Kind = "windows-capability",
+                    Scope = item.Scope,
+                    Status = itemChanged ? "Applied" : "AlreadyCompliant",
+                    Changed = itemChanged,
+                    CapabilityOperations = capRecords
+                });
+            }
             else if (item.Kind == "appx" && !string.IsNullOrWhiteSpace(item.PackageName))
             {
                 var before = appxBeforeAll.TryGetValue(item.PackageName, out var st)
@@ -594,6 +672,13 @@ public sealed class DebloatEngine
         var liveFeatureLookup = liveFeatures.ToDictionary(
             f => f.FeatureName,
             f => f,
+            StringComparer.OrdinalIgnoreCase);
+
+        bool hasCapItems = snapItems.Any(r => r.Kind == "windows-capability" && r.CapabilityOperations is { Count: > 0 });
+        var liveCaps = (hasCapItems && os.IsElevated) ? WindowsCapabilityEngine.QueryAll() : [];
+        var liveCapLookup = liveCaps.ToDictionary(
+            c => c.Name,
+            c => c,
             StringComparer.OrdinalIgnoreCase);
 
         int conflictCount = 0;
@@ -937,6 +1022,38 @@ public sealed class DebloatEngine
                     Operations = opResults
                 });
             }
+            else if (rec.Kind == "windows-capability")
+            {
+                var changedCaps = (rec.CapabilityOperations ?? []).Where(c => c.Changed).ToList();
+                if (changedCaps.Count == 0)
+                {
+                    reversedResults.Add(new RollbackItemResult
+                    {
+                        Id = rec.Id,
+                        Title = rec.Title,
+                        Category = rec.Category,
+                        Kind = "windows-capability",
+                        Status = "SkippedUnchanged"
+                    });
+                }
+                else
+                {
+                    bool allInstalledNow = os.IsElevated && changedCaps.All(c =>
+                        liveCapLookup.TryGetValue(c.FullName, out var lc) && WindowsCapabilityEngine.IsInstalledState(lc.State));
+                    var reinstallCmd = string.Join("; ", changedCaps.Select(c => $"Add-WindowsCapability -Online -Name '{c.FullName}'"));
+                    reversedResults.Add(new RollbackItemResult
+                    {
+                        Id = rec.Id,
+                        Title = rec.Title,
+                        Category = rec.Category,
+                        Kind = "windows-capability",
+                        Status = allInstalledNow ? "Reinstalled" : "ReinstallRequired",
+                        RollbackMethod = "ReinstallCapability",
+                        ReinstallCommand = reinstallCmd,
+                        Note = "Removed Windows Capability (Feature on Demand) requires Windows Update / FoD source to reinstall via Add-WindowsCapability."
+                    });
+                }
+            }
             else if (rec.Kind == "appx")
             {
                 if (!rec.Changed)
@@ -1094,6 +1211,15 @@ public sealed class DebloatEngine
         return (OptionalFeatureEngine.QueryAll(), false);
     }
 
+    private static (List<WindowsCapabilityLiveInfo> Capabilities, bool Unavailable) QueryCapabilitiesForItems(IEnumerable<CatalogItem> items, OsInfo os)
+    {
+        if (!items.Any(i => i.Kind == "windows-capability"))
+            return ([], false);
+        if (!os.IsElevated)
+            return ([], true);
+        return (WindowsCapabilityEngine.QueryAll(), false);
+    }
+
     private static (bool Eligible, List<string> Reasons) CheckEligibility(CatalogItem item, OsInfo os)
     {
         var reasons = new List<string>();
@@ -1114,7 +1240,9 @@ public sealed class DebloatEngine
         IReadOnlyDictionary<string, AppxItemState> appxStates,
         IReadOnlyList<ScheduledTaskLiveInfo> liveTasks,
         IReadOnlyList<OptionalFeatureLiveInfo> liveFeatures,
-        bool featuresUnavailable)
+        bool featuresUnavailable,
+        IReadOnlyList<WindowsCapabilityLiveInfo> liveCaps,
+        bool capsUnavailable)
     {
         var (eligible, reasons) = CheckEligibility(item, os);
 
@@ -1209,6 +1337,33 @@ public sealed class DebloatEngine
                 RollbackNotes = item.RollbackNotes,
                 Source = item.Source,
                 FeatureOperations = ops
+            };
+        }
+
+        if (item.Kind == "windows-capability")
+        {
+            var ops = WindowsCapabilityEngine.EvaluateOperations(item.CapabilityOperations ?? [], liveCaps, capsUnavailable);
+            bool allCompliant = !capsUnavailable && ops.All(o => o.Compliant);
+            if (capsUnavailable)
+                reasons.Add("Run as Administrator to inspect/remove Windows Capabilities");
+
+            return new ItemScanResult
+            {
+                Id = item.Id,
+                Title = item.Title,
+                Category = item.Category,
+                Kind = item.Kind,
+                Risk = item.Risk,
+                Scope = item.Scope,
+                RequiresElevation = item.RequiresElevation,
+                Eligible = eligible,
+                EligibilityNotes = reasons,
+                Compliant = allCompliant,
+                RebootRequirement = item.RebootRequirement,
+                RollbackMethod = item.RollbackMethod,
+                RollbackNotes = item.RollbackNotes,
+                Source = item.Source,
+                CapabilityOperations = ops
             };
         }
 

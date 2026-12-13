@@ -277,6 +277,8 @@
                             <RadioButton GroupName="CatFilter" Style="{StaticResource FilterPillRadioButton}" Content="Edge" Tag="edge" Checked="CategoryFilter_Checked" />
                             <RadioButton GroupName="CatFilter" Style="{StaticResource FilterPillRadioButton}" Content="Tasks" Tag="tasks" Checked="CategoryFilter_Checked" />
                             <RadioButton GroupName="CatFilter" Style="{StaticResource FilterPillRadioButton}" Content="Features" Tag="features" Checked="CategoryFilter_Checked" />
+                            <RadioButton GroupName="CatFilter" Style="{StaticResource FilterPillRadioButton}" Content="Capabilities" Tag="capabilities" Checked="CategoryFilter_Checked" />
+                            <RadioButton GroupName="CatFilter" Style="{StaticResource FilterPillRadioButton}" Content="Hardening" Tag="hardening" Checked="CategoryFilter_Checked" />
                             <RadioButton GroupName="CatFilter" Style="{StaticResource FilterPillRadioButton}" Content="Dev" Tag="dev" Checked="CategoryFilter_Checked" />
                             <RadioButton GroupName="CatFilter" Style="{StaticResource FilterPillRadioButton}" Content="Apps" Tag="appx" Checked="CategoryFilter_Checked" />
                             <RadioButton GroupName="CatFilter" Style="{StaticResource FilterPillRadioButton}" Content="System" Tag="system" Checked="CategoryFilter_Checked" />
