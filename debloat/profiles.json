@@ -50,13 +50,13 @@
     {
       "id": "hardening",
       "title": "Battery, Network & Privacy Hardening (opt-in)",
-      "description": "Modern Standby Networking off, Location off, OEM Device Auto-App off, BitLocker Auto-Encryption off, SMB Server/SSDP/Insider services off, Hide Explorer Home, and Hibernation off.",
+      "description": "Modern Standby Networking off, Location off, OEM Device Auto-App off, BitLocker Auto-Encryption off, SMB Server/SSDP/Insider/TrkWks/PhoneSvc/RetailDemo/RemoteRegistry off, LLMNR & WPAD off, Hide Explorer Home, and Hibernation off.",
       "categories": ["hardening"]
     },
     {
       "id": "dev-tweaks",
       "title": "Power User & Developer tweaks (opt-in)",
-      "description": "Classic right-click menu, show hidden files, taskbar seconds, hide Edge tabs in Alt+Tab, disable mouse acceleration, Win32 long paths, verbose status, and disable Fast Startup.",
+      "description": "Classic right-click menu, clean context-menu clutter, hide duplicate removable drives, show hidden files, taskbar seconds, hide Edge tabs in Alt+Tab, disable mouse acceleration, transparency & animations off, Win32 long paths, verbose status, and Fast Startup off.",
       "categories": ["dev"]
     },
     {
@@ -78,6 +78,12 @@
       "categories": ["appx-xbox"]
     },
     {
+      "id": "no-media-apps",
+      "title": "Remove built-in Media Apps (Media Player, Camera, Photos)",
+      "description": "Opt-in removal of Microsoft.ZuneMusic, Microsoft.WindowsCamera, and Microsoft.Windows.Photos for users who prefer VLC/mpv and third-party viewers.",
+      "categories": ["appx-media"]
+    },
+    {
       "id": "recommended",
       "title": "Recommended full safe profile",
       "description": "All 46 curated low-risk reversible UI, privacy, Edge/WebView2, scheduled tasks, and safe consumer Appx removals. Keeps OneDrive, Search Indexer, Print Spooler, DiagTrack, SysMain, Xbox, Store, Defender, and Windows Update intact.",
@@ -91,9 +97,9 @@
     },
     {
       "id": "all",
-      "title": "Everything (all 101 tweaks at once)",
-      "description": "Applies the entire 101-item catalog at once: Lean + DISM Optional Features + Windows Capabilities + Hardening + Dev & Power tweaks + Xbox removal. Keeps Store, Windows Update, and Defender intact.",
-      "categories": ["ui", "privacy", "edge", "tasks", "features", "capabilities", "hardening", "dev", "appx", "system", "appx-optional", "appx-xbox"]
+      "title": "Everything (all 110 tweaks at once)",
+      "description": "Applies the entire 110-item catalog at once: Lean + DISM Optional Features + Windows Capabilities + Hardening + Dev & Power tweaks + Xbox + built-in Media apps removal. Keeps Store, Windows Update, and Defender intact.",
+      "categories": ["ui", "privacy", "edge", "tasks", "features", "capabilities", "hardening", "dev", "appx", "system", "appx-optional", "appx-xbox", "appx-media"]
     }
   ]
 }

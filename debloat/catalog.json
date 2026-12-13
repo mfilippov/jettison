@@ -3421,6 +3421,320 @@
           "desiredValue": 0
         }
       ]
+    },
+    {
+      "id": "hardening.disable-llmnr-and-wpad",
+      "title": "Disable LLMNR multicast name resolution & WPAD auto-proxy discovery (network hardening)",
+      "category": "hardening",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores or deletes DNSClient\\EnableMulticast and Wpad\\WpadOverride without disabling WinHttpAutoProxySvc.",
+      "source": {
+        "repo": "ChrisTitusTech/winutil",
+        "commit": "70c23c80641d7370532af2f619b2842658600842",
+        "path": "config/tweaks.json",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows NT\\DNSClient",
+          "valueName": "EnableMulticast",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\Wpad",
+          "valueName": "WpadOverride",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
+      "id": "hardening.disable-minor-legacy-services",
+      "title": "Disable Distributed Link Tracking (TrkWks), PhoneSvc, RetailDemo & RemoteRegistry services",
+      "category": "hardening",
+      "kind": "registry",
+      "risk": "medium",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores TrkWks, PhoneSvc, RetailDemo, and RemoteRegistry Start types back to exact pre-apply values with conflict detection.",
+      "source": {
+        "repo": "ChrisTitusTech/winutil",
+        "commit": "70c23c80641d7370532af2f619b2842658600842",
+        "path": "config/tweaks.json",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\TrkWks",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\PhoneSvc",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\RetailDemo",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\RemoteRegistry",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        }
+      ]
+    },
+    {
+      "id": "dev.clean-context-menu-clutter",
+      "title": "Hide 'Give access to', 'Include in library' & 'Share' context menu clutter (non-destructive)",
+      "category": "dev",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "ExplorerRestart",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Removes the 3 entries from Shell Extensions\\Blocked (never deletes built-in HKCR shell extension keys).",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Give_access_to_context_menu.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Shell Extensions\\Blocked",
+          "valueName": "{f81e9010-6ea4-11ce-a7ff-00aa003ca9f6}",
+          "valueKind": "String",
+          "desiredValue": ""
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Shell Extensions\\Blocked",
+          "valueName": "{3dad6c5d-2167-4cae-9914-f99e41c12cfa}",
+          "valueKind": "String",
+          "desiredValue": ""
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Shell Extensions\\Blocked",
+          "valueName": "{e2bf9676-5f8f-435c-97eb-11607a5bedf7}",
+          "valueKind": "String",
+          "desiredValue": ""
+        }
+      ]
+    },
+    {
+      "id": "dev.hide-duplicate-removable-drives",
+      "title": "Hide duplicate removable drives from File Explorer navigation pane (HKCU policy)",
+      "category": "dev",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "ExplorerRestart",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Deletes HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\NonEnum\\{F5FB2C77-0E2F-4A16-A381-3E560C68BC83} (never deletes HKLM DelegateFolders).",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Hide_duplicate_removable_drives_from_navigation_pane_of_File_Explorer.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\NonEnum",
+          "valueName": "{F5FB2C77-0E2F-4A16-A381-3E560C68BC83}",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
+      "id": "dev.disable-transparency",
+      "title": "Disable Windows transparency / Mica visual effects (opt-in for VMs, RDP & older GPUs)",
+      "category": "dev",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores Personalize\\EnableTransparency back to its pre-apply value (typically 1).",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Transparency.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+          "valueName": "EnableTransparency",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        }
+      ]
+    },
+    {
+      "id": "dev.disable-animations",
+      "title": "Disable window and taskbar UI animations (opt-in for snappier responsiveness / VMs)",
+      "category": "dev",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "SignOutOrReboot",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores exact pre-apply UserPreferencesMask binary, WindowMetrics\\MinAnimate, and TaskbarAnimations values.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Regfiles/Disable_Animations.reg",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Control Panel\\Desktop",
+          "valueName": "UserPreferencesMask",
+          "valueKind": "Binary",
+          "desiredValue": "kBIHgBAAAAA="
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Control Panel\\Desktop\\WindowMetrics",
+          "valueName": "MinAnimate",
+          "valueKind": "String",
+          "desiredValue": "0"
+        },
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+          "valueName": "TaskbarAnimations",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        }
+      ]
+    },
+    {
+      "id": "appx.remove-media-player",
+      "title": "Remove Windows Media Player app (Microsoft.ZuneMusic, opt-in if using VLC/mpv)",
+      "category": "appx-media",
+      "kind": "appx",
+      "risk": "medium",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Opt-in only if you use third-party players (VLC/mpv). Reinstallable via Store / WinGet (9WZDNCRFJ3PT).",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Microsoft.ZuneMusic",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9WZDNCRFJ3PT",
+      "wingetId": "9WZDNCRFJ3PT"
+    },
+    {
+      "id": "appx.remove-camera",
+      "title": "Remove Windows Camera app (Microsoft.WindowsCamera, opt-in for desktops without webcam)",
+      "category": "appx-media",
+      "kind": "appx",
+      "risk": "medium",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Does not affect webcam drivers or Zoom/Teams/browser cameras. Reinstallable via Store / WinGet (9WZDNCRFJBBG).",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Microsoft.WindowsCamera",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9WZDNCRFJBBG",
+      "wingetId": "9WZDNCRFJBBG"
+    },
+    {
+      "id": "appx.remove-photos",
+      "title": "Remove Microsoft Photos app (Microsoft.Windows.Photos, opt-in if using third-party viewer)",
+      "category": "appx-media",
+      "kind": "appx",
+      "risk": "medium",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Opt-in only if you use an alternative image viewer (e.g. ImageGlass/IrfanView). Reinstallable via Store / WinGet (9WZDNCRFJBH4).",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Microsoft.Windows.Photos",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9WZDNCRFJBH4",
+      "wingetId": "9WZDNCRFJBH4"
     }
   ]
 }

@@ -13,8 +13,8 @@ public sealed class CatalogTests
         var notices = CatalogLoader.LoadThirdPartyNotices();
 
         Assert.Equal(1, cat.SchemaVersion);
-        Assert.Equal(101, cat.Items.Count);
-        Assert.Equal(15, profs.Profiles.Count);
+        Assert.Equal(110, cat.Items.Count);
+        Assert.Equal(16, profs.Profiles.Count);
         Assert.Contains("Win11Debloat", notices);
         Assert.Contains("Sophia Script", notices);
         Assert.Contains("WinUtil", notices);
@@ -30,7 +30,7 @@ public sealed class CatalogTests
         {
             Assert.True(seenIds.Add(item.Id), $"Duplicate item id: {item.Id}");
             Assert.False(string.IsNullOrWhiteSpace(item.Title));
-            Assert.Contains(item.Category, new[] { "ui", "privacy", "edge", "tasks", "features", "capabilities", "hardening", "dev", "system", "appx", "appx-optional", "appx-xbox" });
+            Assert.Contains(item.Category, new[] { "ui", "privacy", "edge", "tasks", "features", "capabilities", "hardening", "dev", "system", "appx", "appx-optional", "appx-xbox", "appx-media" });
             Assert.Contains(item.Kind, new[] { "registry", "scheduled-task", "optional-feature", "windows-capability", "appx" });
             Assert.False(string.IsNullOrWhiteSpace(item.Scope));
             Assert.False(string.IsNullOrWhiteSpace(item.RollbackMethod));
@@ -115,14 +115,15 @@ public sealed class CatalogTests
     [InlineData("tasks-clean", 5)]
     [InlineData("features-clean", 8)]
     [InlineData("capabilities-clean", 5)]
-    [InlineData("hardening", 7)]
-    [InlineData("dev-tweaks", 8)]
+    [InlineData("hardening", 9)]
+    [InlineData("dev-tweaks", 12)]
     [InlineData("apps-safe", 9)]
     [InlineData("apps-optional", 11)]
     [InlineData("no-xbox", 4)]
+    [InlineData("no-media-apps", 3)]
     [InlineData("recommended", 46)]
     [InlineData("lean", 69)]
-    [InlineData("all", 101)]
+    [InlineData("all", 110)]
     public void Profiles_ResolveToExpectedItemCounts(string profileId, int expectedCount)
     {
         var engine = new DebloatEngine();
@@ -281,6 +282,33 @@ public sealed class CatalogTests
             Assert.Equal("RequiresAdmin", r.CurrentState);
             Assert.False(r.Compliant);
         });
+    }
+
+    [Fact]
+    public void SaveAndLoadPreset_RoundTripsAndFlagsUnknownIds()
+    {
+        var engine = new DebloatEngine();
+        var tmpFile = Path.Combine(Path.GetTempPath(), $"jettison-preset-{Guid.NewGuid():N}.json");
+        try
+        {
+            var saved = engine.SavePreset(tmpFile, "My Custom Build", ["ui.hide-taskbar-search", "dev.enable-long-paths", "ui.hide-taskbar-search", "unknown.fake.item"], "Test preset");
+            Assert.Equal(2, saved.ItemIds.Count);
+            Assert.Equal("My Custom Build", saved.Name);
+
+            // Inject an unknown item ID directly into JSON to verify tolerant LoadPreset reporting
+            var json = File.ReadAllText(tmpFile).Replace("\"dev.enable-long-paths\"", "\"dev.enable-long-paths\", \"future.unknown.tweak\"");
+            File.WriteAllText(tmpFile, json);
+
+            var (preset, valid, unknown) = engine.LoadPreset(tmpFile);
+            Assert.Equal("My Custom Build", preset.Name);
+            Assert.Equal(2, valid.Count);
+            Assert.Single(unknown);
+            Assert.Equal("future.unknown.tweak", unknown[0]);
+        }
+        finally
+        {
+            if (File.Exists(tmpFile)) File.Delete(tmpFile);
+        }
     }
 
     [Fact]

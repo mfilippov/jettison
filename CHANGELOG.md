@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.6.0 — 2026-12-13
+
+### Highlights
+- **Wave 6 Catalog Expansion — 110 Items & 16 Profiles** (+9 verified MIT-traced items, +1 opt-in `no-media-apps` profile, `all` updated to **110 items**):
+  - **`hardening` (+2 → 9):** Network hardening (`EnableMulticast=0` disables LLMNR, `WpadOverride=1` disables WPAD without breaking `WinHttpAutoProxySvc`) and minor legacy services disabled (`TrkWks`, `PhoneSvc`, `RetailDemo`, `RemoteRegistry`).
+  - **`dev` (+4 → 12):** Non-destructive Explorer context-menu clutter blocking via official `HKLM\...\Shell Extensions\Blocked` ("Give access to", "Include in library", "Share" — zero OS `HKCR` keys deleted), non-destructive duplicate removable drive hiding via `HKCU\...\Policies\NonEnum`, optional transparency/Mica off (`EnableTransparency=0`), and optional UI animations off (`UserPreferencesMask`, `MinAnimate`, `TaskbarAnimations`).
+  - **`appx-media` (+3, dedicated opt-in `no-media-apps` profile — excluded from `recommended` & `lean`):** Windows Media Player (`Microsoft.ZuneMusic`), Windows Camera (`Microsoft.WindowsCamera`), and Microsoft Photos (`Microsoft.Windows.Photos`), all with verified Store/WinGet IDs.
+- **Portable Custom Presets (GUI + CLI):**
+  - Added `PresetDocument` (`DebloatEngine.SavePreset` / `LoadPreset`) with case-insensitive deduplication and tolerant unknown-ID reporting.
+  - **GUI:** `Save Preset` and `Load Preset` buttons in the left sidebar.
+  - **CLI:** `--preset <file.json>` (supported with `--scan`, `--plan`, `--apply`, `--list-items`) and `--export-preset <file.json>`.
+- **Live EN / RU Localization Switcher (GUI):**
+  - Added `AppStrings` (`Localization.cs`) and a live **`EN / RU`** toggle button in the sidebar (plus `--ui-lang en|ru` for automated UI screenshot verification), updating nav items, KPIs, filter pills, badges, dialogs, and status messages instantaneously.
+- **Engine & Tooling Hardening:**
+  - `ScheduledTaskEngine.SetTaskStatesBatch` now calls `Stop-ScheduledTask` when disabling a task so currently running logon tasks (such as `MicrosoftEdgeUpdateTaskMachineCore`) immediately transition from `Running` → `Disabled`.
+  - Fixed HiDPI screenshot rendering in `MainWindow.RenderWindowToPng` (`VisualTreeHelper.GetDpi` + direct `RenderTargetBitmap.Render(root)`).
+  - Upgraded `tests/Invoke-DebloatBenchmark.ps1` with symmetric NGEN/Defender warmup settling on both arms and committed HiDPI Dark/Light/RU showcase screenshots (`docs/screenshots/`) + `icon.svg` hero & badges to `README.md`.
+- **Verification:**
+  - **28/28 xUnit unit tests** passing (~98 ms), including 110 items / 16 profiles and `SavePreset`/`LoadPreset` round-trip & unknown-ID tests.
+  - **14/14 clean-VM Wave 6 offline E2E checks (`tests/Invoke-Wave6VmTest.ps1`, 324.4s)** on .NET-free Windows 11 ARM64 `26300.9457`: `hardening` (9/9) + `dev-tweaks` (12/12) + `no-media-apps` (3/3) → real Windows reboot (`9/9`, `12/12`, `3/3` Compliant, **0** disabled services running, Secure Boot & TPM intact) → exact rollback (**18/18** hardening ops + `HomeCLSID=PRUNED`, **18/18** dev ops + `Blocked=PRUNED NonEnum=PRUNED`, honest **3/3 `ReinstallRequired`**).
+  - **Fresh `v0.6.0` Cold-Boot VM Benchmark (`bench-lean-v06-clean`, `lean` 69 items, NGEN-settled, median of 2 cold boots):** **-23 processes (-20.7%)**, **-431 threads (-24.7%)**, **-9,052 handles (-22.1%)**, **-10 running services (-13.2%)**, **Idle CPU `1.18% → 0.22%` (-81.4%)**, **-700 MB Top-10 process working set** (`msedgewebview2` -339 MB → 0, `svchost` -250 MB, `OneDrive` -124 MB → 0), **-275.7 MB disk**, **-21/-19 Appx (-41.3% provisioned)**.
+
 ## v0.5.0 — 2026-12-12
 
 ### Highlights

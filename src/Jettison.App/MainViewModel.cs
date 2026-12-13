@@ -45,9 +45,9 @@ public sealed class CatalogItemVm : ObservableObject
     public string Scope => Scan.Scope;
     public string ScopeLabel => Scan.Scope switch
     {
-        "CurrentUser" => "Current user",
-        "Machine" => "System",
-        "CurrentUser+Provisioned" => "Current user & new users",
+        "CurrentUser" => AppStrings.Current.ScopeCurrentUser,
+        "Machine" => AppStrings.Current.ScopeMachine,
+        "CurrentUser+Provisioned" => AppStrings.Current.ScopeUserAndProv,
         _ => Scan.Scope
     };
     public string Risk => Scan.Risk.ToUpperInvariant();
@@ -56,11 +56,11 @@ public sealed class CatalogItemVm : ObservableObject
     public string RollbackMethod => Scan.RollbackMethod;
     public string RollbackLabel => Scan.RollbackMethod switch
     {
-        "RestoreRegistrySnapshot" => "Reversible snapshot",
-        "RestoreTaskState" or "RestoreScheduledTaskSnapshot" => "Reversible task state",
-        "RestoreOptionalFeature" => "Reversible Windows feature",
-        "ReinstallCapability" => "Reinstall via Windows Update",
-        "ReinstallRequired" => "Reinstall via Store / WinGet",
+        "RestoreRegistrySnapshot" => AppStrings.Current.RollbackRegistry,
+        "RestoreTaskState" or "RestoreScheduledTaskSnapshot" => AppStrings.Current.RollbackTask,
+        "RestoreOptionalFeature" => AppStrings.Current.RollbackFeature,
+        "ReinstallCapability" => AppStrings.Current.RollbackCapability,
+        "ReinstallRequired" => AppStrings.Current.RollbackAppx,
         _ => Scan.RollbackMethod
     };
     public string RollbackNotes => Scan.RollbackNotes;
@@ -85,6 +85,7 @@ public sealed class CatalogItemVm : ObservableObject
         "system" => "\uE713",        // Settings / System
         "appx-optional" => "\uE74C", // Package / Optional Apps
         "appx-xbox" => "\uE7FC",     // Game / Xbox
+        "appx-media" => "\uE8B2",    // Photo/Video / Media Apps
         _ => "\uE946"
     };
 
@@ -102,6 +103,7 @@ public sealed class CatalogItemVm : ObservableObject
         "system" => new SolidColorBrush(Color.FromArgb(36, 202, 80, 16)),
         "appx-optional" => new SolidColorBrush(Color.FromArgb(36, 157, 93, 0)),
         "appx-xbox" => new SolidColorBrush(Color.FromArgb(36, 16, 124, 16)),
+        "appx-media" => new SolidColorBrush(Color.FromArgb(36, 194, 57, 179)),
         _ => new SolidColorBrush(Color.FromArgb(32, 128, 128, 128))
     };
 
@@ -111,7 +113,20 @@ public sealed class CatalogItemVm : ObservableObject
         set => SetField(ref _isSelected, value);
     }
 
-    public string StatusText => !Eligible ? "Ineligible" : FeatureNeedsAdmin ? "Needs Admin" : Compliant ? "Applied" : "Pending";
+    public string StatusText => !Eligible
+        ? AppStrings.Current.StatusIneligible
+        : FeatureNeedsAdmin
+            ? AppStrings.Current.StatusNeedsAdmin
+            : Compliant
+                ? AppStrings.Current.StatusApplied
+                : AppStrings.Current.StatusPending;
+
+    public void RefreshLocalizedStrings()
+    {
+        Notify(nameof(ScopeLabel));
+        Notify(nameof(RollbackLabel));
+        Notify(nameof(StatusText));
+    }
 
     public Brush StatusBackground => !Eligible
         ? new SolidColorBrush(Color.FromRgb(110, 110, 110))
@@ -293,8 +308,14 @@ public sealed class StartupAppVm : ObservableObject
         }
     }
 
-    public string StatusText => Enabled ? "Enabled" : "Disabled";
-    public string ToggleButtonText => Enabled ? "Disable" : "Enable";
+    public string StatusText => Enabled ? AppStrings.Current.StartupEnabled : AppStrings.Current.StartupDisabled;
+    public string ToggleButtonText => Enabled ? AppStrings.Current.StartupDisableBtn : AppStrings.Current.StartupEnableBtn;
+
+    public void RefreshLocalizedStrings()
+    {
+        Notify(nameof(StatusText));
+        Notify(nameof(ToggleButtonText));
+    }
 
     public Brush StatusBackground => Enabled
         ? new SolidColorBrush(Color.FromRgb(16, 124, 16))
@@ -341,6 +362,7 @@ public sealed class MainViewModel : ObservableObject
     private bool _rollbackRestartExplorer = true;
 
     public DebloatEngine Engine => _engine;
+    public AppStrings Loc => AppStrings.Current;
 
     public ObservableCollection<ProfileButtonVm> Profiles { get; } = [];
     public ObservableCollection<CatalogItemVm> VisibleItems { get; } = [];
@@ -372,7 +394,25 @@ public sealed class MainViewModel : ObservableObject
                 IsActive = p.Id.Equals("recommended", StringComparison.OrdinalIgnoreCase)
             });
         }
+
+        AppStrings.Current.LanguageChanged += OnLanguageChanged;
+        ThemeLabel = AppStrings.Current.FormatTheme(_themeModeIndex);
     }
+
+    private void OnLanguageChanged()
+    {
+        ThemeLabel = AppStrings.Current.FormatTheme(_themeModeIndex);
+        Notify(nameof(ElevationBadgeText));
+        Notify(nameof(PlanApplyButtonText));
+        Notify(nameof(RollbackBannerText));
+        foreach (var it in _allItems) it.RefreshLocalizedStrings();
+        foreach (var st in _allStartupApps) st.RefreshLocalizedStrings();
+        if (_lastScanReport is not null)
+            StatusMessage = AppStrings.Current.FormatScanComplete(AppliedCount, TotalCount, PendingCount, Runs.Count);
+    }
+
+    public void SetLanguage(string lang) => AppStrings.Current.SetLanguage(lang);
+    public void ToggleLanguage() => AppStrings.Current.ToggleLanguage();
 
     public string ActiveSection
     {
@@ -430,7 +470,7 @@ public sealed class MainViewModel : ObservableObject
     }
 
     public bool NeedsElevationBanner => !IsElevated;
-    public string ElevationBadgeText => IsElevated ? "Administrator" : "Standard User";
+    public string ElevationBadgeText => IsElevated ? AppStrings.Current.ElevationAdmin : AppStrings.Current.ElevationStandard;
     public Brush ElevationBadgeBrush => IsElevated
         ? new SolidColorBrush(Color.FromArgb(34, 16, 124, 16))
         : new SolidColorBrush(Color.FromArgb(40, 157, 93, 0));
@@ -455,7 +495,7 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
-    public string PlanApplyButtonText => SelectedCount > 0 ? $"Plan & Apply ({SelectedCount})" : "Plan & Apply...";
+    public string PlanApplyButtonText => AppStrings.Current.FormatPlanApply(SelectedCount);
     public int RunsCount => Runs.Count;
     public bool HasNoRuns => Runs.Count == 0;
     public bool HasSearchText => !string.IsNullOrEmpty(_searchText);
@@ -526,13 +566,13 @@ public sealed class MainViewModel : ObservableObject
     {
         get
         {
-            if (SelectedRunPreview is null) return "Select a saved snapshot on the left to inspect live rollback status and detect external registry edits.";
+            if (SelectedRunPreview is null) return AppStrings.Current.FormatRollbackBannerEmpty();
             int conflicts = SelectedRunPreview.ConflictCount;
             int willRestore = SelectedRunPreview.Items.Count(i => i.Status == "WillRestore");
             int reinstall = SelectedRunPreview.Items.Count(i => i.Status == "ReinstallRequired");
             if (conflicts > 0)
-                return $"{conflicts} conflict(s) detected (modified externally after Apply). Safe Rollback preserves conflicts; Force Rollback overwrites them. ({willRestore} clean to restore, {reinstall} Appx require reinstall.)";
-            return $"Clean rollback ready: {willRestore} item(s) will be restored with 0 conflicts; {reinstall} Appx item(s) marked ReinstallRequired.";
+                return AppStrings.Current.FormatRollbackBannerConflicts(conflicts, willRestore, reinstall);
+            return AppStrings.Current.FormatRollbackBannerClean(willRestore, reinstall);
         }
     }
 
@@ -570,12 +610,7 @@ public sealed class MainViewModel : ObservableObject
             2 => ThemeMode.Dark,
             _ => ThemeMode.System
         };
-        ThemeLabel = _themeModeIndex switch
-        {
-            1 => "Theme: Light",
-            2 => "Theme: Dark",
-            _ => "Theme: System"
-        };
+        ThemeLabel = AppStrings.Current.FormatTheme(_themeModeIndex);
         if (Application.Current is not null)
         {
             Application.Current.ThemeMode = mode;
@@ -664,7 +699,7 @@ public sealed class MainViewModel : ObservableObject
             Notify(nameof(HasNoRuns));
             SelectedRun = Runs.FirstOrDefault(r => r.RunId == prevRunId) ?? Runs.FirstOrDefault();
 
-            StatusMessage = $"Scan complete: {AppliedCount}/{TotalCount} compliant, {PendingCount} pending ({Runs.Count} saved snapshot(s)).";
+            StatusMessage = AppStrings.Current.FormatScanComplete(AppliedCount, TotalCount, PendingCount, Runs.Count);
         }
         catch (Exception ex)
         {
@@ -698,6 +733,38 @@ public sealed class MainViewModel : ObservableObject
         foreach (var item in _allItems)
             item.IsSelected = selected;
         UpdateCounts();
+    }
+
+    public PresetDocument SavePreset(string filePath)
+    {
+        var ids = GetSelectedIds();
+        if (ids.Count == 0)
+            throw new InvalidOperationException(AppStrings.Current.IsRussian
+                ? "Выберите хотя бы один твик перед сохранением пресета."
+                : "Select at least one tweak before saving a preset.");
+        var name = Path.GetFileNameWithoutExtension(filePath);
+        var saved = _engine.SavePreset(filePath, name, ids, $"Saved from Jettison {AppVersion} ({ids.Count} items)");
+        StatusMessage = AppStrings.Current.FormatPresetSaved(saved.Name, saved.ItemIds.Count, filePath);
+        return saved;
+    }
+
+    public (PresetDocument Preset, int SelectedItems, int UnknownCount) LoadPreset(string filePath)
+    {
+        var (preset, validIds, unknownIds) = _engine.LoadPreset(filePath);
+        if (validIds.Count == 0)
+            throw new InvalidOperationException(AppStrings.Current.IsRussian
+                ? "Пресет не содержит известных ID из текущего каталога."
+                : "Preset does not match any known catalog item IDs.");
+
+        _activeProfileId = "";
+        foreach (var p in Profiles) p.IsActive = false;
+        var set = validIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in _allItems)
+            item.IsSelected = set.Contains(item.Id);
+        UpdateCounts();
+        ActiveSection = "catalog";
+        StatusMessage = AppStrings.Current.FormatPresetLoaded(preset.Name, SelectedCount, unknownIds.Count);
+        return (preset, SelectedCount, unknownIds.Count);
     }
 
     public List<string> GetSelectedIds()

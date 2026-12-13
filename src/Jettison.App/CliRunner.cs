@@ -12,6 +12,7 @@ public static class CliRunner
         "--scan", "--plan", "--apply", "--rollback",
         "--list-profiles", "--list-items", "--list-runs",
         "--list-startup", "--disable-startup", "--enable-startup",
+        "--export-preset",
         "--version", "-v", "--help", "-h"
     };
 
@@ -24,6 +25,8 @@ public static class CliRunner
         {
             string? action = null;
             string? profile = null;
+            string? presetPath = null;
+            string? exportPresetPath = null;
             var categories = new List<string>();
             var itemIds = new List<string>();
             string? stateDir = null;
@@ -67,6 +70,8 @@ public static class CliRunner
                     case "--dry-run": dryRun = true; break;
                     case "--restart-explorer": restartExplorer = true; break;
                     case "--profile": profile = NextArg(args, ref i, a); break;
+                    case "--preset": presetPath = NextArg(args, ref i, a); break;
+                    case "--export-preset": action = "export-preset"; exportPresetPath = NextArg(args, ref i, a); break;
                     case "--category": categories.Add(NextArg(args, ref i, a)); break;
                     case "--item": itemIds.Add(NextArg(args, ref i, a)); break;
                     case "--state-dir": stateDir = NextArg(args, ref i, a); break;
@@ -86,11 +91,31 @@ public static class CliRunner
             }
 
             var engine = new DebloatEngine(stateDir: stateDir);
+            if (!string.IsNullOrWhiteSpace(presetPath))
+            {
+                var (presetDoc, validIds, unknownIds) = engine.LoadPreset(presetPath);
+                if (unknownIds.Count > 0)
+                    Console.Error.WriteLine($"WARNING: Preset '{presetDoc.Name}' contains {unknownIds.Count} unknown item ID(s): {string.Join(", ", unknownIds)}");
+                if (validIds.Count == 0)
+                    throw new InvalidOperationException($"Preset '{presetPath}' matched 0 known catalog items.");
+                foreach (var vid in validIds)
+                    itemIds.Add(vid);
+            }
+
             var catList = categories.Count > 0 ? categories : null;
             var idList = itemIds.Count > 0 ? itemIds : null;
 
             switch (action)
             {
+                case "export-preset":
+                {
+                    var resolved = engine.ResolveItems(profile, catList, idList);
+                    var presetName = profile ?? Path.GetFileNameWithoutExtension(exportPresetPath!);
+                    var saved = engine.SavePreset(exportPresetPath!, presetName, resolved.Select(i => i.Id).ToList(), $"Exported from Jettison ({resolved.Count} items)");
+                    Console.WriteLine($"Exported preset '{saved.Name}' ({saved.ItemIds.Count} items) to {exportPresetPath}");
+                    return 0;
+                }
+
                 case "list-profiles":
                     Console.WriteLine("=== Jettison PROFILES ===");
                     foreach (var p in engine.Profiles.Profiles)
@@ -279,9 +304,10 @@ public static class CliRunner
               --version | -v | --help | -h
               --list-profiles | --list-items | --list-runs | --list-startup
               --disable-startup <name> | --enable-startup <name>
-              --scan [--profile <id>] [--category <cat>] [--item <id>] [--json-out <file>]
-              --plan [--profile <id>] [--category <cat>] [--item <id>] [--json-out <file>]
-              --apply [--profile <id>] [--run-id <id>] [--restart-explorer] [--json-out <file>]
+              --scan [--profile <id>] [--preset <file.json>] [--category <cat>] [--item <id>] [--json-out <file>]
+              --plan [--profile <id>] [--preset <file.json>] [--category <cat>] [--item <id>] [--json-out <file>]
+              --apply [--profile <id>] [--preset <file.json>] [--run-id <id>] [--restart-explorer] [--json-out <file>]
+              --export-preset <file.json> [--profile <id>] [--category <cat>] [--item <id>]
               --rollback [--run-id <id>] [--dry-run] [--force] [--restart-explorer] [--json-out <file>]
             Exit codes: 0 = OK, 1 = Error, 2 = Rollback conflicts detected (re-run with --force to override).
             """);

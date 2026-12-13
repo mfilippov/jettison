@@ -1187,6 +1187,56 @@ public sealed class DebloatEngine
     public static string SerializeJson(RollbackReport r) => JsonSerializer.Serialize(r, JettisonJsonContext.Default.RollbackReport);
     public static string SerializeJson(List<RunSummary> r) => JsonSerializer.Serialize(r, JettisonJsonContext.Default.ListRunSummary);
     public static string SerializeJson(List<StartupAppEntry> r) => JsonSerializer.Serialize(r, JettisonJsonContext.Default.ListStartupAppEntry);
+    public static string SerializeJson(PresetDocument p) => JsonSerializer.Serialize(p, JettisonJsonContext.Default.PresetDocument);
+
+    public PresetDocument SavePreset(string filePath, string name, IReadOnlyCollection<string> itemIds, string? description = null)
+    {
+        var known = Catalog.Items.Select(i => i.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var uniqueValid = itemIds
+            .Where(id => !string.IsNullOrWhiteSpace(id) && known.Contains(id))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var doc = new PresetDocument
+        {
+            SchemaVersion = 1,
+            Name = string.IsNullOrWhiteSpace(name) ? Path.GetFileNameWithoutExtension(filePath) : name.Trim(),
+            Description = description,
+            CreatedAt = DateTimeOffset.Now.ToString("o"),
+            ItemIds = uniqueValid
+        };
+
+        var dir = Path.GetDirectoryName(filePath);
+        if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+        File.WriteAllText(filePath, SerializeJson(doc));
+        return doc;
+    }
+
+    public (PresetDocument Preset, List<string> ValidItemIds, List<string> UnknownItemIds) LoadPreset(string filePath)
+    {
+        if (!File.Exists(filePath))
+            throw new FileNotFoundException($"Preset file not found: {filePath}");
+
+        var doc = JsonSerializer.Deserialize(File.ReadAllText(filePath), JettisonJsonContext.Default.PresetDocument)
+            ?? throw new InvalidOperationException($"Failed to parse preset JSON: {filePath}");
+
+        if (doc.ItemIds is null || doc.ItemIds.Count == 0)
+            throw new InvalidOperationException($"Preset '{filePath}' contains no itemIds.");
+
+        var known = Catalog.Items.Select(i => i.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var valid = new List<string>();
+        var unknown = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var id in doc.ItemIds)
+        {
+            if (string.IsNullOrWhiteSpace(id) || !seen.Add(id)) continue;
+            if (known.Contains(id)) valid.Add(id);
+            else unknown.Add(id);
+        }
+
+        return (doc, valid, unknown);
+    }
 
     private static Dictionary<string, AppxItemState> QueryAppxForItems(IEnumerable<CatalogItem> items)
     {

@@ -88,8 +88,12 @@ public static class ScheduledTaskEngine
         sb.AppendLine("$ErrorActionPreference = 'Stop'");
         foreach (var (path, name, enable) in list)
         {
+            var ep = EscapePs(NormalizeTaskPath(path));
+            var en = EscapePs(name);
             var cmd = enable ? "Enable-ScheduledTask" : "Disable-ScheduledTask";
-            sb.AppendLine($"{cmd} -TaskPath '{EscapePs(NormalizeTaskPath(path))}' -TaskName '{EscapePs(name)}' -ErrorAction Stop | Out-Null");
+            sb.AppendLine($"{cmd} -TaskPath '{ep}' -TaskName '{en}' -ErrorAction Stop | Out-Null");
+            if (!enable)
+                sb.AppendLine($"Stop-ScheduledTask -TaskPath '{ep}' -TaskName '{en}' -ErrorAction SilentlyContinue | Out-Null");
         }
 
         var (exitCode, _, stderr) = RunPowerShell(sb.ToString(), timeoutMs: 60_000, "ScheduledTask update");

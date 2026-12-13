@@ -70,7 +70,7 @@ function Invoke-GuestPs([string]$code, [switch]$AsTester, [int]$TimeoutSec = 180
     }
 }
 
-function Run-GuestExe([string]$exeArgs, [int]$TimeoutSec = 180) {
+function Run-GuestExe([string]$exeArgs, [int]$TimeoutSec = 420) {
     $escapedArgs = $exeArgs.Replace("'", "''")
     $code = @"
 `$psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -104,7 +104,7 @@ $script:LastBootSec = 0.0
 
 function Start-OverlayCold([string]$vmName) {
     if (-not $activeRuns.Contains($vmName)) { $activeRuns.Add($vmName) }
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $overlay -Action Start -RunName $vmName -TpmPort $TpmPort -QgaPort $QgaPort -QmpPort $QmpPort
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $overlay -Action Start -RunName $vmName -TpmPort $TpmPort -QgaPort $QgaPort -QmpPort $QmpPort -WaitTimeoutSec 300
     if ($LASTEXITCODE -ne 0) { throw "OverlayVm Start failed for $vmName ($LASTEXITCODE)" }
 
     # Wait until explorer.exe is running (query as SYSTEM to avoid scheduled-task overhead during early logon)
@@ -385,6 +385,29 @@ public static class Win32PowerKeepAwake {
 }
 [void][Win32PowerKeepAwake]::SetThreadExecutionState([uint32]2147483649)
 
+function Wait-WarmupMaintenance([string]$label, [int]$maxWaitSec = 180) {
+    Write-Output "Waiting for overdue warmup tasks (NGEN / Defender Verification) to settle on $label..."
+    $code = @"
+`$ErrorActionPreference = 'SilentlyContinue'
+# Drain any queued .NET Framework NGEN compilation synchronously during warmup (identical for Baseline & Jettison)
+foreach (`$ngen in @(
+    "`$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\ngen.exe",
+    "`$env:SystemRoot\Microsoft.NET\Framework\v4.0.30319\ngen.exe"
+)) {
+    if (Test-Path `$ngen) { & `$ngen executeQueuedItems /nologo 2>`$null | Out-Null }
+}
+`$dl = (Get-Date).AddSeconds($maxWaitSec)
+while ((Get-Date) -lt `$dl) {
+    `$busy = @(Get-Process -Name mscorsvw, ngentask, ngen, TiWorker -ErrorAction SilentlyContinue)
+    `$tasks = @(Get-ScheduledTask | Where-Object { `$_.State -eq 'Running' -and (`$_.TaskName -match 'NGEN|Defender') })
+    if (`$busy.Count -eq 0 -and `$tasks.Count -eq 0) { break }
+    Start-Sleep -Seconds 5
+}
+Write-Output 'WARMUP_SETTLED'
+"@
+    $null = Invoke-GuestPs $code -TimeoutSec ($maxWaitSec + 120) -AllowNonZero
+}
+
 try {
     Write-Output "==================================================================="
     Write-Output " Jettison VM Benchmark: Baseline vs '$Profile' ($Iterations cold boots/arm, ${SettleSeconds}s settle)"
@@ -395,8 +418,10 @@ try {
     Write-Output "=== [Baseline 0/$Iterations] Warmup boot on fresh overlay '$baseRunName' ==="
     Start-OverlayCold $baseRunName
     $warmBaseSec = $script:LastBootSec
-    Write-Output ("Warmup desktop ready in {0:N2}s; settling 45s before clean shutdown..." -f $warmBaseSec)
-    Start-Sleep -Seconds 45
+    Write-Output ("Warmup desktop ready in {0:N2}s; settling warmup maintenance before clean shutdown..." -f $warmBaseSec)
+    Start-Sleep -Seconds 25
+    Wait-WarmupMaintenance 'Baseline'
+    Start-Sleep -Seconds 15
     Stop-OverlayClean $baseRunName
 
     for ($i = 1; $i -le $Iterations; $i++) {
@@ -442,8 +467,9 @@ try {
     # Remove temporary C:\Tools\Jettison.exe and temp JSONs so disk comparison reflects OS changes cleanly
     # (keeps persisted snapshot under C:\ProgramData\Jettison\runs\bench-01\snapshot.json)
     $null = Invoke-GuestPs "Remove-Item 'C:\Tools\Jettison.exe' -Force -ErrorAction SilentlyContinue; Remove-Item 'C:\Windows\Temp\bench' -Recurse -Force -ErrorAction SilentlyContinue"
-    Write-Output "Applied $($scanJson.CompliantItems)/$($scanJson.TotalItems) items cleanly; settling 20s before clean shutdown..."
-    Start-Sleep -Seconds 20
+    Write-Output "Applied $($scanJson.CompliantItems)/$($scanJson.TotalItems) items cleanly; settling warmup maintenance before clean shutdown..."
+    Wait-WarmupMaintenance 'Jettison'
+    Start-Sleep -Seconds 15
     Stop-OverlayClean $jettisonRunName
 
     for ($i = 1; $i -le $Iterations; $i++) {

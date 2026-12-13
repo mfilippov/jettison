@@ -1,19 +1,54 @@
-# Jettison
+<p align="center">
+  <img src="icon.svg" width="96" height="96" alt="Jettison logo" />
+</p>
 
-**Reversible, offline-capable Windows 11 audit & cleanup tool — single self-contained executable (WPF Fluent GUI + CLI) for Windows 11 ARM64 & x64.**
+<h1 align="center">Jettison</h1>
 
-Repository: https://github.com/mfilippov/jettison
+<p align="center">
+  <strong>Reversible, offline-capable Windows 11 audit &amp; cleanup tool — single self-contained executable (WPF Fluent GUI + CLI) for Windows 11 ARM64 &amp; x64.</strong>
+</p>
 
-Jettison applies curated Windows 11 UI, privacy, Microsoft Edge policy, scheduled-task, Windows Optional Feature (DISM), deprecated Windows Capability (FoD), battery/network/privacy hardening, power/developer, system service, and Appx cleanup settings — plus a built-in **Startup Apps manager** — with **exact pre-apply snapshots**, **external-edit conflict detection on rollback**, and **honest Appx/Capability reporting**, without ever disabling Windows Update, Microsoft Store, Windows Defender, or core OS services.
+<p align="center">
+  <a href="https://github.com/mfilippov/jettison/actions/workflows/ci.yml">
+    <img src="https://github.com/mfilippov/jettison/actions/workflows/ci.yml/badge.svg" alt="Build &amp; Test Jettison" />
+  </a>
+  <a href="https://github.com/mfilippov/jettison/releases/latest">
+    <img src="https://img.shields.io/github/v/release/mfilippov/jettison?color=0078D4" alt="Latest Release" />
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" />
+  </a>
+  <img src="https://img.shields.io/badge/Windows%2011-ARM64%20%7C%20x64-0078D4.svg" alt="Windows 11 ARM64 and x64" />
+</p>
+
+---
+
+Jettison applies curated Windows 11 UI, privacy, Microsoft Edge policy, scheduled-task, Windows Optional Feature (DISM), deprecated Windows Capability (FoD), battery/network/privacy hardening, power/developer, system service, and Appx cleanup settings — plus a built-in **Startup Apps manager**, **portable JSON presets**, and a live **EN / RU UI switcher** — with **exact pre-apply snapshots**, **external-edit conflict detection on rollback**, and **honest Appx/Capability reporting**, without ever disabling Windows Update, Microsoft Store, Windows Defender, or core OS services.
+
+---
+
+## Screenshots
+
+| Dark Mode (EN) | Light Mode (EN) |
+| :---: | :---: |
+| ![Jettison Dark Mode](docs/screenshots/dark-catalog.png) | ![Jettison Light Mode](docs/screenshots/light-catalog.png) |
+
+<details>
+<summary><strong>Russian UI Preview (live EN / RU toggle in sidebar)</strong></summary>
+
+![Jettison Russian Dark Mode](docs/screenshots/dark-catalog-ru.png)
+
+</details>
 
 ---
 
 ## Key Guarantees
 
-- **Single portable binary, zero prerequisites:** `Jettison.exe` embeds the trimmed .NET 10 runtime, Windows 11 Fluent WPF UI (Mica backdrop, Light/Dark/System themes), headless CLI, catalog, profiles, and icon into one file (~36.4 MB `win-arm64`, ~38.9 MB `win-x64`). Runs offline on a fresh Windows 11 install with no .NET runtime installed.
+- **Single portable binary, zero prerequisites:** `Jettison.exe` embeds the trimmed .NET 10 runtime, Windows 11 Fluent WPF UI (Mica backdrop, Light/Dark/System themes, EN/RU switcher), headless CLI, 110-item catalog, 16 profiles, and brand icon into one file (~36.4 MB `win-arm64`, ~38.9 MB `win-x64`). Runs offline on a fresh Windows 11 install with no .NET runtime installed.
 - **Zero broken core OS features:** Never disables `wuauserv`, `UsoSvc`, `BITS`, `InstallService`, `CryptSvc`, or `WinDefend`. Never removes Microsoft Edge binaries or WebView2. Verified against live Windows Update online search and Microsoft Store / WinGet package reinstallation.
-- **Safe, conflict-aware registry, service, scheduled-task & DISM rollback:** Before changing any registry value, service start type (with automatic Windows Service Control Manager fallback for ACL-protected service keys such as `DPS`), scheduled task, or Windows Optional Feature, Jettison records exact pre-apply state under `C:\ProgramData\Jettison\runs\<run-id>\snapshot.json`. On rollback, external edits trigger a **Conflict** (CLI exit code `2`) unless `--force` is explicitly passed; newly created empty key hierarchies (including CLSID overrides) are pruned cleanly back to the pre-existing ancestor.
+- **Safe, conflict-aware registry, service, scheduled-task & DISM rollback:** Before changing any registry value, service start type (with automatic Windows Service Control Manager fallback for ACL-protected service keys such as `DPS`), scheduled task, or Windows Optional Feature, Jettison records exact pre-apply state under `C:\ProgramData\Jettison\runs\<run-id>\snapshot.json`. On rollback, external edits trigger a **Conflict** (CLI exit code `2`) unless `--force` is explicitly passed; newly created empty key hierarchies (including CLSID overrides, `Shell Extensions\Blocked`, and `Policies\NonEnum`) are pruned cleanly back to the pre-existing ancestor.
 - **Native Windows Startup Apps manager:** Audits `HKCU\Run`, `HKLM\Run`, `HKLM\WOW6432Node\Run`, and user/common Startup folders and toggles entries via Windows Task Manager's native `StartupApproved` binary format — never deleting startup keys or shortcuts.
+- **Portable Custom Presets:** Save your exact checkbox selection to a portable `.json` preset (`Save Preset` / `Load Preset` in GUI) and replay it on any PC via GUI or CLI (`--preset <file.json>`, `--export-preset <file.json>`).
 - **Honest Appx & Capability handling:** Tracks `CurrentUser`, `Provisioned` (new users), and local `AppData` separately for Appx, and exact full FoD names for removed Windows Capabilities. Rollback never pretends to "undelete" them — it reports `ReinstallRequired` with exact verified Store/WinGet or `Add-WindowsCapability -Online` reinstall commands.
 - **100% MIT-licensed ecosystem:** Every catalog entry is cross-checked against official Windows policies and MIT-licensed upstream projects (`debloat/THIRD-PARTY-NOTICES.md`).
 
@@ -23,10 +58,10 @@ Jettison applies curated Windows 11 UI, privacy, Microsoft Edge policy, schedule
 
 ### GUI Mode
 Double-click `Jettison.exe` (or run it with no arguments) to open the Windows 11 Fluent interface:
-- **Catalog & Audit:** Inspect live compliance across all **101 items**, filter by category (`All`, `UI`, `Privacy`, `Edge`, `Tasks`, `Features`, `Capabilities`, `Hardening`, `Dev`, `Apps`, `System`, `Optional`, `Xbox`) or search text, and expand **Details & targets** on any card.
+- **Catalog & Audit:** Inspect live compliance across all **110 items**, filter by 14 categories (`All`, `UI`, `Privacy`, `Edge`, `Tasks`, `Features`, `Capabilities`, `Hardening`, `Dev`, `Apps`, `System`, `Optional`, `Xbox`, `Media`) or search text, and expand **Details & targets** on any card.
 - **Startup Apps:** Audit all user/machine Startup entries and enable/disable them in 1 click using Windows Task Manager's native `StartupApproved` mechanism.
-- **Profiles sidebar:** Click any of the **15 profiles** (`ui-safe`, `privacy-safe`, `edge-clean`, `tasks-clean`, `features-clean`, `capabilities-clean`, `hardening`, `dev-tweaks`, `apps-safe`, `no-xbox`, `recommended`, `lean`, or **`all`** to apply all 101 tweaks at once). On startup, only pending low-risk `recommended` items are pre-selected; opt-in categories stay unchecked until chosen. If selected tweaks require Administrator rights, Jettison offers a 1-click UAC restart.
-- **Export & Themes:** Export a live audit report (Markdown or JSON) from the top bar, or switch between `System`, `Light`, and `Dark` Windows 11 Fluent themes.
+- **Profiles & Custom Presets sidebar:** Click any of the **16 profiles** (`ui-safe`, `privacy-safe`, `edge-clean`, `tasks-clean`, `features-clean`, `capabilities-clean`, `hardening`, `dev-tweaks`, `apps-safe`, `no-xbox`, `no-media-apps`, `recommended`, `lean`, or **`all`** to apply all 110 tweaks at once), or use **Save Preset / Load Preset** to export and reuse your own `.json` selections. On startup, only pending low-risk `recommended` items are pre-selected; opt-in categories stay unchecked until chosen. If selected tweaks require Administrator rights, Jettison offers a 1-click UAC restart.
+- **Export, Themes & Language:** Export a live audit report (Markdown or JSON) from the top bar, switch between `System`, `Light`, and `Dark` Windows 11 Fluent themes, and toggle **`EN / RU`** live in the sidebar.
 - **Plan & Apply / History & Rollback:** Preview every exact target before applying, inspect live Expected-vs-Actual conflict previews on saved snapshots, restore cleanly (or Force Rollback conflicts), or trigger 1-click WinGet reinstall for removed Appx packages.
 
 ### CLI Mode
@@ -42,6 +77,11 @@ Pass any CLI flag to run headless without initializing WPF (ideal for automation
 # Toggle a startup app non-destructively (native Task Manager StartupApproved)
 .\Jettison.exe --disable-startup OneDriveSetup
 .\Jettison.exe --enable-startup OneDriveSetup
+
+# Export & reuse custom JSON presets across machines
+.\Jettison.exe --export-preset .\my-preset.json --profile lean
+.\Jettison.exe --plan --preset .\my-preset.json
+.\Jettison.exe --apply --preset .\my-preset.json --run-id custom-01 --restart-explorer
 
 # Audit current machine state (read-only)
 .\Jettison.exe --scan --profile recommended --json-out .\scan.json
@@ -75,25 +115,26 @@ Pass any CLI flag to run headless without initializing WPF (ideal for automation
 
 ---
 
-## Profiles & Catalog (101 Items, 15 Profiles)
+## Profiles & Catalog (110 Items, 16 Profiles)
 
 | Profile | Items | Elevation | Description |
 |---|---:|---|---|
 | `smoke` | 3 | Admin | Minimal 3-item regression test set (2 UI + 1 Appx) |
 | `ui-safe` | 12 | **None (`HKCU` only)** | Taskbar Search/TaskView/End Task, Start Bing/Recommended/Phone Link, Explorer extensions/This PC/Gallery, desktop Spotlight icon, zero startup delay, Sticky Keys shortcut off |
 | `privacy-safe` | 15 | Admin | Advertising ID, suggestions, lock screen tips, Required diagnostic data, Copilot/Recall, Widgets policy (`AllowNewsAndInterests=0`), `DisableWindowsConsumerFeatures=1`, Click to Do (`24H2+`), Search Highlights & Web Search off, Notepad/Paint AI off, Settings Home hidden, Microsoft 365 Settings banners off, Delivery Optimization P2P off, prevent forced WU auto-reboot with logged-on users |
-| `edge-clean` | 5 | Admin | Official Edge Enterprise policies (ads/shopping/rewards, AI/Sidebar, Startup Boost/Background Mode, telemetry & `edgeupdate` Manual) + disable Start/Search Chromium WebView2 (~338 MB RAM) without uninstalling Edge or WebView2 |
-| `tasks-clean` | 5 | Admin | Reversible scheduled-task cleanup: telemetry/CEIP (8), Maps (2), EdgeUpdate (`\MicrosoftEdgeUpdateTaskMachine*`), Feedback SIUF / Flighting UsageData / Sustainability / Autochk / Power Diagnostics (9), and FamilySafety / Scheduled Diagnostics / WinSAT / RetailDemo / PCA (6) |
+| `edge-clean` | 5 | Admin | Official Edge Enterprise policies (ads/shopping/rewards, AI/Sidebar, Startup Boost/Background Mode, telemetry & `edgeupdate` Manual) + disable Start/Search Chromium WebView2 (~339 MB RAM) without uninstalling Edge or WebView2 |
+| `tasks-clean` | 5 | Admin | Reversible scheduled-task cleanup (with `Stop-ScheduledTask` for running triggers): telemetry/CEIP (8), Maps (2), EdgeUpdate (`\MicrosoftEdgeUpdateTaskMachine*`), Feedback SIUF / Flighting UsageData / Sustainability / Autochk / Power Diagnostics (9), and FamilySafety / Scheduled Diagnostics / WinSAT / RetailDemo / PCA (6) |
 | `features-clean` | 8 | Admin | Reversible DISM Windows Optional Features cleanup (opt-in): Recall (`24H2+`), Work Folders Client, Microsoft XPS Document Writer, Legacy Windows Media Player 12, SMB Direct RDMA, Internet Printing Client (IPP 1.0), Remote Differential Compression (MSRDC), and .NET 4.5 WCF Port Sharing |
 | `capabilities-clean` | 5 | Admin | Opt-in removal of deprecated Windows Capabilities (FoD): Steps Recorder, Internet Explorer 11 mode, VBScript, PowerShell 5.1 ISE (keeps `powershell.exe`), and Math Input Recognizer |
-| `hardening` | 7 | Mixed (`1 HKCU + 6 HKLM`) | Opt-in Battery, Network & Privacy Hardening: Modern Standby Networking off, Location policy & `lfsvc` off, OEM Device Auto-App off, BitLocker Auto-Encryption off, SMB Server (`LanmanServer`, port 445) / `SSDPSRV` / `wisvc` off, Hide Explorer `Home`, and Hibernation (`hiberfil.sys`) off |
-| `dev-tweaks` | 8 | Mixed (`5 HKCU + 3 HKLM`) | Opt-in Power User & Developer tweaks: classic right-click context menu, show hidden files, taskbar clock seconds, hide Edge tabs from Alt+Tab, disable mouse acceleration, Win32 long paths (>260 chars), verbose boot/shutdown status, disable Fast Startup |
+| `hardening` | 9 | Mixed (`1 HKCU + 8 HKLM`) | Opt-in Battery, Network & Privacy Hardening: Modern Standby Networking off, Location policy & `lfsvc` off, OEM Device Auto-App off, BitLocker Auto-Encryption off, SMB Server (`LanmanServer`, port 445) / `SSDPSRV` / `wisvc` off, Hide Explorer `Home`, Hibernation (`hiberfil.sys`) off, **LLMNR & WPAD hardening** (`EnableMulticast=0`, `WpadOverride=1`), and minor legacy services (`TrkWks`, `PhoneSvc`, `RetailDemo`, `RemoteRegistry`) off |
+| `dev-tweaks` | 12 | Mixed (`8 HKCU + 4 HKLM`) | Opt-in Power User & Developer tweaks: classic right-click context menu, show hidden files, taskbar clock seconds, hide Edge tabs from Alt+Tab, disable mouse acceleration, Win32 long paths (>260 chars), verbose boot/shutdown status, disable Fast Startup, **non-destructive context-menu clutter removal** (`Shell Extensions\Blocked`), **hide duplicate removable drives** (`Policies\NonEnum`), optional **transparency/Mica off**, and optional **UI animations off** |
 | `apps-safe` | 9 | Admin | Safe consumer Appx (`CurrentUser` + `Provisioned`): Bing News, Weather, Solitaire, Clipchamp, Feedback Hub, Microsoft 365 Hub, Dev Home, To Do, Quick Assist |
 | `apps-optional` | 11 | Admin | Opt-in Appx removal: Teams consumer (`MSTeams`), New Outlook, Bing Search, Widgets Web Experience Pack & Widgets Platform Runtime, Phone Link (`Microsoft.YourPhone`), Cross-Device Experience Host, Get Help, Sticky Notes, Clock & Alarms, Sound Recorder |
 | `no-xbox` | 4 | Admin | Dedicated opt-in Xbox removal (never included in `recommended` or `lean`): Xbox Game Bar, Xbox TCUI, Xbox Speech-to-Text Overlay, Xbox Identity Provider |
-| `recommended` | **46** | Admin | All `ui` + `privacy` + `edge` + `tasks` + `apps-safe` (low-risk, keeps OneDrive, Search Indexer, Print Spooler, DiagTrack, SysMain, Xbox, Store, Defender, and Windows Update intact) |
+| `no-media-apps` | 3 | Admin | Dedicated opt-in Media apps removal (never included in `recommended` or `lean`): Windows Media Player (`ZuneMusic`), Windows Camera (`WindowsCamera`), Microsoft Photos (`Windows.Photos`) |
+| `recommended` | **46** | Admin | All `ui` + `privacy` + `edge` + `tasks` + `apps-safe` (low-risk, keeps OneDrive, Search Indexer, Print Spooler, DiagTrack, SysMain, Xbox, Media apps, Store, Defender, and Windows Update intact) |
 | `lean` | **69** | Admin | `recommended` + opt-in `system` (Game DVR, OneDrive policy + `OneDriveSetup` StartupApproved, `DiagTrack`/`WerSvc`, Cross-Device Resume & `CDPSvc`/`CDPUserSvc`, `WSearch`, `SysMain`, `DPS`, `DusmSvc`, `Spooler`, `WSAIFabricSvc`/`MapsBroker`/`InventorySvc` Manual, Clipboard History) + `apps-optional` |
-| `all` | **101** | Admin | Applies the entire 101-item catalog at once: `lean` + `features-clean` + `capabilities-clean` + `hardening` + `dev-tweaks` + `no-xbox` (keeps Store, Defender, and Windows Update intact) |
+| `all` | **110** | Admin | Applies the entire 110-item catalog at once: `lean` + `features-clean` + `capabilities-clean` + `hardening` + `dev-tweaks` + `no-xbox` + `no-media-apps` (keeps Store, Defender, and Windows Update intact) |
 
 ---
 
@@ -101,18 +142,29 @@ Pass any CLI flag to run headless without initializing WPF (ideal for automation
 
 All checks are automated against a reproducible frozen Windows 11 Pro ARM64 (`26300.9457`) VM (QEMU + WHPX + TCG TPM 2.0 + EDK2 Secure Boot):
 
-- **Fast Unit Tests (`dotnet test Jettison.sln`):** **26/26 PASS (~153 ms)** — validates embedded catalog/profile schema (101 items, 15 profiles incl. `all`), `ui` HKCU-only invariant, `ScheduledTaskEngine` wildcard evaluation, `OptionalFeatureEngine` DISM state & non-admin fallback, `WindowsCapabilityEngine` wildcard & non-admin fallback, `StartupAppsEngine` native 12-byte `StartupApproved` toggle, default unnamed registry values + CLSID hierarchy pruning, all 6 `RegistryValueKind` round-trips, and full `Scan → Plan → Apply → Conflict Rollback → Forced Rollback`.
-- **Clean-VM Offline E2E — `lean` (`tests/Invoke-ExeVmTest.ps1 -Profile lean`):** **13/13 PASS (293.0s)** on a VM with **no .NET runtime installed** — live WPF Fluent GUI verified, **69/69** items applied and persisted across real Windows reboot, **0** disabled services (`DiagTrack`, `WerSvc`, `CDPSvc`, `DPS`, `DusmSvc`, `Spooler`, `WSearch`, `SysMain`) and **0** bloat processes (`msedgewebview2`, `OneDrive`, `OneDriveSetup`, `spoolsv`) running post-reboot, HKCU+HKLM conflict rollback exited `2`, forced rollback restored **119/119 registry ops** (including `DPS` via SCM and Binary `OneDriveSetup` StartupApproved) and **27/27 scheduled-task ops** to exact baseline.
-- **Clean-VM Offline E2E — Wave 4 (`tests/Invoke-Wave4VmTest.ps1`):** **12/12 PASS (422.0s)** — verified Startup Apps CLI disable/enable via `StartupApproved`, `dev-tweaks` 8/8 apply + 10/10 exact rollback & `CLSID=PRUNED`, and `features-clean` DISM disable → reboot → DISM rollback.
-- **Clean-VM Offline E2E — Wave 5 (`tests/Invoke-Wave5VmTest.ps1`):** **13/13 PASS (320.9s)** on a VM with **no .NET runtime installed** — verified `hardening` 7/7 apply + 12/12 exact rollback & `HomeCLSID=PRUNED`, expanded `features-clean` (8 DISM features) + `capabilities-clean` (5 FoD capabilities) → real Windows reboot (`8/8` features + `5/5` capabilities Compliant, Secure Boot & TPM intact) → DISM rollback (`0 mismatches`) + honest `5/5 ReinstallRequired` with exact `Add-WindowsCapability` commands.
+### Automated Test Suites
+- **Fast Unit Tests (`dotnet test Jettison.sln`):** **28/28 PASS (~98 ms)** — validates embedded catalog/profile schema (110 items, 16 profiles incl. `all` & `no-media-apps`), `ui` HKCU-only invariant, `PresetDocument` save/load + unknown-ID tolerance, `ScheduledTaskEngine` wildcard evaluation, `OptionalFeatureEngine` DISM state & non-admin fallback, `WindowsCapabilityEngine` wildcard & non-admin fallback, `StartupAppsEngine` native 12-byte `StartupApproved` toggle, default unnamed registry values + CLSID hierarchy pruning, all 6 `RegistryValueKind` round-trips, and full `Scan → Plan → Apply → Conflict Rollback → Forced Rollback`.
+- **Clean-VM Offline E2E — Wave 6 (`tests/Invoke-Wave6VmTest.ps1`):** **14/14 PASS (324.4s)** on a VM with **no .NET runtime installed** — verified `hardening` (9/9), `dev-tweaks` (12/12), and `no-media-apps` (3/3) apply → real Windows reboot (`9/9` + `12/12` + `3/3` Compliant, **0** disabled hardening/legacy services running, Secure Boot & TPM intact) → exact post-reboot rollback (**18/18** hardening ops + `HomeCLSID=PRUNED`, **18/18** dev-tweaks ops + `Shell Extensions\Blocked` & `Policies\NonEnum` pruned cleanly, and honest **3/3 `ReinstallRequired`** with verified Store IDs).
+- **Clean-VM Offline E2E — `lean` (`tests/Invoke-ExeVmTest.ps1 -Profile lean`):** **13/13 PASS (293.0s)** — live WPF Fluent GUI verified, **69/69** items applied and persisted across reboot, **0** disabled services (`DiagTrack`, `WerSvc`, `CDPSvc`, `DPS`, `DusmSvc`, `Spooler`, `WSearch`, `SysMain`) and **0** bloat processes (`msedgewebview2`, `OneDrive`, `OneDriveSetup`, `spoolsv`) running post-reboot, HKCU+HKLM conflict rollback exit `2`, forced rollback restored **119/119 registry ops** (incl. `DPS` via SCM and Binary `OneDriveSetup` StartupApproved) and **27/27 scheduled-task ops** to exact baseline.
+- **Clean-VM Offline E2E — Wave 4 & Wave 5 (`Invoke-Wave4VmTest.ps1`, `Invoke-Wave5VmTest.ps1`):** **12/12 PASS (422.0s)** & **13/13 PASS (320.9s)** — Startup Apps CLI toggle, 8 DISM Optional Features apply → reboot → DISM rollback (`0 mismatches`), and 5 Windows Capabilities removal → reboot → honest `5/5 ReinstallRequired`.
 - **Networked Store + Windows Update Health (`tests/Invoke-StoreUpdateHealthTest.ps1 -Profile lean -TestReinstall`):** **9/9 PASS (350.7s)** — Update/Store/Defender services healthy, live Windows Update online search `ResultCode=2`, live `winget install --id 9WZDNCRFHVFW --source msstore` cleanly reinstalled `Microsoft.BingNews` with `DisableWindowsConsumerFeatures=1` active, Secure Boot & TPM intact.
-- **VM Cold-Boot Benchmark (`tests/Invoke-DebloatBenchmark.ps1 -Profile lean -Iterations 2`, median across 2 cold boots on `26300.9457`):**
-  - **Idle RAM In-Use:** `2637.62 MB → 2146.24 MB` (**-491.38 MB / -18.63%**)
-  - **Idle RAM Committed:** `2114.56 MB → 1806.67 MB` (**-307.89 MB / -14.56%**)
-  - **Top RAM hogs eliminated:** `msedgewebview2` (**341.52 MB, 6 processes → 0**) and `OneDrive` (**124.36 MB → 0**), plus `StartMenuExperienceHost` (**-24.8 MB**) and `explorer` (**-8.8 MB**).
-  - **OS Threads / Handles / Processes:** **-213 threads (-12.2%)**, **-4,629.5 handles (-10.4%)**, **-6.5 processes**.
-  - **Disk Used (`C:`):** **-244.16 MB**; **Appx:** **-14 CurrentUser / -13 Provisioned**.
-  - **Event Log verification:** A/B reboot testing confirmed **zero** DCOM/SCM timeout errors (`Event ID 10010`/`7009`/`7022`) with `WSearch` disabled (`149.97s` vs `149.10s` OS→Explorer back-to-back).
+
+### Cold-Boot VM Benchmark (`v0.6.0`, `lean` 69 items vs Baseline)
+Measured on frozen Windows 11 Pro ARM64 (`26300.9457`, 6 vCPU, 6 GB RAM, offline, NGEN-settled warmup, median across 2 cold boots per arm via `tests/Invoke-DebloatBenchmark.ps1 -Profile lean -Iterations 2`):
+
+| Metric | Baseline | Jettison `lean` (`v0.6.0`) | Delta |
+|---|---:|---:|---:|
+| **Background Processes** | `111` | `88` | **-23 (-20.7%)** |
+| **OS Threads** | `1,742` | `1,311` | **-431 (-24.7%)** |
+| **OS Handles** | `41,027.5` | `31,975.5` | **-9,052 (-22.1%)** |
+| **Running Services** | `76` | `66` | **-10 (-13.2%)** |
+| **Idle CPU (10s avg)** | `1.18%` | `0.22%` | **-0.96% (-81.4%)** |
+| **Top-10 Process Working Set** | `2,752 MB` | `2,052 MB` | **-700 MB** (`msedgewebview2` **-339 MB → 0**, `svchost` **-250 MB**, `OneDrive` **-124 MB → 0**) |
+| **Disk Used (`C:`)** | `20,988.8 MB` | `20,713.1 MB` | **-275.7 MB** |
+| **Appx Packages (User / Prov)** | `104 / 46` | `83 / 27` | **-21 User / -19 Prov (-41.3%)** |
+| **Secure Boot / TPM 2.0** | `True / True` | `True / True` | **100% Intact** |
+
+> **Note on `SysMain` (Memory Compression):** On `v0.2.0` (`lean` with `SysMain` left enabled), total OS idle RAM dropped `-491.4 MB` (`2637.6 → 2146.2 MB`). Disabling `SysMain` in `lean` saves additional background threads/I/O, while turning off Windows Memory Compression increases reported OS commit even as user-mode process memory drops by ~700–835 MB; if you want maximum physical RAM compression on low-RAM machines, simply uncheck `system.disable-sysmain`.
 
 ---
 
@@ -122,7 +174,7 @@ Requires the **.NET 10+ SDK** (`net10.0-windows`, WPF desktop workload).
 
 ```powershell
 # Run unit tests, build both win-arm64 and win-x64 single-file trimmed binaries,
-# run CLI smoke tests, and generate dist\SHA256SUMS.txt + dist\release-v0.5.0\ archives:
+# run CLI smoke tests, and generate dist\SHA256SUMS.txt + dist\release-v0.6.0\ archives:
 .\build-app.ps1 -Rid all -PackageRelease
 
 # Or run fast unit tests only:
@@ -133,11 +185,11 @@ Output binaries:
 - `dist\win-arm64\Jettison.exe`
 - `dist\win-x64\Jettison.exe`
 - `dist\SHA256SUMS.txt`
-- `dist\release-v0.5.0\Jettison-v0.5.0-{win-arm64,win-x64}.zip`
+- `dist\release-v0.6.0\Jettison-v0.6.0-{win-arm64,win-x64}.zip`
 
 ---
 
 ## License & Third-Party Notices
 
-- Jettison is licensed under the **MIT License** (see `LICENSE`).
-- Catalog definitions reference MIT-licensed upstream projects (`Raphire/Win11Debloat`, `farag2/Sophia-Script-for-Windows`, `ChrisTitusTech/winutil`); see `debloat/THIRD-PARTY-NOTICES.md` for pinned commits and full attribution.
+- Jettison is licensed under the **MIT License** (see [LICENSE](LICENSE)).
+- Catalog definitions reference MIT-licensed upstream projects (`Raphire/Win11Debloat`, `farag2/Sophia-Script-for-Windows`, `ChrisTitusTech/winutil`); see [debloat/THIRD-PARTY-NOTICES.md](debloat/THIRD-PARTY-NOTICES.md) for pinned commits and full attribution.

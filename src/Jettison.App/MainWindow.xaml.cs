@@ -42,6 +42,8 @@ public partial class MainWindow : Window
         {
             if (args[i].Equals("--ui-theme", StringComparison.OrdinalIgnoreCase))
                 _vm.SetThemeMode(args[i + 1]);
+            else if (args[i].Equals("--ui-lang", StringComparison.OrdinalIgnoreCase))
+                _vm.SetLanguage(args[i + 1]);
             else if (args[i].Equals("--ui-section", StringComparison.OrdinalIgnoreCase))
             {
                 var sec = args[i + 1].ToLowerInvariant();
@@ -59,11 +61,14 @@ public partial class MainWindow : Window
     {
         if (Content is not FrameworkElement root) return;
         UpdateLayout();
-        int w = Math.Max(1, (int)Math.Ceiling(root.ActualWidth));
-        int h = Math.Max(1, (int)Math.Ceiling(root.ActualHeight));
+        var dpi = VisualTreeHelper.GetDpi(this);
+        double dipW = Math.Max(1, root.ActualWidth);
+        double dipH = Math.Max(1, root.ActualHeight);
+        int pixW = Math.Max(1, (int)Math.Ceiling(dipW * dpi.DpiScaleX));
+        int pixH = Math.Max(1, (int)Math.Ceiling(dipH * dpi.DpiScaleY));
 
-        var dv = new DrawingVisual();
-        using (var dc = dv.RenderOpen())
+        var dvBg = new DrawingVisual();
+        using (var dc = dvBg.RenderOpen())
         {
             Brush? bg = Background;
             if (bg is null || (bg is SolidColorBrush scb && scb.Color.A == 0))
@@ -72,12 +77,12 @@ public partial class MainWindow : Window
                     ? new SolidColorBrush(Color.FromRgb(32, 32, 32))
                     : new SolidColorBrush(Color.FromRgb(243, 243, 243));
             }
-            dc.DrawRectangle(bg, null, new Rect(0, 0, w, h));
-            dc.DrawRectangle(new VisualBrush(root), null, new Rect(0, 0, w, h));
+            dc.DrawRectangle(bg, null, new Rect(0, 0, dipW, dipH));
         }
 
-        var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
-        rtb.Render(dv);
+        var rtb = new RenderTargetBitmap(pixW, pixH, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        rtb.Render(dvBg);
+        rtb.Render(root);
 
         var dir = Path.GetDirectoryName(outPath);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
@@ -137,6 +142,69 @@ public partial class MainWindow : Window
 
     private void SelectAllButton_Click(object sender, RoutedEventArgs e) => _vm.SelectAll(true);
     private void ClearAllButton_Click(object sender, RoutedEventArgs e) => _vm.SelectAll(false);
+    private void ToggleLanguageButton_Click(object sender, RoutedEventArgs e) => _vm.ToggleLanguage();
+
+    private void SavePresetButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm.GetSelectedIds().Count == 0)
+        {
+            MessageBox.Show(
+                this,
+                AppStrings.Current.IsRussian ? "Выберите хотя бы один твик перед сохранением пресета." : "Select at least one tweak before saving a preset.",
+                "Jettison",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        var dlg = new SaveFileDialog
+        {
+            Title = AppStrings.Current.IsRussian ? "Сохранить пресет Jettison" : "Save Jettison Preset",
+            FileName = $"jettison-preset-{DateTime.Now:yyyyMMdd}.json",
+            Filter = "Jettison Preset (*.json)|*.json",
+            DefaultExt = ".json"
+        };
+        if (dlg.ShowDialog(this) != true) return;
+
+        try
+        {
+            _vm.SavePreset(dlg.FileName);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Jettison", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void LoadPresetButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog
+        {
+            Title = AppStrings.Current.IsRussian ? "Загрузить пресет Jettison" : "Load Jettison Preset",
+            Filter = "Jettison Preset (*.json)|*.json|All Files (*.*)|*.*",
+            DefaultExt = ".json"
+        };
+        if (dlg.ShowDialog(this) != true) return;
+
+        try
+        {
+            var (preset, count, unknown) = _vm.LoadPreset(dlg.FileName);
+            if (unknown > 0)
+            {
+                MessageBox.Show(
+                    this,
+                    AppStrings.Current.FormatPresetLoaded(preset.Name, count, unknown),
+                    "Jettison",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Jettison", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
     private void CycleThemeButton_Click(object sender, RoutedEventArgs e)
     {
         _vm.CycleThemeMode();

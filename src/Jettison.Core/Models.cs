@@ -24,6 +24,15 @@ public sealed class ProfileDefinition
     [JsonPropertyName("items")] public List<string>? Items { get; set; }
 }
 
+public sealed class PresetDocument
+{
+    [JsonPropertyName("schemaVersion")] public int SchemaVersion { get; set; } = 1;
+    [JsonPropertyName("name")] public string Name { get; set; } = "";
+    [JsonPropertyName("description")] public string? Description { get; set; }
+    [JsonPropertyName("createdAt")] public string CreatedAt { get; set; } = "";
+    [JsonPropertyName("itemIds")] public List<string> ItemIds { get; set; } = [];
+}
+
 public sealed class SourceProvenance
 {
     [JsonPropertyName("repo")] public string Repo { get; set; } = "";
@@ -452,6 +461,7 @@ internal sealed class AppxQueryResultItem
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(CatalogDocument))]
 [JsonSerializable(typeof(ProfilesDocument))]
+[JsonSerializable(typeof(PresetDocument))]
 [JsonSerializable(typeof(ScanReport))]
 [JsonSerializable(typeof(PlanReport))]
 [JsonSerializable(typeof(ApplyReport))]
