@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.8.0 — 2026-12-13
+
+### Highlights
+- **Real Reversible Start Menu Pins Cleaner (`StartMenuPinsEngine`, `kind: "start-pins"`):**
+  - Upgrades `hardening.clear-start-menu-pins` from registry-only `ConfigureStartPins` (which only applied to brand-new profiles) to a real reversible layout cleaner: backs up the current user's `start2.bin` into the run snapshot (`start2.bin.bak`), stops `StartMenuExperienceHost`, writes the embedded 972-byte MIT blank layout (`debloat/start2.bin`), seeds `C:\Users\Default\...\start2.bin` for new accounts, and sets `ConfigureStartPins` + compliance marker.
+  - Rollback stops `StartMenuExperienceHost`, restores the exact original `start2.bin` with **SHA-256 verification**, removes the seeded `Default` file if newly created, and cleanly prunes `ConfigureStartPins` and `HKCU\Software\Jettison\StartPinsCleared`.
+  - Visually verified on Windows 11 Pro ARM64 `26300.9457` across a real reboot: the entire `Pinned` section (including promoted `XBOX`, `WhatsApp`, `Adobe Express`, `LinkedIn` stubs) is completely gone.
+- **Wave 8 Background Service Cleanup — 121 Items & 16 Profiles** (`lean` updated `69 → 70`, `all` updated `120 → 121`):
+  - **New `system.disable-health-and-insights-services`:** disables **`whesvc`** (*Windows Health and Optimized Experiences*, ~23 MB private / 38 MB WS), **`wuqisvc`** (*Microsoft Usage and Quality Insights / Personalized offers*), and **`PcaSvc`** (*Program Compatibility Assistant Service*) (`Start=4`), freeing ~30 MB idle RAM with 100% snapshot rollback.
+  - **Upgraded `hardening.disable-llmnr-and-wpad`:** also disables **`lmhosts`** (*TCP/IP NetBIOS Helper*, `Start=4`) alongside LLMNR (`EnableMulticast=0`) and WPAD (`WpadOverride=1`).
+- **Verification:**
+  - **29/29 xUnit unit tests** passing (~122 ms), adding `StartMenuPinsEngine_ApplyAndRollback_RestoresOriginalBytesExact`.
+  - **12/12 clean-VM Wave 8 offline E2E checks (`tests/Invoke-Wave8VmTest.ps1`, 169.3s)** on .NET-free Windows 11 ARM64 `26300.9457`: `start2.bin` backup + blank replacement (`8988 → 5596` bytes) + `Default` seed, `whesvc`/`wuqisvc`/`PcaSvc`/`lmhosts` → real Windows reboot (`3/3` Compliant, **0** disabled services running, `WinDefend=Running`, `Hello.Face=Installed`, Secure Boot & TPM intact, Start Menu screenshot confirmed zero `Pinned` tiles) → exact rollback (**0** conflicts, `start2.bin` SHA-256 verified restore to `8988` bytes, `Default` seed & policy/marker pruned, **6/6** registry/service ops restored).
+  - Updated HiDPI EN & RU showcase screenshots (`docs/screenshots/`) showing `v0.8.0` / `CATALOG 121`.
+
 ## v0.7.0 — 2026-12-13
 
 ### Highlights

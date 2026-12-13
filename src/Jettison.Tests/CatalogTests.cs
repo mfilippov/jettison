@@ -13,7 +13,7 @@ public sealed class CatalogTests
         var notices = CatalogLoader.LoadThirdPartyNotices();
 
         Assert.Equal(1, cat.SchemaVersion);
-        Assert.Equal(120, cat.Items.Count);
+        Assert.Equal(121, cat.Items.Count);
         Assert.Equal(16, profs.Profiles.Count);
         Assert.Contains("Win11Debloat", notices);
         Assert.Contains("Sophia Script", notices);
@@ -31,7 +31,7 @@ public sealed class CatalogTests
             Assert.True(seenIds.Add(item.Id), $"Duplicate item id: {item.Id}");
             Assert.False(string.IsNullOrWhiteSpace(item.Title));
             Assert.Contains(item.Category, new[] { "ui", "privacy", "edge", "tasks", "features", "capabilities", "hardening", "dev", "system", "appx", "appx-optional", "appx-xbox", "appx-media" });
-            Assert.Contains(item.Kind, new[] { "registry", "scheduled-task", "optional-feature", "windows-capability", "appx" });
+            Assert.Contains(item.Kind, new[] { "registry", "scheduled-task", "optional-feature", "windows-capability", "start-pins", "appx" });
             Assert.False(string.IsNullOrWhiteSpace(item.Scope));
             Assert.False(string.IsNullOrWhiteSpace(item.RollbackMethod));
             Assert.NotNull(item.Source);
@@ -97,6 +97,11 @@ public sealed class CatalogTests
                     Assert.Contains(c.DesiredState, new[] { "NotPresent", "Installed" });
                 }
             }
+            else if (item.Kind == "start-pins")
+            {
+                Assert.Equal("RestoreStartPinsBackup", item.RollbackMethod);
+                Assert.True(item.RequiresElevation, $"Start pins item {item.Id} must require elevation");
+            }
             else
             {
                 Assert.Equal("ReinstallRequired", item.RollbackMethod);
@@ -122,8 +127,8 @@ public sealed class CatalogTests
     [InlineData("no-xbox", 5)]
     [InlineData("no-media-apps", 5)]
     [InlineData("recommended", 46)]
-    [InlineData("lean", 69)]
-    [InlineData("all", 120)]
+    [InlineData("lean", 70)]
+    [InlineData("all", 121)]
     public void Profiles_ResolveToExpectedItemCounts(string profileId, int expectedCount)
     {
         var engine = new DebloatEngine();
@@ -308,6 +313,67 @@ public sealed class CatalogTests
         finally
         {
             if (File.Exists(tmpFile)) File.Delete(tmpFile);
+        }
+    }
+
+    [Fact]
+    public void StartMenuPinsEngine_ApplyAndRollback_RestoresOriginalBytesExact()
+    {
+        var blank = StartMenuPinsEngine.LoadBlankTemplateBytes();
+        Assert.Equal(972, blank.Length);
+
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"jettison-startpins-test-{Guid.NewGuid():N}");
+        try
+        {
+            var runDir = Path.Combine(tempRoot, "run");
+            var userBin = Path.Combine(tempRoot, "user", "start2.bin");
+            var defaultBin = Path.Combine(tempRoot, "default", "start2.bin");
+            Directory.CreateDirectory(Path.GetDirectoryName(userBin)!);
+
+            var originalBytes = new byte[1234];
+            for (int i = 0; i < originalBytes.Length; i++) originalBytes[i] = (byte)((i * 37 + 13) & 0xFF);
+            File.WriteAllBytes(userBin, originalBytes);
+            var origSha = StartMenuPinsEngine.ComputeSha256(originalBytes);
+
+            var before = StartMenuPinsEngine.Scan(userBin, defaultBin, skipRegistry: true);
+            Assert.True(before.UserStartBinExists);
+            Assert.False(before.Compliant);
+            Assert.Equal(origSha, before.UserStartBinSha256);
+
+            var applied = StartMenuPinsEngine.Apply(runDir, isElevated: true, userBinOverride: userBin, defaultBinOverride: defaultBin, skipProcessRestart: true, skipRegistry: true);
+            Assert.True(applied.Changed);
+            Assert.Equal("Applied", applied.Status);
+            Assert.True(applied.DefaultBinWritten);
+            Assert.True(File.Exists(applied.BackupFilePath));
+            Assert.Equal(blank, File.ReadAllBytes(userBin));
+            Assert.Equal(blank, File.ReadAllBytes(defaultBin));
+
+            var afterApply = StartMenuPinsEngine.Scan(userBin, defaultBin, skipRegistry: true);
+            Assert.True(afterApply.Compliant);
+
+            var rec = new AppliedItemRecord
+            {
+                Id = "hardening.clear-start-menu-pins",
+                Title = "Clear Start Menu pins",
+                Category = "hardening",
+                Kind = "start-pins",
+                Scope = "CurrentUser+Machine",
+                Status = "Applied",
+                Changed = true,
+                StartPinsRecord = applied
+            };
+
+            var dry = StartMenuPinsEngine.Rollback(rec, dryRun: true, skipRegistry: true, skipProcessRestart: true);
+            Assert.Equal("WillRestore", dry.Status);
+
+            var rb = StartMenuPinsEngine.Rollback(rec, dryRun: false, skipRegistry: true, skipProcessRestart: true);
+            Assert.Equal("Restored", rb.Status);
+            Assert.Equal(origSha, StartMenuPinsEngine.ComputeFileSha256(userBin));
+            Assert.False(File.Exists(defaultBin));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
         }
     }
 

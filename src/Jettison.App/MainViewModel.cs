@@ -59,6 +59,7 @@ public sealed class CatalogItemVm : ObservableObject
         "RestoreRegistrySnapshot" => AppStrings.Current.RollbackRegistry,
         "RestoreTaskState" or "RestoreScheduledTaskSnapshot" => AppStrings.Current.RollbackTask,
         "RestoreOptionalFeature" => AppStrings.Current.RollbackFeature,
+        "RestoreStartPinsBackup" => AppStrings.Current.RollbackStartPins,
         "ReinstallCapability" => AppStrings.Current.RollbackCapability,
         "ReinstallRequired" => AppStrings.Current.RollbackAppx,
         _ => Scan.RollbackMethod
@@ -177,6 +178,12 @@ public sealed class CatalogItemVm : ObservableObject
                     var mark = c.CurrentState == "RequiresAdmin" ? "[ADMIN]" : c.Compliant ? "[OK]" : "[CHANGE]";
                     lines.Add($"{mark} Windows Capability: {c.FullName}  |  current: {c.CurrentState}  ->  target: {c.DesiredState}");
                 }
+            }
+            else if (Scan.StartPinsState is not null)
+            {
+                var sp = Scan.StartPinsState;
+                lines.Add($"Start Menu Layout: {sp.UserStartBinPath} ({(sp.UserStartBinExists ? $"{sp.UserStartBinSize} bytes" : "Absent")})");
+                lines.Add($"Default Profile Layout: {(sp.DefaultStartBinExists ? "Present" : "Not set")} | ConfigureStartPins Policy: {(sp.PolicyConfigured ? "Configured" : "Not set")}");
             }
             else if (Scan.AppxState is not null)
             {

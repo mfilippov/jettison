@@ -164,6 +164,18 @@ public sealed class DebloatEngine
                     });
                 }
             }
+            else if (item.Kind == "start-pins" && scan.StartPinsState is not null)
+            {
+                var sp = scan.StartPinsState;
+                targets.Add(new PlanTarget
+                {
+                    ObjectType = "StartMenuLayout (start2.bin)",
+                    Target = sp.UserStartBinPath,
+                    Action = sp.Compliant
+                        ? "NoOp (already cleared)"
+                        : "Back up existing start2.bin to run snapshot and replace with blank layout (plus Default profile & ConfigureStartPins policy)"
+                });
+            }
             else if (item.Kind == "appx" && scan.AppxState is not null)
             {
                 var a = scan.AppxState;
@@ -545,6 +557,22 @@ public sealed class DebloatEngine
                     After = before
                 });
             }
+            else if (item.Kind == "start-pins")
+            {
+                var spRec = StartMenuPinsEngine.Apply(runPath, os.IsElevated);
+                if (spRec.Changed) anyChanged = true;
+                itemRecords.Add(new AppliedItemRecord
+                {
+                    Id = item.Id,
+                    Title = item.Title,
+                    Category = item.Category,
+                    Kind = "start-pins",
+                    Scope = item.Scope,
+                    Status = spRec.Status,
+                    Changed = spRec.Changed,
+                    StartPinsRecord = spRec
+                });
+            }
         }
 
         // Batch-verify all touched Appx items in ONE PowerShell/DISM call instead of N separate calls
@@ -652,8 +680,9 @@ public sealed class DebloatEngine
         if (!dryRun && snapItems.Any(r =>
                 (r.Kind == "registry" && (r.Operations?.Any(o => o.Changed && o.Hive.Equals("HKLM", StringComparison.OrdinalIgnoreCase)) ?? false)) ||
                 (r.Kind == "scheduled-task" && (r.TaskOperations?.Any(t => t.Changed) ?? false)) ||
-                (r.Kind == "optional-feature" && (r.FeatureOperations?.Any(f => f.Changed) ?? false))) && !os.IsElevated)
-            throw new UnauthorizedAccessException("Rollback of HKLM entries, Scheduled Tasks, or Windows Optional Features requires an elevated Administrator session.");
+                (r.Kind == "optional-feature" && (r.FeatureOperations?.Any(f => f.Changed) ?? false)) ||
+                (r.Kind == "start-pins" && r.Changed)) && !os.IsElevated)
+            throw new UnauthorizedAccessException("Rollback of HKLM entries, Scheduled Tasks, Start Menu pins, or Windows Optional Features requires an elevated Administrator session.");
 
         // Batch-query live Appx, ScheduledTask & OptionalFeature states once
         var appxItems = snapItems.Where(r => r.Kind == "appx" && !string.IsNullOrWhiteSpace(r.PackageName)).ToList();
@@ -1054,6 +1083,12 @@ public sealed class DebloatEngine
                     });
                 }
             }
+            else if (rec.Kind == "start-pins")
+            {
+                var spRb = StartMenuPinsEngine.Rollback(rec, dryRun);
+                if (spRb.Status == "Conflict") conflictCount++;
+                reversedResults.Add(spRb);
+            }
             else if (rec.Kind == "appx")
             {
                 if (!rec.Changed)
@@ -1414,6 +1449,29 @@ public sealed class DebloatEngine
                 RollbackNotes = item.RollbackNotes,
                 Source = item.Source,
                 CapabilityOperations = ops
+            };
+        }
+
+        if (item.Kind == "start-pins")
+        {
+            var sp = StartMenuPinsEngine.Scan();
+            return new ItemScanResult
+            {
+                Id = item.Id,
+                Title = item.Title,
+                Category = item.Category,
+                Kind = item.Kind,
+                Risk = item.Risk,
+                Scope = item.Scope,
+                RequiresElevation = item.RequiresElevation,
+                Eligible = eligible,
+                EligibilityNotes = reasons,
+                Compliant = sp.Compliant,
+                RebootRequirement = item.RebootRequirement,
+                RollbackMethod = item.RollbackMethod,
+                RollbackNotes = item.RollbackNotes,
+                Source = item.Source,
+                StartPinsState = sp
             };
         }
 

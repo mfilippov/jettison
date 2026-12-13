@@ -23,6 +23,7 @@ qemu/
 *.vhdx
 *.wim
 *.bin
+!debloat/start2.bin
 *.img
 
 # Local research clones & test outputs

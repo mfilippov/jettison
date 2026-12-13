@@ -212,6 +212,11 @@ public static class CliRunner
                             foreach (var c in r.CapabilityOperations)
                                 Console.WriteLine($"    {c.FullName} : current={c.CurrentState} -> target={c.DesiredState}");
                         }
+                        else if (r.StartPinsState is not null)
+                        {
+                            var sp = r.StartPinsState;
+                            Console.WriteLine($"    start2.bin={sp.UserStartBinPath} (Exists={sp.UserStartBinExists}, Size={sp.UserStartBinSize}B) | Policy={sp.PolicyConfigured} | Marker={sp.ClearedMarkerSet}");
+                        }
                         else if (r.AppxState is not null)
                         {
                             var a = r.AppxState;

@@ -50,7 +50,7 @@
     {
       "id": "hardening",
       "title": "Battery, Network & Privacy Hardening (opt-in)",
-      "description": "Modern Standby Networking off, Location off, OEM Device Auto-App off, BitLocker Auto-Encryption off, SMB Server/SSDP/Insider/TrkWks/PhoneSvc/RetailDemo/RemoteRegistry/WmiApSrv/WPDBusEnum off, LLMNR & WPAD off, Clear Start Menu pinned stubs, Hide SecurityHealthSystray (keeps WinDefend active), Hide Explorer Home, and Hibernation off.",
+      "description": "Modern Standby Networking off, Location off, OEM Device Auto-App off, BitLocker Auto-Encryption off, SMB Server/SSDP/Insider/TrkWks/PhoneSvc/RetailDemo/RemoteRegistry/WmiApSrv/WPDBusEnum off, LLMNR/WPAD/lmhosts off, Clear Start Menu pinned tiles (start2.bin + policy), Hide SecurityHealthSystray (keeps WinDefend active), Hide Explorer Home, and Hibernation off.",
       "categories": ["hardening"]
     },
     {
@@ -92,13 +92,13 @@
     {
       "id": "lean",
       "title": "Lean / Low-RAM profile (opt-in)",
-      "description": "All 69 items: Recommended plus Game DVR, OneDrive policy + StartupApproved, DiagTrack/WerSvc, CrossDeviceResume/CDPSvc, WSearch, SysMain, DPS, DusmSvc, Print Spooler, AI/Maps/Inventory services, Clipboard History, and Optional Apps. Keeps Xbox, Store, Defender, and Windows Update intact.",
+      "description": "All 70 items: Recommended plus Game DVR, OneDrive policy + StartupApproved, DiagTrack/WerSvc, CrossDeviceResume/CDPSvc, WSearch, SysMain, DPS, DusmSvc, Print Spooler, Health/Insights/PcaSvc (whesvc, wuqisvc, PcaSvc), AI/Maps/Inventory services, Clipboard History, and Optional Apps. Keeps Xbox, Store, Defender, and Windows Update intact.",
       "categories": ["ui", "privacy", "edge", "tasks", "appx", "system", "appx-optional"]
     },
     {
       "id": "all",
-      "title": "Everything (all 120 tweaks at once)",
-      "description": "Applies the entire 120-item catalog at once: Lean + DISM Optional Features + Windows Capabilities (keeping Hello.Face) + Hardening + Dev & Power tweaks + Xbox apps/services + Media/Notepad/Paint removal. Keeps Store, Windows Update, Hello.Face, and Defender intact.",
+      "title": "Everything (all 121 tweaks at once)",
+      "description": "Applies the entire 121-item catalog at once: Lean + DISM Optional Features + Windows Capabilities (keeping Hello.Face) + Hardening (incl. real start2.bin Start Menu pin cleanup & lmhosts) + Dev & Power tweaks + Xbox apps/services + Media/Notepad/Paint removal. Keeps Store, Windows Update, Hello.Face, and Defender intact.",
       "categories": ["ui", "privacy", "edge", "tasks", "features", "capabilities", "hardening", "dev", "appx", "system", "appx-optional", "appx-xbox", "appx-media"]
     }
   ]

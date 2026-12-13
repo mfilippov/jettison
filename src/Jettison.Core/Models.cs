@@ -247,6 +247,43 @@ public sealed class AppliedCapabilityOpRecord
     public string AppliedState { get; set; } = "NotPresent";
 }
 
+public sealed class StartPinsState
+{
+    public string UserStartBinPath { get; set; } = "";
+    public bool UserStartBinExists { get; set; }
+    public long UserStartBinSize { get; set; }
+    public string? UserStartBinSha256 { get; set; }
+    public string DefaultStartBinPath { get; set; } = "";
+    public bool DefaultStartBinExists { get; set; }
+    public bool PolicyConfigured { get; set; }
+    public bool ClearedMarkerSet { get; set; }
+    public bool Compliant { get; set; }
+}
+
+public sealed class AppliedStartPinsRecord
+{
+    public string UserStartBinPath { get; set; } = "";
+    public string DefaultStartBinPath { get; set; } = "";
+    public string? BackupFilePath { get; set; }
+    public bool Changed { get; set; }
+    public string Status { get; set; } = "";
+    public bool UserBinExistedBefore { get; set; }
+    public long OriginalUserBinSize { get; set; }
+    public string? OriginalUserBinSha256 { get; set; }
+    public bool DefaultBinExistedBefore { get; set; }
+    public bool DefaultBinWritten { get; set; }
+    public bool PolicyKeyExistedBefore { get; set; }
+    public string PolicyExistingAncestor { get; set; } = "";
+    public bool PolicyValueExistedBefore { get; set; }
+    public string PolicyOriginalKind { get; set; } = "None";
+    public string? PolicyOriginalValue { get; set; }
+    public bool MarkerKeyExistedBefore { get; set; }
+    public string MarkerExistingAncestor { get; set; } = "";
+    public bool MarkerValueExistedBefore { get; set; }
+    public string MarkerOriginalKind { get; set; } = "None";
+    public string? MarkerOriginalValue { get; set; }
+}
+
 public sealed class ItemScanResult
 {
     public string Id { get; set; } = "";
@@ -267,6 +304,7 @@ public sealed class ItemScanResult
     public List<ScheduledTaskScanResult>? TaskOperations { get; set; }
     public List<OptionalFeatureScanResult>? FeatureOperations { get; set; }
     public List<WindowsCapabilityScanResult>? CapabilityOperations { get; set; }
+    public StartPinsState? StartPinsState { get; set; }
     public AppxItemState? AppxState { get; set; }
 }
 
@@ -351,6 +389,7 @@ public sealed class AppliedItemRecord
     public List<AppliedTaskOpRecord>? TaskOperations { get; set; }
     public List<AppliedFeatureOpRecord>? FeatureOperations { get; set; }
     public List<AppliedCapabilityOpRecord>? CapabilityOperations { get; set; }
+    public AppliedStartPinsRecord? StartPinsRecord { get; set; }
 
     // Appx-specific
     public string? PackageName { get; set; }

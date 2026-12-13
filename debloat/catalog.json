@@ -2016,6 +2016,50 @@
       ]
     },
     {
+      "id": "system.disable-health-and-insights-services",
+      "title": "Disable Health & Optimized Experiences, Usage Insights & Compatibility Assistant services (whesvc, wuqisvc, PcaSvc; frees ~30 MB)",
+      "category": "system",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores whesvc (Windows Health and Optimized Experiences), wuqisvc (Microsoft Usage and Quality Insights), and PcaSvc (Program Compatibility Assistant) Start types back to exact pre-apply values.",
+      "source": {
+        "repo": "ChrisTitusTech/winutil",
+        "commit": "70c23c80641d7370532af2f619b2842658600842",
+        "path": "config/tweaks.json",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\whesvc",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\wuqisvc",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\PcaSvc",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        }
+      ]
+    },
+    {
       "id": "appx.remove-bing-news",
       "title": "Remove Microsoft News (Microsoft.BingNews) for current user and new users",
       "category": "appx",
@@ -3452,7 +3496,7 @@
     },
     {
       "id": "hardening.disable-llmnr-and-wpad",
-      "title": "Disable LLMNR multicast name resolution & WPAD auto-proxy discovery (network hardening)",
+      "title": "Disable LLMNR multicast, WPAD auto-proxy discovery & TCP/IP NetBIOS Helper (lmhosts) (network hardening)",
       "category": "hardening",
       "kind": "registry",
       "risk": "low",
@@ -3461,9 +3505,9 @@
       "supportedEditions": ["All"],
       "architectures": ["Arm64", "X64"],
       "minBuild": 22000,
-      "rebootRequirement": "None",
+      "rebootRequirement": "RebootRecommended",
       "rollbackMethod": "RestoreRegistrySnapshot",
-      "rollbackNotes": "Restores or deletes DNSClient\\EnableMulticast and Wpad\\WpadOverride without disabling WinHttpAutoProxySvc.",
+      "rollbackNotes": "Restores DNSClient\\EnableMulticast, Wpad\\WpadOverride, and lmhosts Start type back to exact pre-apply values without touching WinHttpAutoProxySvc.",
       "source": {
         "repo": "ChrisTitusTech/winutil",
         "commit": "70c23c80641d7370532af2f619b2842658600842",
@@ -3484,6 +3528,13 @@
           "valueName": "WpadOverride",
           "valueKind": "DWord",
           "desiredValue": 1
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\lmhosts",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
         }
       ]
     },
@@ -3906,33 +3957,24 @@
     },
     {
       "id": "hardening.clear-start-menu-pins",
-      "title": "Clear promoted default Start Menu pinned tiles via official ConfigureStartPins policy",
+      "title": "Clear all default Start Menu pinned tiles (replaces start2.bin with blank layout + ConfigureStartPins policy)",
       "category": "hardening",
-      "kind": "registry",
+      "kind": "start-pins",
       "risk": "low",
-      "scope": "Machine",
+      "scope": "CurrentUser+Machine",
       "requiresElevation": true,
       "supportedEditions": ["All"],
       "architectures": ["Arm64", "X64"],
       "minBuild": 22000,
-      "rebootRequirement": "SignOutOrReboot",
-      "rollbackMethod": "RestoreRegistrySnapshot",
-      "rollbackNotes": "Deletes HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer\\ConfigureStartPins (or restores prior policy value) with conflict detection.",
+      "rebootRequirement": "None (restarts StartMenuExperienceHost automatically)",
+      "rollbackMethod": "RestoreStartPinsBackup",
+      "rollbackNotes": "Backs up the current user's start2.bin to the run snapshot before replacing it with the embedded blank template (and seeding Default profile + ConfigureStartPins). Rollback restores the exact original start2.bin (SHA-256 verified), removes the seeded Default start2.bin if newly created, and reverts ConfigureStartPins.",
       "source": {
         "repo": "Raphire/Win11Debloat",
         "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
-        "path": "Win11Debloat.ps1",
+        "path": "Assets/Start/start2.bin",
         "license": "MIT"
-      },
-      "operations": [
-        {
-          "hive": "HKLM",
-          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer",
-          "valueName": "ConfigureStartPins",
-          "valueKind": "String",
-          "desiredValue": "{\"pinnedList\":[]}"
-        }
-      ]
+      }
     },
     {
       "id": "hardening.hide-security-health-tray",

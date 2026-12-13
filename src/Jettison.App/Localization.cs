@@ -97,6 +97,7 @@ public sealed class AppStrings : INotifyPropertyChanged
     public string RollbackRegistry => T("Reversible snapshot", "Обратимый снимок");
     public string RollbackTask => T("Reversible task state", "Обратимое сост. задачи");
     public string RollbackFeature => T("Reversible Windows feature", "Обратимый компонент");
+    public string RollbackStartPins => T("Reversible start2.bin backup", "Обратимый бэкап start2.bin");
     public string RollbackCapability => T("Reinstall via Windows Update", "Переустановка через WU");
     public string RollbackAppx => T("Reinstall via Store / WinGet", "Переустановка через Store / WinGet");
     public string StatusApplied => T("Applied", "Применено");
