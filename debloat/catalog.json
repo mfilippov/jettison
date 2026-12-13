@@ -1667,7 +1667,7 @@
       "minBuild": 22000,
       "rebootRequirement": "SignOutOrReboot",
       "rollbackMethod": "RestoreRegistrySnapshot",
-      "rollbackNotes": "Deletes AllowClipboardHistory and AllowCrossDeviceClipboard policy values (or restores prior values) without modifying MicrosoftWindows.Client.CBS.",
+      "rollbackNotes": "Deletes AllowClipboardHistory/AllowCrossDeviceClipboard and restores cbdhsvc Start type (standard Ctrl+C/Ctrl+V is unaffected).",
       "source": {
         "repo": "farag2/Sophia-Script-for-Windows",
         "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
@@ -1688,6 +1688,13 @@
           "valueName": "AllowCrossDeviceClipboard",
           "valueKind": "DWord",
           "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\cbdhsvc",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
         }
       ]
     },
@@ -1899,7 +1906,7 @@
     },
     {
       "id": "system.disable-diagnostic-policy-service",
-      "title": "Disable Diagnostic Policy Service (DPS, opt-in; frees ~16 MB)",
+      "title": "Disable Diagnostic Policy Service & Diagnostic Hosts (DPS, WdiServiceHost, WdiSystemHost; frees ~16 MB)",
       "category": "system",
       "kind": "registry",
       "risk": "medium",
@@ -1910,7 +1917,7 @@
       "minBuild": 22000,
       "rebootRequirement": "RebootRecommended",
       "rollbackMethod": "RestoreRegistrySnapshot",
-      "rollbackNotes": "Restores DPS Start type back to its original value (typically 2=Automatic). Only needed when running built-in Windows Troubleshooters.",
+      "rollbackNotes": "Restores DPS, WdiServiceHost, and WdiSystemHost Start types back to their original values. Only needed when running built-in Windows Troubleshooters.",
       "source": {
         "repo": "ChrisTitusTech/winutil",
         "commit": "70c23c80641d7370532af2f619b2842658600842",
@@ -1921,6 +1928,20 @@
         {
           "hive": "HKLM",
           "subKey": "SYSTEM\\CurrentControlSet\\Services\\DPS",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\WdiServiceHost",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\WdiSystemHost",
           "valueName": "Start",
           "valueKind": "DWord",
           "desiredValue": 4
@@ -1959,7 +1980,7 @@
     },
     {
       "id": "system.disable-print-spooler",
-      "title": "Disable Print Spooler service (Spooler, opt-in for PCs without a printer; frees ~22 MB)",
+      "title": "Disable Print Spooler & Print Device Configuration services (Spooler + PrintDeviceConfigurationService; frees ~24 MB)",
       "category": "system",
       "kind": "registry",
       "risk": "medium",
@@ -1970,7 +1991,7 @@
       "minBuild": 22000,
       "rebootRequirement": "RebootRecommended",
       "rollbackMethod": "RestoreRegistrySnapshot",
-      "rollbackNotes": "Restores Spooler Start type back to its original value (typically 2=Automatic). Roll back or re-enable when you need to print or use Print to PDF.",
+      "rollbackNotes": "Restores Spooler and PrintDeviceConfigurationService Start types back to exact pre-apply values. Roll back or re-enable when you need to print or use Print to PDF.",
       "source": {
         "repo": "farag2/Sophia-Script-for-Windows",
         "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
@@ -1981,6 +2002,13 @@
         {
           "hive": "HKLM",
           "subKey": "SYSTEM\\CurrentControlSet\\Services\\Spooler",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\PrintDeviceConfigurationService",
           "valueName": "Start",
           "valueKind": "DWord",
           "desiredValue": 4
@@ -3735,6 +3763,302 @@
       "removeProvisioned": true,
       "storeId": "9WZDNCRFJBH4",
       "wingetId": "9WZDNCRFJBH4"
+    },
+    {
+      "id": "appx.remove-notepad",
+      "title": "Remove Windows Notepad app (Microsoft.WindowsNotepad, opt-in if using VS Code / Notepad++)",
+      "category": "appx-media",
+      "kind": "appx",
+      "risk": "medium",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Opt-in only if you use an alternative editor (VS Code, Notepad++). Reinstallable via Microsoft Store / WinGet (9MSMLRH6LZF3).",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Microsoft.WindowsNotepad",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9MSMLRH6LZF3",
+      "wingetId": "9MSMLRH6LZF3"
+    },
+    {
+      "id": "appx.remove-paint",
+      "title": "Remove Microsoft Paint app (Microsoft.Paint, opt-in if using third-party image editor)",
+      "category": "appx-media",
+      "kind": "appx",
+      "risk": "medium",
+      "scope": "CurrentUser+Provisioned",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Opt-in only if you do not need Paint. Reinstallable via Microsoft Store / WinGet (9PCFS5B6T72H).",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Config/Apps.json",
+        "license": "MIT"
+      },
+      "packageName": "Microsoft.Paint",
+      "removeCurrentUser": true,
+      "removeProvisioned": true,
+      "storeId": "9PCFS5B6T72H",
+      "wingetId": "9PCFS5B6T72H"
+    },
+    {
+      "id": "xbox.disable-xbox-services",
+      "title": "Disable Xbox background services (XblAuthManager, XblGameSave, XboxGipSvc, XboxNetApiSvc)",
+      "category": "appx-xbox",
+      "kind": "registry",
+      "risk": "medium",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores XblAuthManager, XblGameSave, XboxGipSvc, and XboxNetApiSvc Start types back to pre-apply values. Do not use on gaming / Game Pass PCs.",
+      "source": {
+        "repo": "ChrisTitusTech/winutil",
+        "commit": "70c23c80641d7370532af2f619b2842658600842",
+        "path": "config/tweaks.json",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\XblAuthManager",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\XblGameSave",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\XboxGipSvc",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\XboxNetApiSvc",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        }
+      ]
+    },
+    {
+      "id": "hardening.disable-wmi-and-wpd-services",
+      "title": "Disable WMI Performance Adapter (WmiApSrv / WMIADAP) & Portable Device Enumerator (WPDBusEnum)",
+      "category": "hardening",
+      "kind": "registry",
+      "risk": "medium",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores WmiApSrv and WPDBusEnum Start types (keeps core Winmgmt WMI and USB flash drive USBSTOR 100% intact).",
+      "source": {
+        "repo": "ChrisTitusTech/winutil",
+        "commit": "70c23c80641d7370532af2f619b2842658600842",
+        "path": "config/tweaks.json",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\WmiApSrv",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SYSTEM\\CurrentControlSet\\Services\\WPDBusEnum",
+          "valueName": "Start",
+          "valueKind": "DWord",
+          "desiredValue": 4
+        }
+      ]
+    },
+    {
+      "id": "hardening.clear-start-menu-pins",
+      "title": "Clear promoted default Start Menu pinned tiles via official ConfigureStartPins policy",
+      "category": "hardening",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "SignOutOrReboot",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Deletes HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer\\ConfigureStartPins (or restores prior policy value) with conflict detection.",
+      "source": {
+        "repo": "Raphire/Win11Debloat",
+        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
+        "path": "Win11Debloat.ps1",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer",
+          "valueName": "ConfigureStartPins",
+          "valueKind": "String",
+          "desiredValue": "{\"pinnedList\":[]}"
+        }
+      ]
+    },
+    {
+      "id": "hardening.hide-security-health-tray",
+      "title": "Disable Windows Security tray notification icon (SecurityHealthSystray; keeps WinDefend active)",
+      "category": "hardening",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "SignOutOrReboot",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores StartupApproved\\Run\\SecurityHealth binary back to exact pre-apply value. Windows Defender (WinDefend) stays 100% active regardless.",
+      "source": {
+        "repo": "ChrisTitusTech/winutil",
+        "commit": "70c23c80641d7370532af2f619b2842658600842",
+        "path": "config/tweaks.json",
+        "license": "MIT"
+      },
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run",
+          "valueName": "SecurityHealth",
+          "valueKind": "Binary",
+          "desiredValue": "AwAAAAAAAAAAAAAA"
+        }
+      ]
+    },
+    {
+      "id": "capabilities.remove-extended-wallpapers",
+      "title": "Remove Windows Extended Wallpapers pack capability (Microsoft.Wallpapers.Extended)",
+      "category": "capabilities",
+      "kind": "windows-capability",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22621,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "ReinstallCapability",
+      "rollbackNotes": "Removes optional extra wallpaper assets (keeps default wallpaper intact). Reinstallable via Add-WindowsCapability -Online.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "capabilityOperations": [
+        { "capabilityPattern": "Microsoft.Wallpapers.Extended*", "desiredState": "NotPresent" }
+      ]
+    },
+    {
+      "id": "capabilities.remove-onesync",
+      "title": "Remove legacy OneSync Mail/Calendar/Contacts sync capability (OneCoreUAP.OneSync)",
+      "category": "capabilities",
+      "kind": "windows-capability",
+      "risk": "medium",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "ReinstallCapability",
+      "rollbackNotes": "Opt-in if you do not use Windows built-in Mail/Calendar/People sync (keeps Microsoft Store & Microsoft Account sign-in intact). Reinstallable via Add-WindowsCapability -Online.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "capabilityOperations": [
+        { "capabilityPattern": "OneCoreUAP.OneSync*", "desiredState": "NotPresent" }
+      ]
+    },
+    {
+      "id": "capabilities.remove-print-management-console",
+      "title": "Remove legacy Print Management MMC console capability (Print.Management.Console)",
+      "category": "capabilities",
+      "kind": "windows-capability",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "ReinstallCapability",
+      "rollbackNotes": "Removes printmanagement.msc console only (does not affect normal local/PDF printing). Reinstallable via Add-WindowsCapability -Online.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "capabilityOperations": [
+        { "capabilityPattern": "Print.Management.Console*", "desiredState": "NotPresent" }
+      ]
+    },
+    {
+      "id": "capabilities.remove-notepad-system",
+      "title": "Remove legacy system Notepad capability (Microsoft.Windows.Notepad.System, opt-in)",
+      "category": "capabilities",
+      "kind": "windows-capability",
+      "risk": "medium",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "ReinstallCapability",
+      "rollbackNotes": "Removes the fallback system notepad.exe FoD stub (keeps Hello.Face intact). Reinstallable via Add-WindowsCapability -Online.",
+      "source": {
+        "repo": "farag2/Sophia-Script-for-Windows",
+        "commit": "022fd0ae200fdf55c7cfff944db94c7c0b43f1f0",
+        "path": "src/Sophia_Script_for_Windows_11_Arm/Module/Sophia.psm1",
+        "license": "MIT"
+      },
+      "capabilityOperations": [
+        { "capabilityPattern": "Microsoft.Windows.Notepad.System*", "desiredState": "NotPresent" }
+      ]
     }
   ]
 }

@@ -13,7 +13,7 @@ public sealed class CatalogTests
         var notices = CatalogLoader.LoadThirdPartyNotices();
 
         Assert.Equal(1, cat.SchemaVersion);
-        Assert.Equal(110, cat.Items.Count);
+        Assert.Equal(120, cat.Items.Count);
         Assert.Equal(16, profs.Profiles.Count);
         Assert.Contains("Win11Debloat", notices);
         Assert.Contains("Sophia Script", notices);
@@ -114,16 +114,16 @@ public sealed class CatalogTests
     [InlineData("edge-clean", 5)]
     [InlineData("tasks-clean", 5)]
     [InlineData("features-clean", 8)]
-    [InlineData("capabilities-clean", 5)]
-    [InlineData("hardening", 9)]
+    [InlineData("capabilities-clean", 9)]
+    [InlineData("hardening", 12)]
     [InlineData("dev-tweaks", 12)]
     [InlineData("apps-safe", 9)]
     [InlineData("apps-optional", 11)]
-    [InlineData("no-xbox", 4)]
-    [InlineData("no-media-apps", 3)]
+    [InlineData("no-xbox", 5)]
+    [InlineData("no-media-apps", 5)]
     [InlineData("recommended", 46)]
     [InlineData("lean", 69)]
-    [InlineData("all", 110)]
+    [InlineData("all", 120)]
     public void Profiles_ResolveToExpectedItemCounts(string profileId, int expectedCount)
     {
         var engine = new DebloatEngine();

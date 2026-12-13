@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.7.0 — 2026-12-13
+
+### Highlights
+- **Wave 7 Full Post-`all` Deep Cleanup — 120 Items & 16 Profiles** (+10 verified MIT-traced items + 3 surgical upgrades to existing `system` items; `all` updated to **120 items**, **`Hello.Face` explicitly preserved** for Surface/IR-camera devices!):
+  - **Upgraded `system` companion services (exact reversible snapshots):**
+    - `system.disable-print-spooler` now also disables **`PrintDeviceConfigurationService`** (`Start=4`).
+    - `system.disable-diagnostic-policy-service` now also disables **`WdiServiceHost`** and **`WdiSystemHost`** (`Start=4`).
+    - `system.disable-clipboard-history` now also disables **`cbdhsvc`** (`Start=4`; standard Win32 `Ctrl+C`/`Ctrl+V` stays 100% intact).
+  - **`hardening` (+3 → 12):**
+    - `hardening.disable-wmi-and-wpd-services`: disables `WmiApSrv` (`WMIADAP.exe`) & `WPDBusEnum` (keeps core `Winmgmt` WMI and USB flash drives `USBSTOR` intact).
+    - `hardening.clear-start-menu-pins`: clears promoted default Start Menu pinned stub tiles via official `HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer\ConfigureStartPins` (`{"pinnedList":[]}`).
+    - `hardening.hide-security-health-tray`: disables `SecurityHealthSystray.exe` via native `StartupApproved\Run\SecurityHealth` binary while keeping **`WinDefend`** 100% active.
+  - **`no-xbox` (+1 → 5):** `xbox.disable-xbox-services` disables all 4 Xbox background services (`XblAuthManager`, `XblGameSave`, `XboxGipSvc`, `XboxNetApiSvc`).
+  - **`capabilities-clean` (+4 → 9):** removes `Microsoft.Wallpapers.Extended*`, `OneCoreUAP.OneSync*`, `Print.Management.Console*`, and `Microsoft.Windows.Notepad.System*` (explicitly preserving `Hello.Face` and `OpenSSH.Client`).
+  - **`no-media-apps` (+2 → 5, opt-in only — excluded from `recommended` & `lean`):** adds `Microsoft.WindowsNotepad` (`9MSMLRH6LZF3`) and `Microsoft.Paint` (`9PCFS5B6T72H`).
+- **Verification:**
+  - **28/28 xUnit unit tests** passing (~97 ms), updated for 120 items / 16 profiles.
+  - **15/15 clean-VM Wave 7 offline E2E checks (`tests/Invoke-Wave7VmTest.ps1`, 407.3s)** on .NET-free Windows 11 ARM64 `26300.9457`: `hardening` (12/12) + `no-xbox` (5/5) + `no-media-apps` (5/5) + upgraded `system` (3/3) + 4 new Capabilities → real Windows reboot (**0** disabled services/tray processes running, `WinDefend=Running`, `Hello.Face=Installed`, Secure Boot & TPM intact) → exact rollback (**22/22** hardening ops, **8/8** system ops, **4/4** Xbox services, honest `ReinstallRequired` for Appx & Capabilities).
+  - Updated HiDPI EN & RU showcase screenshots (`docs/screenshots/`) showing `v0.7.0` / `CATALOG 120`.
+
 ## v0.6.0 — 2026-12-13
 
 ### Highlights
