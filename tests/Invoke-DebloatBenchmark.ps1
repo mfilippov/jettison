@@ -132,7 +132,7 @@ function Get-Median([double[]]$values) {
     if (-not $values -or $values.Count -eq 0) { return 0.0 }
     $sorted = @($values | Sort-Object)
     $n = $sorted.Count
-    if (($n % 2) -eq 1) { return [math]::Round($sorted[[int]($n / 2)], 2) }
+    if (($n % 2) -eq 1) { return [math]::Round($sorted[$n -shr 1], 2) }
     return [math]::Round(($sorted[$n / 2 - 1] + $sorted[$n / 2]) / 2.0, 2)
 }
 
@@ -203,7 +203,7 @@ function Local-Median([System.Collections.Generic.List[double]]`$list) {
     `$arr = @(`$list | Sort-Object)
     `$n = `$arr.Count
     if (`$n -eq 0) { return 0.0 }
-    if ((`$n % 2) -eq 1) { return [math]::Round(`$arr[[int](`$n / 2)], 2) }
+    if ((`$n % 2) -eq 1) { return [math]::Round(`$arr[`$n -shr 1], 2) }
     return [math]::Round((`$arr[`$n / 2 - 1] + `$arr[`$n / 2]) / 2.0, 2)
 }
 
@@ -394,18 +394,22 @@ foreach (`$ngen in @(
     "`$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\ngen.exe",
     "`$env:SystemRoot\Microsoft.NET\Framework\v4.0.30319\ngen.exe"
 )) {
-    if (Test-Path `$ngen) { & `$ngen executeQueuedItems /nologo 2>`$null | Out-Null }
+    if (Test-Path `$ngen) {
+        & `$ngen executeQueuedItems /nologo 2>`$null | Out-Null
+        if (`$LASTEXITCODE -ne 0) { throw "NGEN failed: `$ngen (`$LASTEXITCODE)" }
+    }
 }
 `$dl = (Get-Date).AddSeconds($maxWaitSec)
 while ((Get-Date) -lt `$dl) {
     `$busy = @(Get-Process -Name mscorsvw, ngentask, ngen, TiWorker -ErrorAction SilentlyContinue)
     `$tasks = @(Get-ScheduledTask | Where-Object { `$_.State -eq 'Running' -and (`$_.TaskName -match 'NGEN|Defender') })
-    if (`$busy.Count -eq 0 -and `$tasks.Count -eq 0) { break }
+    if (`$busy.Count -eq 0 -and `$tasks.Count -eq 0) { Write-Output 'WARMUP_SETTLED'; return }
     Start-Sleep -Seconds 5
 }
-Write-Output 'WARMUP_SETTLED'
+throw 'Maintenance still active at warmup timeout.'
 "@
-    $null = Invoke-GuestPs $code -TimeoutSec ($maxWaitSec + 120) -AllowNonZero
+    $warmup = Invoke-GuestPs $code -TimeoutSec ($maxWaitSec + 120)
+    if ($warmup.Output -notmatch '(?m)^WARMUP_SETTLED\s*$') { throw "Warmup failed on $label." }
 }
 
 try {

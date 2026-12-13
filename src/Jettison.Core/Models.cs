@@ -147,6 +147,8 @@ public sealed class RegistryOpScanResult
     public string DesiredKind { get; set; } = "DWord";
     public string DesiredValue { get; set; } = "";
     public bool Compliant { get; set; }
+    public bool ManagedByMdm { get; set; }
+    public string? MdmProvider { get; set; }
 }
 
 public sealed class AppxItemState
@@ -272,6 +274,8 @@ public sealed class AppliedStartPinsRecord
     public string? OriginalUserBinSha256 { get; set; }
     public bool DefaultBinExistedBefore { get; set; }
     public bool DefaultBinWritten { get; set; }
+    public string? DefaultBackupFilePath { get; set; }
+    public string? OriginalDefaultBinSha256 { get; set; }
     public bool PolicyKeyExistedBefore { get; set; }
     public string PolicyExistingAncestor { get; set; } = "";
     public bool PolicyValueExistedBefore { get; set; }

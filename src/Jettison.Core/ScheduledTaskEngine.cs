@@ -129,7 +129,7 @@ public static class ScheduledTaskEngine
         return Regex.IsMatch(input, regex, RegexOptions.IgnoreCase);
     }
 
-    private static (int ExitCode, string StdOut, string StdErr) RunPowerShell(string script, int timeoutMs, string contextLabel)
+    internal static (int ExitCode, string StdOut, string StdErr) RunPowerShell(string script, int timeoutMs, string contextLabel)
     {
         var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
         var psi = new ProcessStartInfo

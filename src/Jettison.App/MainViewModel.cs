@@ -151,8 +151,9 @@ public sealed class CatalogItemVm : ObservableObject
                 foreach (var o in Scan.Operations)
                 {
                     var cur = o.ValueExists ? $"{o.CurrentKind}={o.CurrentValue}" : o.KeyExists ? "<value absent>" : "<key+value absent>";
-                    var mark = o.Compliant ? "[OK]" : "[CHANGE]";
-                    lines.Add($"{mark} {o.Path}  |  current: {cur}  ->  target: {o.DesiredKind}={o.DesiredValue}");
+                    var mark = o.ManagedByMdm ? "[MDM]" : o.Compliant ? "[OK]" : "[CHANGE]";
+                    var suffix = o.ManagedByMdm ? $"  (managed by MDM provider {o.MdmProvider}; skipped)" : "";
+                    lines.Add($"{mark} {o.Path}  |  current: {cur}  ->  target: {o.DesiredKind}={o.DesiredValue}{suffix}");
                 }
             }
             else if (Scan.TaskOperations is { Count: > 0 })

@@ -105,37 +105,60 @@ public static class StartMenuPinsEngine
         }
 
         var blankBytes = LoadBlankTemplateBytes();
+        Directory.CreateDirectory(runDir);
+        if (File.Exists(Path.Combine(runDir, "snapshot.json")))
+            throw new InvalidOperationException("Choose a new run ID to preserve the existing Start backup.");
+        string? defaultBackup = null;
+        string? defaultSha = null;
+        if (before.DefaultStartBinExists)
+        {
+            defaultBackup = Path.Combine(runDir, "default-start2.bin.bak");
+            File.Copy(before.DefaultStartBinPath, defaultBackup);
+            defaultSha = ComputeFileSha256(defaultBackup);
+        }
         string? backupPath = null;
         if (before.UserStartBinExists)
         {
-            Directory.CreateDirectory(runDir);
             backupPath = Path.Combine(runDir, "start2.bin.bak");
-            File.Copy(before.UserStartBinPath, backupPath, overwrite: true);
+            File.Copy(before.UserStartBinPath, backupPath);
+            if (ComputeFileSha256(backupPath) != before.UserStartBinSha256)
+                throw new IOException("Start layout changed during backup. Retry with a new run ID.");
         }
 
         var policySnap = skipRegistry ? new RegistryValueSnapshot() : RegistryEngine.ReadState(PolicyHive, PolicySubKey, PolicyValueName);
         var markerSnap = skipRegistry ? new RegistryValueSnapshot() : RegistryEngine.ReadState(MarkerHive, MarkerSubKey, MarkerValueName);
 
-        if (!skipProcessRestart)
-            StopStartMenuHost();
-
-        // Replace current user's start2.bin
+        // Stage both files before touching either live layout. Default may be read-only.
         var userDir = Path.GetDirectoryName(before.UserStartBinPath);
         if (!string.IsNullOrEmpty(userDir)) Directory.CreateDirectory(userDir);
-        File.WriteAllBytes(before.UserStartBinPath, blankBytes);
-
-        // Also seed Default profile for any new user accounts
-        bool defaultWritten = false;
+        var defDir = Path.GetDirectoryName(before.DefaultStartBinPath);
+        if (!string.IsNullOrEmpty(defDir)) Directory.CreateDirectory(defDir);
+        var userTemp = before.UserStartBinPath + "." + Guid.NewGuid().ToString("N");
+        var defaultTemp = before.DefaultStartBinPath + "." + Guid.NewGuid().ToString("N");
         try
         {
-            var defDir = Path.GetDirectoryName(before.DefaultStartBinPath);
-            if (!string.IsNullOrEmpty(defDir)) Directory.CreateDirectory(defDir);
-            File.WriteAllBytes(before.DefaultStartBinPath, blankBytes);
-            defaultWritten = true;
+            File.WriteAllBytes(userTemp, blankBytes);
+            File.WriteAllBytes(defaultTemp, blankBytes);
+            if (!skipProcessRestart) StopStartMenuHost();
+            if (ComputeFileSha256(before.DefaultStartBinPath) != defaultSha ||
+                ComputeFileSha256(before.UserStartBinPath) != before.UserStartBinSha256)
+                throw new IOException("Start layout changed during Apply. Retry with a new run ID.");
+            File.Move(defaultTemp, before.DefaultStartBinPath, overwrite: before.DefaultStartBinExists);
+            try
+            {
+                File.Move(userTemp, before.UserStartBinPath, overwrite: before.UserStartBinExists);
+            }
+            catch
+            {
+                if (defaultBackup != null) File.Copy(defaultBackup, before.DefaultStartBinPath, overwrite: true);
+                else File.Delete(before.DefaultStartBinPath);
+                throw;
+            }
         }
-        catch
+        finally
         {
-            // Non-fatal if Default profile path isn't writable in unit tests
+            File.Delete(userTemp);
+            File.Delete(defaultTemp);
         }
 
         if (!skipRegistry && userBinOverride is null)
@@ -155,7 +178,9 @@ public static class StartMenuPinsEngine
             OriginalUserBinSize = before.UserStartBinSize,
             OriginalUserBinSha256 = before.UserStartBinSha256,
             DefaultBinExistedBefore = before.DefaultStartBinExists,
-            DefaultBinWritten = defaultWritten,
+            DefaultBinWritten = true,
+            DefaultBackupFilePath = defaultBackup,
+            OriginalDefaultBinSha256 = defaultSha,
             PolicyKeyExistedBefore = policySnap.KeyExists,
             PolicyExistingAncestor = policySnap.ExistingAncestorSubKey,
             PolicyValueExistedBefore = policySnap.ValueExists,
@@ -173,7 +198,8 @@ public static class StartMenuPinsEngine
         AppliedItemRecord rec,
         bool dryRun,
         bool skipRegistry = false,
-        bool skipProcessRestart = false)
+        bool skipProcessRestart = false,
+        bool force = false)
     {
         var sp = rec.StartPinsRecord;
         if (sp is null || !sp.Changed)
@@ -189,19 +215,39 @@ public static class StartMenuPinsEngine
             };
         }
 
-        if (dryRun)
+        static bool ValidBackup(string? path, string? sha) =>
+            !string.IsNullOrEmpty(path) && !string.IsNullOrEmpty(sha) &&
+            string.Equals(ComputeFileSha256(path), sha, StringComparison.OrdinalIgnoreCase);
+
+        string? conflict = null;
+        if (sp.UserBinExistedBefore && !ValidBackup(sp.BackupFilePath, sp.OriginalUserBinSha256))
+            conflict = "Missing or damaged user start2.bin backup.";
+        else if (sp.DefaultBinWritten && sp.DefaultBinExistedBefore &&
+                 !ValidBackup(sp.DefaultBackupFilePath, sp.OriginalDefaultBinSha256))
+            conflict = "Missing or damaged Default profile backup. Older snapshots may lack this file.";
+        else if (!force)
         {
-            bool backupOk = !sp.UserBinExistedBefore || (!string.IsNullOrEmpty(sp.BackupFilePath) && File.Exists(sp.BackupFilePath));
+            var live = Scan(sp.UserStartBinPath, sp.DefaultStartBinPath, skipRegistry);
+            var blank = ComputeSha256(LoadBlankTemplateBytes());
+            if (!skipRegistry && (!live.PolicyConfigured || !live.ClearedMarkerSet))
+                conflict = "ConfigureStartPins or StartPinsCleared changed after Apply.";
+            else if (sp.DefaultBinWritten && ComputeFileSha256(sp.DefaultStartBinPath) != blank)
+                conflict = "Default profile layout changed after Apply.";
+            else if (live.UserStartBinSha256 != blank &&
+                     (skipRegistry || !live.UserStartBinExists || !CurrentLayoutIsEmpty(sp.UserStartBinPath)))
+                conflict = "Start layout changed after Apply or could not be verified.";
+        }
+
+        if (dryRun || conflict != null)
+        {
             return new RollbackItemResult
             {
                 Id = rec.Id,
                 Title = rec.Title,
                 Category = rec.Category,
                 Kind = "start-pins",
-                Status = backupOk ? "WillRestore" : "Conflict",
-                Note = backupOk
-                    ? $"Will restore original start2.bin ({sp.OriginalUserBinSize} bytes) from backup and revert ConfigureStartPins policy."
-                    : $"Backup file missing: {sp.BackupFilePath}"
+                Status = conflict == null ? "WillRestore" : "Conflict",
+                Note = conflict ?? "Will restore Start layouts and revert ConfigureStartPins policy."
             };
         }
 
@@ -226,10 +272,15 @@ public static class StartMenuPinsEngine
             File.Delete(sp.UserStartBinPath);
         }
 
-        if (sp.DefaultBinWritten && !sp.DefaultBinExistedBefore && File.Exists(sp.DefaultStartBinPath))
+        if (sp.DefaultBinWritten && sp.DefaultBinExistedBefore)
         {
-            try { File.Delete(sp.DefaultStartBinPath); } catch { }
+            Directory.CreateDirectory(Path.GetDirectoryName(sp.DefaultStartBinPath)!);
+            File.Copy(sp.DefaultBackupFilePath!, sp.DefaultStartBinPath, overwrite: true);
+            if (!ValidBackup(sp.DefaultStartBinPath, sp.OriginalDefaultBinSha256))
+                throw new IOException("Restored Default start2.bin SHA-256 mismatch.");
         }
+        else if (sp.DefaultBinWritten)
+            File.Delete(sp.DefaultStartBinPath);
 
         if (!skipRegistry)
         {
@@ -255,11 +306,29 @@ public static class StartMenuPinsEngine
         };
     }
 
+    // Windows rewrites the blank template at sign-in. Check the actual pins after normalization.
+    private static bool CurrentLayoutIsEmpty(string path)
+    {
+        if (!string.Equals(path, GetCurrentUserStartBinPath(), StringComparison.OrdinalIgnoreCase))
+            return false;
+        const string script = """
+            $ErrorActionPreference = 'Stop'
+            $file = Join-Path $env:TEMP ("pins-" + [guid]::NewGuid() + ".json")
+            try {
+                Export-StartLayout -Path $file
+                $layout = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($layout.pinnedList -is [array] -and $layout.pinnedList.Count -eq 0) { 'empty' }
+            } finally { Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue }
+            """;
+        var result = ScheduledTaskEngine.RunPowerShell(script, 30_000, "Start layout export");
+        return result.ExitCode == 0 && result.StdOut.Trim() == "empty";
+    }
+
     private static void StopStartMenuHost()
     {
         foreach (var p in Process.GetProcessesByName("StartMenuExperienceHost"))
         {
-            try { p.Kill(); p.WaitForExit(3000); } catch { }
+            try { if (p.SessionId == Process.GetCurrentProcess().SessionId) { p.Kill(); p.WaitForExit(3000); } } catch { }
         }
         Thread.Sleep(400);
     }

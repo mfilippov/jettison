@@ -107,17 +107,26 @@ function Get-DeepestExistingAncestor([string]$hiveName, [string]$subKey) {
     return ''
 }
 
+function Resolve-RegistrySubKey([string]$subKey) {
+    if ($subKey -match '\{USER_SID\}') {
+        $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        return ($subKey -replace '\{USER_SID\}', $sid)
+    }
+    return $subKey
+}
+
 function Read-RegistryOperationState($op) {
     $root = Get-RegistryHiveRoot $op.hive
-    $key = $root.OpenSubKey($op.subKey, $false)
+    $resolvedSubKey = Resolve-RegistrySubKey $op.subKey
+    $key = $root.OpenSubKey($resolvedSubKey, $false)
     if ($null -eq $key) {
         return [ordered]@{
             Hive                   = $op.hive
-            SubKey                 = $op.subKey
-            FullPath               = "$($op.hive):\$($op.subKey)"
+            SubKey                 = $resolvedSubKey
+            FullPath               = "$($op.hive):\$resolvedSubKey"
             ValueName              = $op.valueName
             KeyExists              = $false
-            ExistingAncestorSubKey = Get-DeepestExistingAncestor $op.hive $op.subKey
+            ExistingAncestorSubKey = Get-DeepestExistingAncestor $op.hive $resolvedSubKey
             ValueExists            = $false
             Kind                   = 'None'
             Value                  = $null
@@ -128,11 +137,11 @@ function Read-RegistryOperationState($op) {
         if ($null -eq $raw) {
             return [ordered]@{
                 Hive                   = $op.hive
-                SubKey                 = $op.subKey
-                FullPath               = "$($op.hive):\$($op.subKey)"
+                SubKey                 = $resolvedSubKey
+                FullPath               = "$($op.hive):\$resolvedSubKey"
                 ValueName              = $op.valueName
                 KeyExists              = $true
-                ExistingAncestorSubKey = $op.subKey
+                ExistingAncestorSubKey = $resolvedSubKey
                 ValueExists            = $false
                 Kind                   = 'None'
                 Value                  = $null
@@ -141,11 +150,11 @@ function Read-RegistryOperationState($op) {
         $kind = $key.GetValueKind($op.valueName)
         return [ordered]@{
             Hive                   = $op.hive
-            SubKey                 = $op.subKey
-            FullPath               = "$($op.hive):\$($op.subKey)"
+            SubKey                 = $resolvedSubKey
+            FullPath               = "$($op.hive):\$resolvedSubKey"
             ValueName              = $op.valueName
             KeyExists              = $true
-            ExistingAncestorSubKey = $op.subKey
+            ExistingAncestorSubKey = $resolvedSubKey
             ValueExists            = $true
             Kind                   = $kind.ToString()
             Value                  = ConvertTo-SerializableRegValue $raw $kind
@@ -550,6 +559,7 @@ switch ($Action) {
                 $opRecords = @()
                 $itemChanged = $false
                 foreach ($op in $item.operations) {
+                    $resolvedSubKey = Resolve-RegistrySubKey $op.subKey
                     $before = Read-RegistryOperationState $op
                     $desiredKind = [Microsoft.Win32.RegistryValueKind]::Parse([Microsoft.Win32.RegistryValueKind], $op.valueKind)
                     $desiredSer = ConvertTo-SerializableRegValue $op.desiredValue $desiredKind
@@ -558,8 +568,8 @@ switch ($Action) {
                     if ($already) {
                         $opRecords += [ordered]@{
                             Hive                   = $op.hive
-                            SubKey                 = $op.subKey
-                            FullPath               = "$($op.hive):\$($op.subKey)\$($op.valueName)"
+                            SubKey                 = $resolvedSubKey
+                            FullPath               = "$($op.hive):\$resolvedSubKey\$($op.valueName)"
                             ValueName              = $op.valueName
                             Status                 = 'AlreadyCompliant'
                             Changed                = $false
@@ -572,17 +582,17 @@ switch ($Action) {
                             AppliedValue           = $desiredSer
                         }
                     } else {
-                        Write-RegistryValue $op.hive $op.subKey $op.valueName $op.valueKind $op.desiredValue
+                        Write-RegistryValue $op.hive $resolvedSubKey $op.valueName $op.valueKind $op.desiredValue
                         $after = Read-RegistryOperationState $op
                         if (-not (Test-RegValuesEqual $after.ValueExists $after.Kind $after.Value $true $op.valueKind $desiredSer)) {
-                            throw "Verification failed after writing $($op.hive):\$($op.subKey)\$($op.valueName)"
+                            throw "Verification failed after writing $($op.hive):\$resolvedSubKey\$($op.valueName)"
                         }
                         $itemChanged = $true
                         $anyChanged = $true
                         $opRecords += [ordered]@{
                             Hive                   = $op.hive
-                            SubKey                 = $op.subKey
-                            FullPath               = "$($op.hive):\$($op.subKey)\$($op.valueName)"
+                            SubKey                 = $resolvedSubKey
+                            FullPath               = "$($op.hive):\$resolvedSubKey\$($op.valueName)"
                             ValueName              = $op.valueName
                             Status                 = 'Applied'
                             Changed                = $true

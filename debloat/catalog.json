@@ -1845,7 +1845,7 @@
       "minBuild": 22000,
       "rebootRequirement": "RebootRecommended",
       "rollbackMethod": "RestoreRegistrySnapshot",
-      "rollbackNotes": "Restores CrossDeviceResume, EnableCdp/Activity policies, and CDPSvc/CDPUserSvc Start types with conflict detection. Re-enable if you use Nearby Share or Phone Resume.",
+      "rollbackNotes": "Restores CrossDeviceResume, user-scoped PolicyManager DisableCrossDeviceResume, EnableCdp/Activity policies, and CDPSvc/CDPUserSvc Start types with conflict detection (PolicyManager values are skipped automatically if managed by an MDM provider). Re-enable if you use Nearby Share or Phone Resume.",
       "source": {
         "repo": "ChrisTitusTech/winutil",
         "commit": "70c23c80641d7370532af2f619b2842658600842",
@@ -1866,6 +1866,20 @@
           "valueName": "IsOneDriveResumeAllowed",
           "valueKind": "DWord",
           "desiredValue": 0
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Microsoft\\PolicyManager\\current\\{USER_SID}\\Connectivity",
+          "valueName": "DisableCrossDeviceResume",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        },
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Microsoft\\PolicyManager\\current\\{USER_SID}\\Connectivity",
+          "valueName": "DisableCrossDeviceResume_ProviderSet",
+          "valueKind": "DWord",
+          "desiredValue": 1
         },
         {
           "hive": "HKLM",

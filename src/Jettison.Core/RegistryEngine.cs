@@ -1,6 +1,7 @@
 ﻿using System.Diagnostics;
 using System.Globalization;
 using System.Security;
+using System.Security.Principal;
 using System.Text.Json;
 using Microsoft.Win32;
 
@@ -8,12 +9,123 @@ namespace Jettison.Core;
 
 public static class RegistryEngine
 {
+    public const string UserSidToken = "{USER_SID}";
+    public const string DefaultPolicyManagerRoot = @"SOFTWARE\Microsoft\PolicyManager";
+
     public static RegistryKey GetHiveRoot(string hiveName) => hiveName.ToUpperInvariant() switch
     {
         "HKCU" => Registry.CurrentUser,
         "HKLM" => Registry.LocalMachine,
         _ => throw new ArgumentException($"Unsupported registry hive: {hiveName}")
     };
+
+    public static string GetCurrentUserSid() =>
+        WindowsIdentity.GetCurrent().User?.Value
+        ?? throw new InvalidOperationException("Unable to determine current user SID.");
+
+    public static string ResolveSubKey(string subKey, string? userSidOverride = null)
+    {
+        if (string.IsNullOrEmpty(subKey) || !subKey.Contains(UserSidToken, StringComparison.OrdinalIgnoreCase))
+            return subKey;
+        var sid = string.IsNullOrWhiteSpace(userSidOverride) ? GetCurrentUserSid() : userSidOverride;
+        return subKey.Replace(UserSidToken, sid, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool TryGetMdmPolicyManagerProvider(
+        string hiveName,
+        string resolvedSubKey,
+        string valueName,
+        out string? providerId)
+    {
+        providerId = null;
+        if (!hiveName.Equals("HKLM", StringComparison.OrdinalIgnoreCase))
+            return false;
+        return TryGetMdmPolicyManagerProvider(Registry.LocalMachine, DefaultPolicyManagerRoot, resolvedSubKey, valueName, out providerId);
+    }
+
+    public static bool TryGetMdmPolicyManagerProvider(
+        RegistryKey root,
+        string policyManagerRootSubKey,
+        string resolvedSubKey,
+        string valueName,
+        out string? providerId)
+    {
+        providerId = null;
+        var pmRoot = policyManagerRootSubKey.Trim('\\');
+        var currentPrefix = pmRoot + @"\current\";
+        var normSubKey = resolvedSubKey.Trim('\\');
+
+        if (!normSubKey.StartsWith(currentPrefix, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var remainder = normSubKey[currentPrefix.Length..];
+        int slashIdx = remainder.IndexOf('\\');
+        if (slashIdx <= 0 || slashIdx >= remainder.Length - 1)
+            return false;
+
+        var scope = remainder[..slashIdx];
+        var area = remainder[(slashIdx + 1)..];
+        var basePolicyName = NormalizePolicyManagerValueName(valueName);
+        if (string.IsNullOrWhiteSpace(basePolicyName))
+            return false;
+
+        try
+        {
+            using (var curKey = root.OpenSubKey(normSubKey, writable: false))
+            {
+                if (curKey is not null)
+                {
+                    var winning = curKey.GetValue($"{basePolicyName}_WinningProvider", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+                    if (!string.IsNullOrWhiteSpace(winning))
+                    {
+                        providerId = winning.Trim();
+                        return true;
+                    }
+                }
+            }
+
+            var providersPath = pmRoot + @"\providers";
+            using var providersKey = root.OpenSubKey(providersPath, writable: false);
+            if (providersKey is null)
+                return false;
+
+            foreach (var provName in providersKey.GetSubKeyNames())
+            {
+                if (string.IsNullOrWhiteSpace(provName) || provName.Equals("default", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (ProviderHasPolicyValue(providersKey, $@"{provName}\{scope}\{area}", basePolicyName) ||
+                    (!scope.Equals("default", StringComparison.OrdinalIgnoreCase) &&
+                     ProviderHasPolicyValue(providersKey, $@"{provName}\default\{area}", basePolicyName)))
+                {
+                    providerId = provName;
+                    return true;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or SecurityException)
+        {
+            return false;
+        }
+
+        return false;
+    }
+
+    private static string NormalizePolicyManagerValueName(string valueName)
+    {
+        if (valueName.EndsWith("_ProviderSet", StringComparison.OrdinalIgnoreCase))
+            return valueName[..^"_ProviderSet".Length];
+        if (valueName.EndsWith("_WinningProvider", StringComparison.OrdinalIgnoreCase))
+            return valueName[..^"_WinningProvider".Length];
+        return valueName;
+    }
+
+    private static bool ProviderHasPolicyValue(RegistryKey providersKey, string relativeSubKey, string policyName)
+    {
+        using var k = providersKey.OpenSubKey(relativeSubKey, writable: false);
+        if (k is null) return false;
+        return k.GetValue(policyName, null, RegistryValueOptions.DoNotExpandEnvironmentNames) is not null;
+    }
 
     public static string SerializeDesiredValue(RegistryOperationSpec op)
     {

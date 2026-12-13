@@ -152,7 +152,7 @@ All checks are automated against a reproducible frozen Windows 11 Pro ARM64 (`26
 - **Networked Store + Windows Update Health (`tests/Invoke-StoreUpdateHealthTest.ps1 -Profile lean -TestReinstall`):** **9/9 PASS (350.7s)** — Update/Store/Defender services healthy, live Windows Update online search `ResultCode=2`, live `winget install --id 9WZDNCRFHVFW --source msstore` cleanly reinstalled `Microsoft.BingNews` with `DisableWindowsConsumerFeatures=1` active, Secure Boot & TPM intact.
 
 ### Cold-Boot VM Benchmark (`v0.6.0`, `lean` 69 items vs Baseline)
-Measured on frozen Windows 11 Pro ARM64 (`26300.9457`, 6 vCPU, 6 GB RAM, offline, NGEN-settled warmup, median across 2 cold boots per arm via `tests/Invoke-DebloatBenchmark.ps1 -Profile lean -Iterations 2`):
+Historical measurements on Windows 11 Pro ARM64 (`26300.9457`, 6 vCPU, 6 GB RAM, offline, two cold boots per arm). The original script selected the maximum of three samples per boot for RAM, processes, threads, handles and services, then averaged the two boots. It did not verify warmup completion. These figures predate the corrected benchmark and the 70-item profile.
 
 | Metric | Baseline | Jettison `lean` (`v0.6.0`) | Delta |
 |---|---:|---:|---:|
@@ -160,13 +160,15 @@ Measured on frozen Windows 11 Pro ARM64 (`26300.9457`, 6 vCPU, 6 GB RAM, offline
 | **OS Threads** | `1,742` | `1,311` | **-431 (-24.7%)** |
 | **OS Handles** | `41,027.5` | `31,975.5` | **-9,052 (-22.1%)** |
 | **Running Services** | `76` | `66` | **-10 (-13.2%)** |
+| **Physical RAM in use** | `2,744.06 MB` | `3,273.75 MB` | **+529.69 MB** |
+| **Committed memory** | `1,966.41 MB` | `2,903.70 MB` | **+937.29 MB** |
 | **Idle CPU (10s avg)** | `1.18%` | `0.22%` | **-0.96% (-81.4%)** |
 | **Top-10 Process Working Set** | `2,752 MB` | `2,052 MB` | **-700 MB** (`msedgewebview2` **-339 MB → 0**, `svchost` **-250 MB**, `OneDrive` **-124 MB → 0**) |
 | **Disk Used (`C:`)** | `20,988.8 MB` | `20,713.1 MB` | **-275.7 MB** |
 | **Appx Packages (User / Prov)** | `104 / 46` | `83 / 27` | **-21 User / -19 Prov (-41.3%)** |
 | **Secure Boot / TPM 2.0** | `True / True` | `True / True` | **100% Intact** |
 
-> **Note on `SysMain` (Memory Compression):** On `v0.2.0` (`lean` with `SysMain` left enabled), total OS idle RAM dropped `-491.4 MB` (`2637.6 → 2146.2 MB`). Disabling `SysMain` in `lean` saves additional background threads/I/O, while turning off Windows Memory Compression increases reported OS commit even as user-mode process memory drops by ~700–835 MB; if you want maximum physical RAM compression on low-RAM machines, simply uncheck `system.disable-sysmain`.
+> **Memory usage.** The ten largest process groups can share pages. Their working sets cannot establish a system-wide RAM saving. On this build, disabling `SysMain` and rebooting changed `Get-MMAgent`'s `MemoryCompression` from true to false. The profile benchmark did not isolate how much this contributed to the memory increase.
 
 ---
 

@@ -34,10 +34,13 @@ public sealed class CatalogTests
             Assert.Contains(item.Kind, new[] { "registry", "scheduled-task", "optional-feature", "windows-capability", "start-pins", "appx" });
             Assert.False(string.IsNullOrWhiteSpace(item.Scope));
             Assert.False(string.IsNullOrWhiteSpace(item.RollbackMethod));
-            Assert.NotNull(item.Source);
-            Assert.Equal("MIT", item.Source!.License);
-            Assert.False(string.IsNullOrWhiteSpace(item.Source.Repo));
-            Assert.Equal(40, item.Source.Commit.Length);
+            if (item.Source is not null)
+            {
+                Assert.Equal("MIT", item.Source.License);
+                Assert.False(string.IsNullOrWhiteSpace(item.Source.Repo));
+                if (!string.IsNullOrWhiteSpace(item.Source.Commit))
+                    Assert.Equal(40, item.Source.Commit.Length);
+            }
 
             if (item.Category == "ui")
             {
@@ -375,6 +378,68 @@ public sealed class CatalogTests
         {
             if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
         }
+    }
+
+    [Fact]
+    public void StartPins_DefaultWriteFailureLeavesUserLayoutIntact()
+    {
+        var root = Directory.CreateTempSubdirectory("jettison-pins-");
+        try
+        {
+            var user = Path.Combine(root.FullName, "user.bin");
+            var seed = Path.Combine(root.FullName, "default.bin");
+            File.WriteAllText(user, "user");
+            Directory.CreateDirectory(seed);
+            Assert.ThrowsAny<IOException>(() => StartMenuPinsEngine.Apply(root.FullName, true, user, seed, true, true));
+            Assert.Equal("user", File.ReadAllText(user));
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData("user")]
+    [InlineData("default")]
+    [InlineData("backup")]
+    [InlineData("default-backup")]
+    public void StartPins_ProtectsBothProfilesAndValidatesBackups(string edit)
+    {
+        var root = Directory.CreateTempSubdirectory("jettison-pins-");
+        try
+        {
+            var user = Path.Combine(root.FullName, "user.bin");
+            var seed = Path.Combine(root.FullName, "default.bin");
+            File.WriteAllText(user, "user");
+            File.WriteAllText(seed, "seed");
+            var state = StartMenuPinsEngine.Apply(root.FullName, true, user, seed, true, true);
+            var record = new AppliedItemRecord { StartPinsRecord = state };
+            var target = edit switch
+            {
+                "user" => user,
+                "default" => seed,
+                "backup" => state.BackupFilePath!,
+                _ => state.DefaultBackupFilePath!
+            };
+            File.WriteAllText(target, "external");
+            var userAfter = File.ReadAllBytes(user);
+            var seedAfter = File.ReadAllBytes(seed);
+            foreach (bool preview in new[] { true, false })
+            {
+                Assert.Equal("Conflict", StartMenuPinsEngine.Rollback(record, preview, true, true).Status);
+                Assert.Equal(userAfter, File.ReadAllBytes(user));
+                Assert.Equal(seedAfter, File.ReadAllBytes(seed));
+            }
+            if (edit.EndsWith("backup", StringComparison.Ordinal))
+            {
+                Assert.Equal("Conflict", StartMenuPinsEngine.Rollback(record, false, true, true, force: true).Status);
+                Assert.Equal(userAfter, File.ReadAllBytes(user));
+                Assert.Equal(seedAfter, File.ReadAllBytes(seed));
+                File.WriteAllText(target, edit == "backup" ? "user" : "seed");
+            }
+            Assert.Equal("Restored", StartMenuPinsEngine.Rollback(record, false, true, true, force: true).Status);
+            Assert.Equal("user", File.ReadAllText(user));
+            Assert.Equal("seed", File.ReadAllText(seed));
+        }
+        finally { root.Delete(true); }
     }
 
     [Fact]

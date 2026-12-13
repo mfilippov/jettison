@@ -164,6 +164,118 @@ public sealed class RegistryAndEngineTests : IDisposable
         Assert.Equal(2, runs[0].ChangedItems);
     }
 
+    [Fact]
+    public void RegistryEngine_ResolveSubKey_ExpandsUserSidToken()
+    {
+        var liveSid = RegistryEngine.GetCurrentUserSid();
+        Assert.StartsWith("S-1-", liveSid, StringComparison.Ordinal);
+
+        Assert.Equal(
+            $@"SOFTWARE\Microsoft\PolicyManager\current\{liveSid}\Connectivity",
+            RegistryEngine.ResolveSubKey(@"SOFTWARE\Microsoft\PolicyManager\current\{USER_SID}\Connectivity"));
+
+        Assert.Equal(
+            @"SOFTWARE\Microsoft\PolicyManager\current\S-1-5-21-1-2-3-1001\Connectivity",
+            RegistryEngine.ResolveSubKey(@"SOFTWARE\Microsoft\PolicyManager\current\{user_sid}\Connectivity", "S-1-5-21-1-2-3-1001"));
+
+        Assert.Equal(
+            @"SOFTWARE\Policies\Microsoft\Windows\System",
+            RegistryEngine.ResolveSubKey(@"SOFTWARE\Policies\Microsoft\Windows\System"));
+    }
+
+    [Fact]
+    public void RegistryEngine_PolicyManagerMdmGuard_DetectsProvidersAndWinningProvider()
+    {
+        var pmRoot = $@"{_regRoot}\PolicyManager";
+        var sid = "S-1-5-21-111-222-333-1001";
+        var curSub = $@"{pmRoot}\current\{sid}\Connectivity";
+
+        // 1. Unmanaged local PolicyManager write (no provider entry, no _WinningProvider)
+        RegistryEngine.WriteValue("HKCU", curSub, "DisableCrossDeviceResume", "DWord", "1");
+        RegistryEngine.WriteValue("HKCU", curSub, "DisableCrossDeviceResume_ProviderSet", "DWord", "1");
+        Assert.False(RegistryEngine.TryGetMdmPolicyManagerProvider(Registry.CurrentUser, pmRoot, curSub, "DisableCrossDeviceResume", out var prov));
+        Assert.Null(prov);
+        Assert.False(RegistryEngine.TryGetMdmPolicyManagerProvider(Registry.CurrentUser, pmRoot, curSub, "DisableCrossDeviceResume_ProviderSet", out prov));
+
+        // 2. Real MDM provider under providers\<GUID>\<SID>\Connectivity
+        var providerGuid = "B5292708-1619-419B-9923-E5D9F3925E71";
+        var provUserSub = $@"{pmRoot}\providers\{providerGuid}\{sid}\Connectivity";
+        RegistryEngine.WriteValue("HKCU", provUserSub, "DisableCrossDeviceResume", "DWord", "0");
+        Assert.True(RegistryEngine.TryGetMdmPolicyManagerProvider(Registry.CurrentUser, pmRoot, curSub, "DisableCrossDeviceResume", out prov));
+        Assert.Equal(providerGuid, prov);
+        Assert.True(RegistryEngine.TryGetMdmPolicyManagerProvider(Registry.CurrentUser, pmRoot, curSub, "DisableCrossDeviceResume_ProviderSet", out prov));
+        Assert.Equal(providerGuid, prov);
+
+        // 3. Remove user-scoped provider, add default-scoped provider
+        Registry.CurrentUser.DeleteSubKeyTree($@"{pmRoot}\providers\{providerGuid}\{sid}", throwOnMissingSubKey: false);
+        var provDefaultSub = $@"{pmRoot}\providers\{providerGuid}\default\Connectivity";
+        RegistryEngine.WriteValue("HKCU", provDefaultSub, "DisableCrossDeviceResume", "DWord", "0");
+        Assert.True(RegistryEngine.TryGetMdmPolicyManagerProvider(Registry.CurrentUser, pmRoot, curSub, "DisableCrossDeviceResume", out prov));
+        Assert.Equal(providerGuid, prov);
+
+        // 4. Remove providers tree, add _WinningProvider directly on current\<SID>\Connectivity
+        Registry.CurrentUser.DeleteSubKeyTree($@"{pmRoot}\providers", throwOnMissingSubKey: false);
+        RegistryEngine.WriteValue("HKCU", curSub, "DisableCrossDeviceResume_WinningProvider", "String", "MDM-PROVIDER-2");
+        Assert.True(RegistryEngine.TryGetMdmPolicyManagerProvider(Registry.CurrentUser, pmRoot, curSub, "DisableCrossDeviceResume", out prov));
+        Assert.Equal("MDM-PROVIDER-2", prov);
+        Assert.True(RegistryEngine.TryGetMdmPolicyManagerProvider(Registry.CurrentUser, pmRoot, curSub, "DisableCrossDeviceResume_ProviderSet", out prov));
+        Assert.Equal("MDM-PROVIDER-2", prov);
+    }
+
+    [Fact]
+    public void UserSidTemplate_ApplyAndRollback_ResolvesConcreteSidAndPrunesCreatedKey()
+    {
+        var liveSid = RegistryEngine.GetCurrentUserSid();
+        var templateSubKey = $@"{_regRoot}\SimPM\current\{{USER_SID}}\Connectivity";
+        var resolvedSubKey = $@"{_regRoot}\SimPM\current\{liveSid}\Connectivity";
+
+        var json = $$"""
+            {
+              "schemaVersion": 1,
+              "items": [
+                {
+                  "id": "test.user-sid-pair",
+                  "title": "Simulated user-scoped PolicyManager pair",
+                  "category": "ui",
+                  "kind": "registry",
+                  "risk": "low",
+                  "scope": "CurrentUser",
+                  "requiresElevation": false,
+                  "supportedEditions": ["All"],
+                  "architectures": ["Arm64", "X64"],
+                  "minBuild": 10000,
+                  "rebootRequirement": "None",
+                  "rollbackMethod": "RestoreRegistrySnapshot",
+                  "operations": [
+                    { "hive": "HKCU", "subKey": {{JsonSerializer.Serialize(templateSubKey)}}, "valueName": "DisableCrossDeviceResume", "valueKind": "DWord", "desiredValue": 1 },
+                    { "hive": "HKCU", "subKey": {{JsonSerializer.Serialize(templateSubKey)}}, "valueName": "DisableCrossDeviceResume_ProviderSet", "valueKind": "DWord", "desiredValue": 1 }
+                  ]
+                }
+              ]
+            }
+            """;
+        File.WriteAllText(_catalogPath, json);
+
+        var engine = new DebloatEngine(stateDir: _stateDir, catalogPath: _catalogPath);
+        var scan = engine.Scan();
+        Assert.Equal(0, scan.CompliantItems);
+        Assert.All(scan.Items[0].Operations!, op => Assert.Contains(liveSid, op.Path, StringComparison.Ordinal));
+
+        var apply = engine.Apply(runId: "sid-01");
+        Assert.True(apply.AnyChanged);
+        Assert.Equal(resolvedSubKey, apply.Items[0].Operations![0].SubKey);
+        Assert.Equal("1", RegistryEngine.ReadState("HKCU", resolvedSubKey, "DisableCrossDeviceResume").ValueSerialized);
+        Assert.Equal("1", RegistryEngine.ReadState("HKCU", resolvedSubKey, "DisableCrossDeviceResume_ProviderSet").ValueSerialized);
+
+        var scanAfter = engine.Scan();
+        Assert.Equal(1, scanAfter.CompliantItems);
+
+        var rb = engine.Rollback(runId: "sid-01", force: false, dryRun: false);
+        Assert.Equal(0, rb.ConflictCount);
+        Assert.Equal("Restored", rb.Items[0].Status);
+        Assert.False(RegistryEngine.ReadState("HKCU", $@"{_regRoot}\SimPM", "DisableCrossDeviceResume").KeyExists);
+    }
+
     private void WriteTestCatalog(string existingKey, string absentKey)
     {
         var json = $$"""

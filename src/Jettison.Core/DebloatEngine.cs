@@ -108,7 +108,11 @@ public sealed class DebloatEngine
                     {
                         ObjectType = "RegistryValue",
                         Target = o.Path,
-                        Action = o.Compliant ? "NoOp (already compliant)" : $"Set {o.DesiredKind}={o.DesiredValue}"
+                        Action = o.ManagedByMdm
+                            ? $"Skipped (managed by MDM provider {o.MdmProvider})"
+                            : o.Compliant
+                                ? "NoOp (already compliant)"
+                                : $"Set {o.DesiredKind}={o.DesiredValue}"
                     });
                 }
             }
@@ -282,12 +286,38 @@ public sealed class DebloatEngine
             if (item.Kind == "registry")
             {
                 var opRecords = new List<AppliedRegistryOpRecord>();
+                var skippedMdmNotes = new List<string>();
                 bool itemChanged = false;
 
                 foreach (var op in item.Operations ?? [])
                 {
-                    var before = RegistryEngine.ReadState(op.Hive, op.SubKey, op.ValueName);
+                    var subKey = RegistryEngine.ResolveSubKey(op.SubKey);
+                    var fullPath = $"{op.Hive}:\\{subKey}\\{op.ValueName}";
+                    var before = RegistryEngine.ReadState(op.Hive, subKey, op.ValueName);
                     var desiredSer = RegistryEngine.SerializeDesiredValue(op);
+
+                    if (RegistryEngine.TryGetMdmPolicyManagerProvider(op.Hive, subKey, op.ValueName, out var mdmProvider))
+                    {
+                        skippedMdmNotes.Add($"{fullPath} (MDM provider {mdmProvider})");
+                        opRecords.Add(new AppliedRegistryOpRecord
+                        {
+                            Hive = op.Hive,
+                            SubKey = subKey,
+                            FullPath = fullPath,
+                            ValueName = op.ValueName,
+                            Status = "SkippedMdmManaged",
+                            Changed = false,
+                            KeyExistedBefore = before.KeyExists,
+                            ExistingAncestorSubKey = before.ExistingAncestorSubKey,
+                            ValueExistedBefore = before.ValueExists,
+                            OriginalKind = before.Kind,
+                            OriginalValue = before.ValueSerialized,
+                            AppliedKind = op.ValueKind,
+                            AppliedValue = desiredSer
+                        });
+                        continue;
+                    }
+
                     bool already = RegistryEngine.ValuesEqual(before.ValueExists, before.Kind, before.ValueSerialized, true, op.ValueKind, desiredSer);
 
                     if (already)
@@ -295,8 +325,8 @@ public sealed class DebloatEngine
                         opRecords.Add(new AppliedRegistryOpRecord
                         {
                             Hive = op.Hive,
-                            SubKey = op.SubKey,
-                            FullPath = op.FullPath,
+                            SubKey = subKey,
+                            FullPath = fullPath,
                             ValueName = op.ValueName,
                             Status = "AlreadyCompliant",
                             Changed = false,
@@ -311,18 +341,18 @@ public sealed class DebloatEngine
                     }
                     else
                     {
-                        RegistryEngine.WriteValue(op.Hive, op.SubKey, op.ValueName, op.ValueKind, desiredSer);
-                        var after = RegistryEngine.ReadState(op.Hive, op.SubKey, op.ValueName);
+                        RegistryEngine.WriteValue(op.Hive, subKey, op.ValueName, op.ValueKind, desiredSer);
+                        var after = RegistryEngine.ReadState(op.Hive, subKey, op.ValueName);
                         if (!RegistryEngine.ValuesEqual(after.ValueExists, after.Kind, after.ValueSerialized, true, op.ValueKind, desiredSer))
-                            throw new InvalidOperationException($"Verification failed after writing {op.FullPath}");
+                            throw new InvalidOperationException($"Verification failed after writing {fullPath}");
 
                         itemChanged = true;
                         anyChanged = true;
                         opRecords.Add(new AppliedRegistryOpRecord
                         {
                             Hive = op.Hive,
-                            SubKey = op.SubKey,
-                            FullPath = op.FullPath,
+                            SubKey = subKey,
+                            FullPath = fullPath,
                             ValueName = op.ValueName,
                             Status = "Applied",
                             Changed = true,
@@ -344,8 +374,15 @@ public sealed class DebloatEngine
                     Category = item.Category,
                     Kind = "registry",
                     Scope = item.Scope,
-                    Status = itemChanged ? "Applied" : "AlreadyCompliant",
+                    Status = itemChanged
+                        ? "Applied"
+                        : skippedMdmNotes.Count > 0 && skippedMdmNotes.Count == opRecords.Count
+                            ? "SkippedMdmManaged"
+                            : "AlreadyCompliant",
                     Changed = itemChanged,
+                    Reason = skippedMdmNotes.Count > 0
+                        ? $"Skipped MDM-managed PolicyManager values: {string.Join(", ", skippedMdmNotes)}"
+                        : null,
                     Operations = opRecords
                 });
             }
@@ -1085,7 +1122,7 @@ public sealed class DebloatEngine
             }
             else if (rec.Kind == "start-pins")
             {
-                var spRb = StartMenuPinsEngine.Rollback(rec, dryRun);
+                var spRb = StartMenuPinsEngine.Rollback(rec, dryRun, force: force);
                 if (spRb.Status == "Conflict") conflictCount++;
                 reversedResults.Add(spRb);
             }
@@ -1337,20 +1374,31 @@ public sealed class DebloatEngine
             bool allCompliant = true;
             foreach (var op in item.Operations ?? [])
             {
-                var cur = RegistryEngine.ReadState(op.Hive, op.SubKey, op.ValueName);
+                var subKey = RegistryEngine.ResolveSubKey(op.SubKey);
+                var fullPath = $"{op.Hive}:\\{subKey}\\{op.ValueName}";
+                var cur = RegistryEngine.ReadState(op.Hive, subKey, op.ValueName);
                 var desiredSer = RegistryEngine.SerializeDesiredValue(op);
+                bool mdmManaged = RegistryEngine.TryGetMdmPolicyManagerProvider(op.Hive, subKey, op.ValueName, out var mdmProvider);
                 bool ok = RegistryEngine.ValuesEqual(cur.ValueExists, cur.Kind, cur.ValueSerialized, true, op.ValueKind, desiredSer);
-                if (!ok) allCompliant = false;
+                if (!ok && !mdmManaged) allCompliant = false;
+                if (mdmManaged)
+                {
+                    var note = $"MDM-managed PolicyManager policy skipped ({mdmProvider}): {fullPath}";
+                    if (!reasons.Contains(note, StringComparer.Ordinal))
+                        reasons.Add(note);
+                }
                 ops.Add(new RegistryOpScanResult
                 {
-                    Path = op.FullPath,
+                    Path = fullPath,
                     KeyExists = cur.KeyExists,
                     ValueExists = cur.ValueExists,
                     CurrentKind = cur.Kind,
                     CurrentValue = cur.ValueSerialized,
                     DesiredKind = op.ValueKind,
                     DesiredValue = desiredSer,
-                    Compliant = ok
+                    Compliant = ok,
+                    ManagedByMdm = mdmManaged,
+                    MdmProvider = mdmProvider
                 });
             }
 
