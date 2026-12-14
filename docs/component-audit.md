@@ -42,6 +42,22 @@ For the longer sample we also read the retained events between consecutive Kerne
 
 On another boot, at about 51 seconds with `all` and 55 seconds on the control, each guest had one live Core process with 7.45 and 7.23 MiB of private bytes respectively. These are single observations, not evidence of a memory regression. SoftLandingTask and mobsync exited in both samples. Keep the shared Edge and WebView2 updater enabled. The offline test does not establish online update behavior.
 
+### Legacy Windows Media Player payload
+
+Running [Measure-LegacyPlayer.ps1](../tests/Measure-LegacyPlayer.ps1) as the elevated tester in the disposable guest distinguished the optional feature, capability and modern player. The probe only reads state. Directory totals exclude reparse points and do not measure component-store savings.
+
+| Observation | After all and two boots | After separate capability removal |
+|---|---|---|
+| WindowsMediaPlayer optional feature | Disabled | Absent |
+| `Media.WindowsMediaPlayer~~~~0.0.12.0` | Installed | NotPresent |
+| Installed MediaPlayer servicing packages | 4 | 0 |
+| Files in both Windows Media Player program directories | 0 | 0 |
+| Microsoft.ZuneMusic | Absent | Absent |
+| MediaPlayback | Enabled | Enabled |
+| Media Foundation startup and shutdown | Both succeeded | Both succeeded |
+
+The nine codec and image extension names and the four sampled library checks were unchanged. We did not test decoding or measure freed disk space. The removal reported no restart required. An offline `Add-WindowsCapability -Online -Name Media.WindowsMediaPlayer~~~~0.0.12.0 -LimitAccess` attempt failed because the local source files were unavailable. The capability remained absent. Removing it would prevent the existing feature snapshot from re-enabling the player without first reacquiring the payload. Keep the existing feature-only action. For installation with a source available see [Microsoft’s Windows Media Player Legacy instructions](https://support.microsoft.com/en-us/windows/apps/windowsmediaplayer/troubleshoot-windows-media-player-errors?id=8163).
+
 ### Windows Search after reboot
 
 Both `lean` and `all` include `system.disable-windows-search-indexing` and `system.disable-indexer-maintenance`. The clean post-reboot scan confirmed `WSearch\Start = 4` and `Shell\IndexerAutomaticMaintenance = Disabled`. In the separate 38-second sample, WSearch was absent from running services. Neither the startup list nor the process snapshot contained SearchIndexer.exe, SearchProtocolHost.exe or SearchFilterHost.exe.
