@@ -1,6 +1,7 @@
-﻿using System.IO;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
@@ -9,6 +10,10 @@ namespace Jettison.App;
 
 public partial class MainWindow : Window
 {
+    private const double ScreenshotWidth = 1200;
+    private const double ScreenshotHeight = 800;
+    private const double ScreenshotDpi = 192.0;
+
     private readonly MainViewModel _vm = new();
     private string? _screenshotOutPath;
 
@@ -16,12 +21,20 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         WindowBackdropHelper.ApplyWin11Chrome(this);
-        var wa = SystemParameters.WorkArea;
-        if (Width > wa.Width - 16) Width = Math.Max(MinWidth, wa.Width - 16);
-        if (Height > wa.Height - 16) Height = Math.Max(MinHeight, wa.Height - 16);
         DataContext = _vm;
 
         ApplyStartupUiArgs();
+        if (!string.IsNullOrWhiteSpace(_screenshotOutPath))
+        {
+            ConfigureScreenshotWindow();
+        }
+        else
+        {
+            var wa = SystemParameters.WorkArea;
+            if (Width > wa.Width - 16) Width = Math.Max(MinWidth, wa.Width - 16);
+            if (Height > wa.Height - 16) Height = Math.Max(MinHeight, wa.Height - 16);
+        }
+
         SourceInitialized += (_, _) => WindowBackdropHelper.SyncTitleBarTheme(this, _vm.CurrentForcedDarkMode);
         Loaded += async (_, _) =>
         {
@@ -35,6 +48,29 @@ public partial class MainWindow : Window
                 Close();
             }
         };
+    }
+
+    private void ConfigureScreenshotWindow()
+    {
+        WindowStyle = WindowStyle.None;
+        ResizeMode = ResizeMode.NoResize;
+        ShowInTaskbar = false;
+        ShowActivated = false;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = -8000;
+        Top = -8000;
+        MinWidth = ScreenshotWidth + 40;
+        MinHeight = ScreenshotHeight + 40;
+        Width = ScreenshotWidth + 40;
+        Height = ScreenshotHeight + 40;
+
+        if (Content is FrameworkElement root)
+        {
+            root.Width = ScreenshotWidth;
+            root.Height = ScreenshotHeight;
+            root.HorizontalAlignment = HorizontalAlignment.Left;
+            root.VerticalAlignment = VerticalAlignment.Top;
+        }
     }
 
     private void ApplyStartupUiArgs()
@@ -62,12 +98,30 @@ public partial class MainWindow : Window
     private void RenderWindowToPng(string outPath)
     {
         if (Content is not FrameworkElement root) return;
+
+        root.Width = ScreenshotWidth;
+        root.Height = ScreenshotHeight;
+        root.HorizontalAlignment = HorizontalAlignment.Left;
+        root.VerticalAlignment = VerticalAlignment.Top;
         UpdateLayout();
-        var dpi = VisualTreeHelper.GetDpi(this);
-        double dipW = Math.Max(1, root.ActualWidth);
-        double dipH = Math.Max(1, root.ActualHeight);
-        int pixW = Math.Max(1, (int)Math.Ceiling(dipW * dpi.DpiScaleX));
-        int pixH = Math.Max(1, (int)Math.Ceiling(dipH * dpi.DpiScaleY));
+
+        var offset = VisualTreeHelper.GetOffset(root);
+        if (Math.Abs(root.ActualWidth - ScreenshotWidth) > 0.5 ||
+            Math.Abs(root.ActualHeight - ScreenshotHeight) > 0.5 ||
+            Math.Abs(offset.X) > 0.5 ||
+            Math.Abs(offset.Y) > 0.5 ||
+            LayoutInformation.GetLayoutClip(root) is not null)
+        {
+            var targetSize = new Size(ScreenshotWidth, ScreenshotHeight);
+            root.Measure(targetSize);
+            root.Arrange(new Rect(targetSize));
+        }
+
+        const double dipW = ScreenshotWidth;
+        const double dipH = ScreenshotHeight;
+        const double dpiScale = ScreenshotDpi / 96.0;
+        int pixW = (int)Math.Ceiling(dipW * dpiScale);
+        int pixH = (int)Math.Ceiling(dipH * dpiScale);
 
         var dvBg = new DrawingVisual();
         using (var dc = dvBg.RenderOpen())
@@ -82,7 +136,7 @@ public partial class MainWindow : Window
             dc.DrawRectangle(bg, null, new Rect(0, 0, dipW, dipH));
         }
 
-        var rtb = new RenderTargetBitmap(pixW, pixH, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        var rtb = new RenderTargetBitmap(pixW, pixH, ScreenshotDpi, ScreenshotDpi, PixelFormats.Pbgra32);
         rtb.Render(dvBg);
         rtb.Render(root);
 
