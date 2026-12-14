@@ -4115,6 +4115,24 @@
       "capabilityOperations": [
         { "capabilityPattern": "Microsoft.Windows.Notepad.System*", "desiredState": "NotPresent" }
       ]
+    },
+    {
+      "id": "xbox.disable-gamesave-task",
+      "title": "Disable Xbox Live Game Save scheduled task (XblGameSaveTask, opt-in non-gaming PCs)",
+      "category": "appx-xbox",
+      "kind": "scheduled-task",
+      "risk": "medium",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreScheduledTaskSnapshot",
+      "rollbackNotes": "Re-enables \\Microsoft\\XblGameSave\\XblGameSaveTask if it was enabled before Apply with conflict detection. Do not use on gaming / Game Pass PCs.",
+      "taskOperations": [
+        { "taskPath": "\\Microsoft\\XblGameSave\\", "taskName": "XblGameSaveTask", "desiredState": "Disabled" }
+      ]
     }
   ]
 }

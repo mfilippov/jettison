@@ -73,8 +73,8 @@
     },
     {
       "id": "no-xbox",
-      "title": "Remove Xbox apps & services (non-gaming PCs only)",
-      "description": "Opt-in removal of Xbox Game Bar, TCUI, Speech Overlay, Xbox Identity Provider, plus disabling all 4 Xbox background services (XblAuthManager, XblGameSave, XboxGipSvc, XboxNetApiSvc). Do NOT use on gaming / Game Pass PCs.",
+      "title": "Remove Xbox apps, services & task (non-gaming PCs only)",
+      "description": "Opt-in removal of Xbox Game Bar, TCUI, Speech Overlay, Xbox Identity Provider, plus disabling all 4 Xbox background services (XblAuthManager, XblGameSave, XboxGipSvc, XboxNetApiSvc) and the XblGameSaveTask scheduled task. Do NOT use on gaming / Game Pass PCs.",
       "categories": ["appx-xbox"]
     },
     {
@@ -97,8 +97,8 @@
     },
     {
       "id": "all",
-      "title": "Everything (all 121 tweaks at once)",
-      "description": "Applies the entire 121-item catalog at once: Lean + DISM Optional Features + Windows Capabilities (keeping Hello.Face) + Hardening (incl. real start2.bin Start Menu pin cleanup & lmhosts) + Dev & Power tweaks + Xbox apps/services + Media/Notepad/Paint removal. Keeps Store, Windows Update, Hello.Face, and Defender intact.",
+      "title": "Everything (all 122 tweaks at once)",
+      "description": "Applies the entire 122-item catalog at once: Lean + DISM Optional Features + Windows Capabilities (keeping Hello.Face) + Hardening (incl. real start2.bin Start Menu pin cleanup & lmhosts) + Dev & Power tweaks + Xbox apps/services/task + Media/Notepad/Paint removal. Keeps Store, Windows Update, Hello.Face, and Defender intact.",
       "categories": ["ui", "privacy", "edge", "tasks", "features", "capabilities", "hardening", "dev", "appx", "system", "appx-optional", "appx-xbox", "appx-media"]
     }
   ]

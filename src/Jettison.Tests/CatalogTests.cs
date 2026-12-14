@@ -13,7 +13,7 @@ public sealed class CatalogTests
         var notices = CatalogLoader.LoadThirdPartyNotices();
 
         Assert.Equal(1, cat.SchemaVersion);
-        Assert.Equal(121, cat.Items.Count);
+        Assert.Equal(122, cat.Items.Count);
         Assert.Equal(16, profs.Profiles.Count);
         Assert.Contains("Win11Debloat", notices);
         Assert.Contains("Sophia Script", notices);
@@ -127,11 +127,11 @@ public sealed class CatalogTests
     [InlineData("dev-tweaks", 12)]
     [InlineData("apps-safe", 9)]
     [InlineData("apps-optional", 11)]
-    [InlineData("no-xbox", 5)]
+    [InlineData("no-xbox", 6)]
     [InlineData("no-media-apps", 5)]
     [InlineData("recommended", 46)]
     [InlineData("lean", 70)]
-    [InlineData("all", 121)]
+    [InlineData("all", 122)]
     public void Profiles_ResolveToExpectedItemCounts(string profileId, int expectedCount)
     {
         var engine = new DebloatEngine();
@@ -440,6 +440,33 @@ public sealed class CatalogTests
             Assert.Equal("seed", File.ReadAllText(seed));
         }
         finally { root.Delete(true); }
+    }
+
+    [Fact]
+    public void XboxGameSaveTask_HasExpectedCatalogAndProfilePlacement()
+    {
+        var engine = new DebloatEngine();
+        var byId = engine.Catalog.Items.ToDictionary(i => i.Id, StringComparer.OrdinalIgnoreCase);
+
+        var xboxTask = byId["xbox.disable-gamesave-task"];
+        Assert.Equal("scheduled-task", xboxTask.Kind);
+        Assert.Equal("appx-xbox", xboxTask.Category);
+        Assert.Null(xboxTask.Source);
+        Assert.NotNull(xboxTask.TaskOperations);
+        var taskOp = Assert.Single(xboxTask.TaskOperations!);
+        Assert.Equal(@"\Microsoft\XblGameSave\", taskOp.TaskPath);
+        Assert.Equal("XblGameSaveTask", taskOp.TaskName);
+        Assert.Equal("Disabled", taskOp.DesiredState);
+
+        var noXboxIds = engine.ResolveItems("no-xbox").Select(i => i.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var allIds = engine.ResolveItems("all").Select(i => i.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var leanIds = engine.ResolveItems("lean").Select(i => i.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var recIds = engine.ResolveItems("recommended").Select(i => i.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        Assert.Contains("xbox.disable-gamesave-task", noXboxIds);
+        Assert.Contains("xbox.disable-gamesave-task", allIds);
+        Assert.DoesNotContain("xbox.disable-gamesave-task", leanIds);
+        Assert.DoesNotContain("xbox.disable-gamesave-task", recIds);
     }
 
     [Fact]
