@@ -1515,6 +1515,102 @@
       ]
     },
     {
+      "id": "tasks.disable-click-to-do-caching",
+      "title": "Disable Click to Do model caching tasks (LocalSystem only)",
+      "category": "tasks",
+      "kind": "scheduled-task",
+      "risk": "low",
+      "scope": "LocalSystem",
+      "requiresElevation": true,
+      "supportedEditions": [
+        "All"
+      ],
+      "architectures": [
+        "Arm64",
+        "X64"
+      ],
+      "minBuild": 26100,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreScheduledTaskSnapshot",
+      "rollbackNotes": "Restore prior task enablement from the snapshot with conflict detection. Run apply and rollback as LocalSystem.",
+      "taskOperations": [
+        {
+          "taskPath": "\\Microsoft\\Windows\\WindowsAI\\ClickToDo\\",
+          "taskName": "ModelCachingIdle",
+          "desiredState": "Disabled"
+        },
+        {
+          "taskPath": "\\Microsoft\\Windows\\WindowsAI\\ClickToDo\\",
+          "taskName": "ModelCachingLimit",
+          "desiredState": "Disabled"
+        },
+        {
+          "taskPath": "\\Microsoft\\Windows\\WindowsAI\\ClickToDo\\",
+          "taskName": "ModelCachingUpdate",
+          "desiredState": "Disabled"
+        }
+      ]
+    },
+    {
+      "id": "tasks.disable-usage-insights-maintenance",
+      "title": "Disable Usage and Quality Insights maintenance (LocalSystem only)",
+      "category": "tasks",
+      "kind": "scheduled-task",
+      "risk": "low",
+      "scope": "LocalSystem",
+      "requiresElevation": true,
+      "supportedEditions": [
+        "All"
+      ],
+      "architectures": [
+        "Arm64",
+        "X64"
+      ],
+      "minBuild": 26100,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreScheduledTaskSnapshot",
+      "rollbackNotes": "Restore prior task enablement from the snapshot with conflict detection. Run apply and rollback as LocalSystem.",
+      "taskOperations": [
+        {
+          "taskPath": "\\Microsoft\\Windows\\UsageAndQualityInsights\\",
+          "taskName": "UsageAndQualityInsights-MaintenanceTask",
+          "desiredState": "Disabled"
+        }
+      ]
+    },
+    {
+      "id": "tasks.disable-performance-trace-toasts",
+      "title": "Disable performance feedback and hotkey trace notifications",
+      "category": "tasks",
+      "kind": "scheduled-task",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": [
+        "All"
+      ],
+      "architectures": [
+        "Arm64",
+        "X64"
+      ],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreScheduledTaskSnapshot",
+      "rollbackNotes": "Restore prior task enablement from the snapshot with conflict detection.",
+      "taskOperations": [
+        {
+          "taskPath": "\\Microsoft\\Windows\\PerformanceTrace\\",
+          "taskName": "ShowFeedbackToast",
+          "desiredState": "Disabled"
+        },
+        {
+          "taskPath": "\\Microsoft\\Windows\\PerformanceTrace\\",
+          "taskName": "WhesvcToast",
+          "desiredState": "Disabled"
+        }
+      ]
+    },
+    {
       "id": "tasks.disable-ai-family-and-legacy-maintenance",
       "title": "Disable FamilySafety, Scheduled Diagnostics, WinSAT, RetailDemo & PCA scheduled tasks",
       "category": "tasks",
@@ -2071,6 +2167,61 @@
           "valueKind": "DWord",
           "desiredValue": 4
         }
+      ]
+    },
+    {
+      "id": "system.disable-indexer-maintenance",
+      "title": "Disable automatic index maintenance when Windows Search is disabled",
+      "category": "system",
+      "kind": "scheduled-task",
+      "risk": "medium",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreScheduledTaskSnapshot",
+      "rollbackNotes": "Only use with WSearch disabled. Otherwise the active index loses scheduled maintenance. Rollback restores the prior task state from the snapshot with conflict detection.",
+      "taskOperations": [
+        { "taskPath": "\\Microsoft\\Windows\\Shell\\", "taskName": "IndexerAutomaticMaintenance", "desiredState": "Disabled" }
+      ]
+    },
+    {
+      "id": "system.disable-data-usage-task",
+      "title": "Disable data usage maintenance when metering is disabled",
+      "category": "system",
+      "kind": "scheduled-task",
+      "risk": "medium",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreScheduledTaskSnapshot",
+      "rollbackNotes": "Only use with DusmSvc disabled. Scheduled data usage maintenance will stop. Rollback restores the prior task state from the snapshot with conflict detection.",
+      "taskOperations": [
+        { "taskPath": "\\Microsoft\\Windows\\DUSM\\", "taskName": "dusmtask", "desiredState": "Disabled" }
+      ]
+    },
+    {
+      "id": "system.disable-sysmain-maintenance",
+      "title": "Disable both maintenance tasks when SysMain is disabled",
+      "category": "system",
+      "kind": "scheduled-task",
+      "risk": "medium",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreScheduledTaskSnapshot",
+      "rollbackNotes": "Only use with SysMain disabled. Skips priority database sync and working set assessment. Rollback restores the prior task state from the snapshot with conflict detection.",
+      "taskOperations": [
+        { "taskPath": "\\Microsoft\\Windows\\Sysmain\\", "taskName": "ResPriStaticDbSync", "desiredState": "Disabled" },
+        { "taskPath": "\\Microsoft\\Windows\\Sysmain\\", "taskName": "WsSwapAssessmentTask", "desiredState": "Disabled" }
       ]
     },
     {
@@ -4017,6 +4168,66 @@
           "valueName": "SecurityHealth",
           "valueKind": "Binary",
           "desiredValue": "AwAAAAAAAAAAAAAA"
+        }
+      ]
+    },
+    {
+      "id": "hardening.disable-synced-theme-download",
+      "title": "Stop automatic downloads of synced theme images",
+      "category": "hardening",
+      "kind": "scheduled-task",
+      "risk": "medium",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreScheduledTaskSnapshot",
+      "rollbackNotes": "Existing local wallpapers remain available. Backed-up theme images will no longer download automatically. Rollback restores the prior task state from the snapshot with conflict detection.",
+      "taskOperations": [
+        { "taskPath": "\\Microsoft\\Windows\\Shell\\", "taskName": "ThemesSyncedImageDownload", "desiredState": "Disabled" }
+      ]
+    },
+    {
+      "id": "hardening.disable-sqm-inventory",
+      "title": "Disable SQM inventory of TPM and boot configuration",
+      "category": "hardening",
+      "kind": "scheduled-task",
+      "risk": "medium",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreScheduledTaskSnapshot",
+      "rollbackNotes": "Skips the inventory task. Secure Boot updates and TPM maintenance stay enabled. Rollback restores the prior task state from the snapshot with conflict detection.",
+      "taskOperations": [
+        { "taskPath": "\\Microsoft\\Windows\\PI\\", "taskName": "Sqm-Tasks", "desiredState": "Disabled" }
+      ]
+    },
+    {
+      "id": "hardening.disable-search-ui",
+      "title": "Disable Windows Search UI (Start search and Win+S disabled)",
+      "category": "hardening",
+      "kind": "registry",
+      "risk": "high",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": ["Professional", "ProfessionalN", "ProfessionalEducation", "ProfessionalEducationN", "ProfessionalWorkstation", "ProfessionalWorkstationN", "Enterprise", "EnterpriseN", "EnterpriseS", "EnterpriseSN", "Education", "EducationN", "IoTEnterprise", "IoTEnterpriseS"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22621,
+      "rebootRequirement": "Reboot",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Disables Windows Search UI and entry points, including Start type-to-search, taskbar search, and Win+S; a reboot is required to apply and after rollback. Rollback restores the prior HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search\\DisableSearch value or deletes the created value and empty policy key from the snapshot with conflict detection.",
+      "operations": [
+        {
+          "hive": "HKLM",
+          "subKey": "SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search",
+          "valueName": "DisableSearch",
+          "valueKind": "DWord",
+          "desiredValue": 1
         }
       ]
     },

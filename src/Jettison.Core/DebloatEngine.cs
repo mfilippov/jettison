@@ -47,7 +47,8 @@ public sealed class DebloatEngine
             BuildString = $"{build}.{ubr}",
             Architecture = RuntimeInformation.OSArchitecture.ToString(),
             User = id.Name,
-            IsElevated = principal.IsInRole(WindowsBuiltInRole.Administrator)
+            IsElevated = principal.IsInRole(WindowsBuiltInRole.Administrator),
+            IsLocalSystem = id.IsSystem
         };
     }
 
@@ -1458,7 +1459,7 @@ public sealed class DebloatEngine
         return (WindowsCapabilityEngine.QueryAll(), false);
     }
 
-    private static (bool Eligible, List<string> Reasons) CheckEligibility(CatalogItem item, OsInfo os)
+    public static (bool Eligible, List<string> Reasons) CheckEligibility(CatalogItem item, OsInfo os)
     {
         var reasons = new List<string>();
         if (os.Build < item.MinBuild)
@@ -1469,6 +1470,8 @@ public sealed class DebloatEngine
             !item.SupportedEditions.Contains("All", StringComparer.OrdinalIgnoreCase) &&
             !item.SupportedEditions.Contains(os.EditionId, StringComparer.OrdinalIgnoreCase))
             reasons.Add($"Edition {os.EditionId} not in [{string.Join(", ", item.SupportedEditions)}]");
+        if (string.Equals(item.Scope, "LocalSystem", StringComparison.OrdinalIgnoreCase) && !os.IsLocalSystem)
+            reasons.Add("Requires LocalSystem (NT AUTHORITY\\SYSTEM) context; protected tasks cannot be modified from a normal Administrator session");
         return (reasons.Count == 0, reasons);
     }
 

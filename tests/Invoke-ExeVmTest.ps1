@@ -6,6 +6,11 @@
 #   3. Idempotent re-apply + HKCU & HKLM external edit conflict detection (exit 2)
 #   4. Live WPF Fluent GUI launch inside the clean VM (verifies MainWindowHandle, zero trim crashes, captures screenshot!)
 #   5. Forced rollback + exact registry & scheduled-task baseline restoration check + clean overlay removal (Leftover processes: 0).
+# Opt-in -CheckAllStartup (requires -Profile all):
+#   Runs a standalone disposable-guest verification flow via the VM helper (skipping the incompatible
+#   full-profile rollback phases) that enables guest-only Process Creation (4688) Success auditing
+#   before reboot, verifies post-reboot Event 4688 positive control (explorer.exe) and zero forbidden
+#   OneDrive/Xbox launches without exporting raw command lines, and verifies XblGameSaveTask is disabled or absent.
 param(
     [string]$Profile = 'recommended',
     [string]$RunName = 'exe-e2e',
@@ -13,9 +18,14 @@ param(
     [int]$TpmPort = 2421,
     [int]$QgaPort = 4544,
     [int]$QmpPort = 4545,
-    [switch]$KeepOverlay
+    [switch]$KeepOverlay,
+    [switch]$CheckAllStartup
 )
 $ErrorActionPreference = 'Stop'
+
+if ($CheckAllStartup -and ($Profile -ine 'all')) {
+    throw "-CheckAllStartup requires -Profile all (got -Profile '$Profile')."
+}
 
 $root    = (Resolve-Path "$PSScriptRoot\..").Path
 $exeHost = "$root\dist\win-arm64\Jettison.exe"
@@ -51,7 +61,7 @@ function Invoke-GuestPs([string]$code, [switch]$AsTester, [int]$TimeoutSec = 180
     }
 }
 
-function Run-GuestExe([string]$exeArgs, [switch]$AllowNonZero, [int]$TimeoutSec = 180) {
+function Run-GuestExe([string]$exeArgs, [switch]$AllowNonZero, [int]$TimeoutSec = 180, [switch]$AsSystem) {
     # Use System.Diagnostics.Process so WinExe always waits synchronously and captures exact stdout, stderr, and ExitCode.
     $escapedArgs = $exeArgs.Replace("'", "''")
     $code = @"
@@ -72,7 +82,155 @@ if (`$outText) { Write-Output `$outText.TrimEnd() }
 if (`$errText) { Write-Output ('STDERR: ' + `$errText.TrimEnd()) }
 `$global:LASTEXITCODE = `$p.ExitCode
 "@
+    if ($AsSystem) {
+        return Invoke-GuestPs $code -TimeoutSec $TimeoutSec -AllowNonZero:$AllowNonZero
+    }
     return Invoke-GuestPs $code -AsTester -TimeoutSec $TimeoutSec -AllowNonZero:$AllowNonZero
+}
+
+function Get-SelectedLocalSystemTaskIds($scanReport) {
+    $selected = @()
+    $scanIds = @($scanReport.Items | ForEach-Object { $_.Id })
+    if ($scanIds -contains 'tasks.disable-click-to-do-caching') {
+        $selected += 'tasks.disable-click-to-do-caching'
+    }
+    if ($scanIds -contains 'tasks.disable-usage-insights-maintenance') {
+        $selected += 'tasks.disable-usage-insights-maintenance'
+    }
+    return [string[]]$selected
+}
+
+function Get-LocalSystemItemArgs([string[]]$SelectedIds) {
+    $SelectedIds = @($SelectedIds)
+    $parts = @()
+    if ($SelectedIds -contains 'tasks.disable-click-to-do-caching') {
+        $parts += '--item tasks.disable-click-to-do-caching'
+    }
+    if ($SelectedIds -contains 'tasks.disable-usage-insights-maintenance') {
+        $parts += '--item tasks.disable-usage-insights-maintenance'
+    }
+    if ($parts.Count -ne $SelectedIds.Count) {
+        throw ("Unsupported LocalSystem item ID(s): " + ($SelectedIds -join ', '))
+    }
+    return ($parts -join ' ')
+}
+
+function Assert-PlanEligibility($plan, [int]$totalItems, [string[]]$SelectedLocalSystemIds) {
+    $SelectedLocalSystemIds = @($SelectedLocalSystemIds)
+    if ($SelectedLocalSystemIds.Count -eq 0) {
+        Assert-Check "Single-file exe --plan marks all $totalItems eligible" ((@($plan.Items | Where-Object { $_.Eligible })).Count -eq $totalItems)
+        return
+    }
+    $planIneligible = @($plan.Items | Where-Object { -not $_.Eligible })
+    $planIneligibleIds = @($planIneligible | ForEach-Object { $_.Id })
+    $unexpectedIneligible = @($planIneligibleIds | Where-Object { $_ -notin $SelectedLocalSystemIds })
+    $missingIneligible = @($SelectedLocalSystemIds | Where-Object { $_ -notin $planIneligibleIds })
+    $wrongScope = @($planIneligible | Where-Object { $_.Scope -ine 'LocalSystem' } | ForEach-Object { "$($_.Id)=$($_.Scope)" })
+    $eligibleCount = (@($plan.Items | Where-Object { $_.Eligible })).Count
+    $expectedEligible = $totalItems - $SelectedLocalSystemIds.Count
+    $detailParts = @("Eligible=$eligibleCount/$totalItems", "LocalSystemIneligible=$($planIneligibleIds -join ',')")
+    if ($unexpectedIneligible.Count -gt 0) { $detailParts += 'Unexpected=' + ($unexpectedIneligible -join ',') }
+    if ($missingIneligible.Count -gt 0) { $detailParts += 'Missing=' + ($missingIneligible -join ',') }
+    if ($wrongScope.Count -gt 0) { $detailParts += 'WrongScope=' + ($wrongScope -join ',') }
+    Assert-Check "Single-file exe --plan marks $expectedEligible/$totalItems eligible ($($SelectedLocalSystemIds.Count) LocalSystem ineligible as admin)" (
+        $eligibleCount -eq $expectedEligible -and
+        $unexpectedIneligible.Count -eq 0 -and
+        $missingIneligible.Count -eq 0 -and
+        $wrongScope.Count -eq 0
+    ) ($detailParts -join '; ')
+}
+
+function Invoke-GuestSystemLocalSystemApply([string[]]$SelectedIds) {
+    $SelectedIds = @($SelectedIds)
+    if ($SelectedIds.Count -eq 0) { return }
+    $itemArgs = Get-LocalSystemItemArgs $SelectedIds
+    $rSysApply = Run-GuestExe "--apply $itemArgs --run-id exe-machine --json-out C:\Windows\Temp\exe-test\02-apply-machine.json" -TimeoutSec 300 -AsSystem
+    Write-Output $rSysApply.Output
+    $sysApply = Download-GuestJson 'C:\Windows\Temp\exe-test\02-apply-machine.json' '02-apply-machine.json'
+    $applyItems = @($sysApply.Items)
+    $applyIds = @($applyItems | ForEach-Object { $_.Id })
+    $unexpectedIds = @($applyIds | Where-Object { $_ -notin $SelectedIds })
+    $missingIds = @($SelectedIds | Where-Object { $_ -notin $applyIds })
+    $badStatuses = @($applyItems | Where-Object { $_.Status -notin @('Applied','AlreadyCompliant') } | ForEach-Object { "$($_.Id)=$($_.Status)" })
+    $detailParts = @("RunId=$($sysApply.RunId)", "Exit=$($rSysApply.ExitCode)", "Snapshot=$($sysApply.SnapshotAction)", "Items=$($applyItems.Count)/$($SelectedIds.Count)")
+    if ($unexpectedIds.Count -gt 0) { $detailParts += 'UnexpectedIds=' + ($unexpectedIds -join ',') }
+    if ($missingIds.Count -gt 0) { $detailParts += 'MissingIds=' + ($missingIds -join ',') }
+    if ($badStatuses.Count -gt 0) { $detailParts += 'BadStatus=' + ($badStatuses -join ',') }
+    Assert-Check "Guest SYSTEM apply created snapshot & applied $($SelectedIds.Count) LocalSystem task item(s) (exe-machine)" (
+        $rSysApply.ExitCode -eq 0 -and
+        $sysApply.RunId -eq 'exe-machine' -and
+        $sysApply.SnapshotAction -eq 'Created' -and
+        (-not $sysApply.HasFailures) -and
+        $sysApply.FailedCount -eq 0 -and
+        $applyItems.Count -eq $SelectedIds.Count -and
+        $unexpectedIds.Count -eq 0 -and
+        $missingIds.Count -eq 0 -and
+        $badStatuses.Count -eq 0
+    ) ($detailParts -join '; ')
+}
+
+function Assert-AdminApplyResult($applyReport, [int]$totalItems, [string[]]$SelectedLocalSystemIds) {
+    $SelectedLocalSystemIds = @($SelectedLocalSystemIds)
+    if ($SelectedLocalSystemIds.Count -eq 0) {
+        $applyBad = @($applyReport.Items | Where-Object { $_.Status -notin @('Applied','AlreadyCompliant') } | ForEach-Object { "$($_.Id)=$($_.Status)" })
+        Assert-Check "Apply created snapshot & applied all $totalItems items" (
+            $applyReport.SnapshotAction -eq 'Created' -and
+            $applyReport.AnyChanged -and
+            @($applyReport.Items).Count -eq $totalItems -and
+            $applyBad.Count -eq 0
+        ) $(if ($applyBad.Count -gt 0) { 'Unexpected=' + ($applyBad -join ', ') } else { "Applied/Compliant=$totalItems/$totalItems" })
+        return
+    }
+
+    $skippedIds = @($applyReport.Items | Where-Object { $_.Status -eq 'SkippedIneligible' } | ForEach-Object { $_.Id })
+    $unexpectedSkipped = @($skippedIds | Where-Object { $_ -notin $SelectedLocalSystemIds })
+    $missingSkipped = @($SelectedLocalSystemIds | Where-Object { $_ -notin $skippedIds })
+    $otherBad = @(
+        $applyReport.Items |
+        Where-Object { ($_.Id -notin $SelectedLocalSystemIds) -and ($_.Status -notin @('Applied','AlreadyCompliant')) } |
+        ForEach-Object { "$($_.Id)=$($_.Status)" }
+    )
+    $appliedOrCompliantCount = (@($applyReport.Items | Where-Object { $_.Status -in @('Applied','AlreadyCompliant') })).Count
+    $expectedAdminCount = $totalItems - $SelectedLocalSystemIds.Count
+    $detailParts = @("AdminApplied/Compliant=$appliedOrCompliantCount/$expectedAdminCount", "ExpectedSkipped=$($skippedIds -join ',')")
+    if ($unexpectedSkipped.Count -gt 0) { $detailParts += 'UnexpectedSkipped=' + ($unexpectedSkipped -join ',') }
+    if ($missingSkipped.Count -gt 0) { $detailParts += 'MissingSkipped=' + ($missingSkipped -join ',') }
+    if ($otherBad.Count -gt 0) { $detailParts += 'Unexpected=' + ($otherBad -join ',') }
+    Assert-Check "Apply created snapshot & applied $expectedAdminCount/$totalItems items ($($SelectedLocalSystemIds.Count) LocalSystem SkippedIneligible)" (
+        $applyReport.SnapshotAction -eq 'Created' -and
+        $applyReport.AnyChanged -and
+        @($applyReport.Items).Count -eq $totalItems -and
+        $appliedOrCompliantCount -eq $expectedAdminCount -and
+        $unexpectedSkipped.Count -eq 0 -and
+        $missingSkipped.Count -eq 0 -and
+        $otherBad.Count -eq 0
+    ) ($detailParts -join '; ')
+}
+
+function Invoke-GuestSystemLocalSystemRollback([string[]]$SelectedIds) {
+    $SelectedIds = @($SelectedIds)
+    if ($SelectedIds.Count -eq 0) { return }
+    $rSysRb = Run-GuestExe "--rollback --run-id exe-machine --json-out C:\Windows\Temp\exe-test\06-rb-machine.json" -TimeoutSec 300 -AsSystem
+    Write-Output $rSysRb.Output
+    $sysRb = Download-GuestJson 'C:\Windows\Temp\exe-test\06-rb-machine.json' '06-rb-machine.json'
+    $rbItems = @($sysRb.Items)
+    $rbIds = @($rbItems | ForEach-Object { $_.Id })
+    $unexpectedIds = @($rbIds | Where-Object { $_ -notin $SelectedIds })
+    $missingIds = @($SelectedIds | Where-Object { $_ -notin $rbIds })
+    $badStatuses = @($rbItems | Where-Object { $_.Status -notin @('Restored','AlreadyRestored') } | ForEach-Object { "$($_.Id)=$($_.Status)" })
+    $detailParts = @("RunId=$($sysRb.RunId)", "Exit=$($rSysRb.ExitCode)", "Conflicts=$($sysRb.ConflictCount)", "Items=$($rbItems.Count)/$($SelectedIds.Count)")
+    if ($unexpectedIds.Count -gt 0) { $detailParts += 'UnexpectedIds=' + ($unexpectedIds -join ',') }
+    if ($missingIds.Count -gt 0) { $detailParts += 'MissingIds=' + ($missingIds -join ',') }
+    if ($badStatuses.Count -gt 0) { $detailParts += 'BadStatus=' + ($badStatuses -join ',') }
+    Assert-Check "Guest SYSTEM rollback restored $($SelectedIds.Count) LocalSystem task item(s) (exe-machine)" (
+        $rSysRb.ExitCode -eq 0 -and
+        $sysRb.RunId -eq 'exe-machine' -and
+        $sysRb.ConflictCount -eq 0 -and
+        $rbItems.Count -eq $SelectedIds.Count -and
+        $unexpectedIds.Count -eq 0 -and
+        $missingIds.Count -eq 0 -and
+        $badStatuses.Count -eq 0
+    ) ($detailParts -join '; ')
 }
 
 function Download-GuestJson([string]$guestPath, [string]$localName) {
@@ -82,9 +240,14 @@ function Download-GuestJson([string]$guestPath, [string]$localName) {
     return (Get-Content -Raw -Encoding UTF8 $localPath | ConvertFrom-Json)
 }
 
-function Wait-GuestAfterReboot([int]$timeoutSec = 180) {
+function Wait-GuestAfterReboot(
+    [int]$timeoutSec = 180,
+    [int]$shutdownWaitSec = 30,
+    [int]$logonWaitSec = 90,
+    [int]$postLogonSettleSec = 3
+) {
     Write-Output "Waiting for VM to reboot..."
-    for ($i = 0; $i -lt 30; $i++) {
+    for ($i = 0; $i -lt $shutdownWaitSec; $i++) {
         try {
             $chs = (& powershell -NoProfile -ExecutionPolicy Bypass -File $invoker -QmpPort $QmpPort -QmpCommand query-chardev | ConvertFrom-Json).return
             $qga = $chs | Where-Object { $_.label -eq 'qga0' } | Select-Object -First 1
@@ -95,18 +258,167 @@ function Wait-GuestAfterReboot([int]$timeoutSec = 180) {
     Start-Sleep -Seconds 5
     & powershell -NoProfile -ExecutionPolicy Bypass -File $invoker -QgaPort $QgaPort -QmpPort $QmpPort -WaitReady -TimeoutSec $timeoutSec | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "QGA did not return after reboot." }
-    $dl = (Get-Date).AddSeconds(90)
+    $dl = (Get-Date).AddSeconds($logonWaitSec)
     while ((Get-Date) -lt $dl) {
         try {
             $r = Invoke-GuestPs "(Get-CimInstance Win32_ComputerSystem).UserName" -TimeoutSec 40 -AllowNonZero
             if ($r.ExitCode -eq 0 -and $r.Output.Trim() -match '\\tester$') {
-                Start-Sleep -Seconds 3
+                Start-Sleep -Seconds $postLogonSettleSec
                 return
             }
         } catch {}
         Start-Sleep -Seconds 2
     }
     throw "Timed out waiting for tester logon after reboot."
+}
+
+function Invoke-AllStartupGuestCheck {
+    Write-Output "=== Standalone Mode (-CheckAllStartup): Scan & Plan (-Profile all) ==="
+    $rScan1 = Run-GuestExe "--scan --profile all --json-out C:\Windows\Temp\exe-test\01-scan.json" -TimeoutSec 300
+    Write-Output ($rScan1.Output -split "`n" | Select-Object -First 4 | Out-String).Trim()
+    $rPlan = Run-GuestExe "--plan --profile all --json-out C:\Windows\Temp\exe-test\01-plan.json" -TimeoutSec 300
+    Write-Output ($rPlan.Output -split "`n" | Select-Object -First 3 | Out-String).Trim()
+
+    $scanBase = Download-GuestJson 'C:\Windows\Temp\exe-test\01-scan.json' '01-scan.json'
+    $plan     = Download-GuestJson 'C:\Windows\Temp\exe-test\01-plan.json' '01-plan.json'
+    $totalItems = @($scanBase.Items).Count
+    [string[]]$selectedLocalSystemIds = @(Get-SelectedLocalSystemTaskIds $scanBase)
+
+    Assert-Check 'Single-file exe --scan loaded embedded catalog (all)' ($totalItems -ge 30 -and $scanBase.OS.Architecture -eq 'Arm64') "Profile=all Items=$totalItems Build=$($scanBase.OS.BuildString)"
+    Assert-PlanEligibility $plan $totalItems $selectedLocalSystemIds
+
+    Write-Output "=== Standalone Mode: Apply (-Profile all) + Enable Guest Process Creation Audit ==="
+    if ($selectedLocalSystemIds.Count -gt 0) {
+        Invoke-GuestSystemLocalSystemApply -SelectedIds $selectedLocalSystemIds
+    }
+    $rApply = Run-GuestExe "--apply --profile all --run-id exe-01 --restart-explorer --json-out C:\Windows\Temp\exe-test\02-apply.json" -TimeoutSec 900
+    Write-Output $rApply.Output
+    $apply1 = Download-GuestJson 'C:\Windows\Temp\exe-test\02-apply.json' '02-apply.json'
+    Assert-AdminApplyResult $apply1 $totalItems $selectedLocalSystemIds
+
+    # Enable Success Process Creation auditing inside the disposable guest ONLY (never on the host; no command-line auditing).
+    $rAudit = Invoke-GuestPs @'
+$ErrorActionPreference = 'Stop'
+$setOut = @(& auditpol.exe /set '/subcategory:{0CCE922B-69AE-11D9-BED3-505054503030}' /success:enable 2>&1)
+$setRc = $LASTEXITCODE
+if ($setRc -ne 0) { throw ("auditpol /set failed (exit $setRc): " + ($setOut -join "`n")) }
+$getOut = @(& auditpol.exe /get '/subcategory:{0CCE922B-69AE-11D9-BED3-505054503030}' /r 2>&1)
+$getRc = $LASTEXITCODE
+if ($getRc -ne 0) { throw ("auditpol /get failed (exit $getRc): " + ($getOut -join "`n")) }
+$csvLines = @($getOut | ForEach-Object { "$_" } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+$csvRow = $csvLines | ConvertFrom-Csv | Select-Object -First 1
+$incSetting = if ($null -ne $csvRow) { [string]$csvRow.'Inclusion Setting' } else { '' }
+Write-Output ("AUDIT_INCLUSION=" + $incSetting)
+if ($incSetting -notmatch 'Success') { throw "Unexpected Process Creation audit Inclusion Setting: '$incSetting'" }
+'@ -TimeoutSec 60
+    Write-Output $rAudit.Output
+    Assert-Check 'Guest Process Creation (4688) Success audit enabled before reboot' ($rAudit.ExitCode -eq 0 -and ($rAudit.Output -match '(?m)^AUDIT_INCLUSION=.*Success'))
+
+    Write-Output "=== Standalone Mode: Real Windows Reboot + Post-Reboot Persistence & Startup Audit ==="
+    $null = Invoke-GuestPs "shutdown /r /t 1" -AllowNonZero
+    Wait-GuestAfterReboot -timeoutSec 300 -shutdownWaitSec 60 -logonWaitSec 150 -postLogonSettleSec 15
+
+    $null = Invoke-GuestPs "& C:\Tools\Get-WindowsTestState.ps1 -OutputPath C:\Windows\Temp\exe-test\03-state.json" -AsTester
+    $null = Run-GuestExe "--scan --profile all --json-out C:\Windows\Temp\exe-test\03-scan.json" -TimeoutSec 300
+    $stReb   = Download-GuestJson 'C:\Windows\Temp\exe-test\03-state.json' '03-state.json'
+    $scanReb = Download-GuestJson 'C:\Windows\Temp\exe-test\03-scan.json'  '03-scan.json'
+
+    $nonCompliantIds = @($scanReb.Items | Where-Object { -not $_.Compliant } | ForEach-Object { $_.Id })
+    Assert-Check "Post-reboot ALL $totalItems items remain Compliant" ($scanReb.CompliantItems -eq $totalItems) ("Compliant=$($scanReb.CompliantItems)/$totalItems" + $(if ($nonCompliantIds.Count -gt 0) { ' NonCompliant=' + ($nonCompliantIds -join ',') } else { '' }))
+    Assert-Check 'Post-reboot SecureBoot & TPM intact' ($stReb.SecureBootEnabled -and $stReb.TpmReady)
+
+    # Query Event 4688 since LastBootUpTime inside the disposable guest only.
+    # Extract ONLY leaf executable image names from NewProcessName (never read or export CommandLine or raw event Message).
+    $rStartupAudit = Invoke-GuestPs @'
+$ErrorActionPreference = 'Stop'
+$bootTime = (Get-CimInstance -ClassName Win32_OperatingSystem).LastBootUpTime
+$events = @()
+try {
+    $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4688; StartTime = $bootTime } -ErrorAction Stop)
+} catch {
+    if ($_.FullyQualifiedErrorId -match 'NoMatchingEventsFound') {
+        $events = @()
+    } else {
+        throw
+    }
+}
+
+$forbiddenPatterns = @(
+    'OneDrive.exe',
+    'OneDriveSetup.exe',
+    'OneDriveLauncher.exe',
+    'OneDriveStandaloneUpdater.exe',
+    'XblGameSaveTask.exe',
+    'Xbox*.exe'
+)
+
+$imageCounts = @{}
+foreach ($ev in $events) {
+    $xml = [xml]$ev.ToXml()
+    $node = $xml.Event.EventData.Data | Where-Object { $_.GetAttribute('Name') -eq 'NewProcessName' } | Select-Object -First 1
+    $procPath = if ($null -ne $node) { [string]$node.InnerText } else { '' }
+    if ([string]::IsNullOrWhiteSpace($procPath)) { continue }
+    $leaf = ($procPath.Trim() -split '[\\/]')[-1]
+    if ([string]::IsNullOrWhiteSpace($leaf)) { continue }
+    $key = $leaf.ToLowerInvariant()
+    if (-not $imageCounts.ContainsKey($key)) {
+        $imageCounts[$key] = [pscustomobject]@{ ImageName = $leaf; Count = 0 }
+    }
+    $imageCounts[$key].Count++
+}
+
+$explorerCount = if ($imageCounts.ContainsKey('explorer.exe')) { [int]$imageCounts['explorer.exe'].Count } else { 0 }
+$forbiddenMatches = @()
+foreach ($entry in ($imageCounts.Values | Sort-Object ImageName)) {
+    foreach ($pat in $forbiddenPatterns) {
+        if ($entry.ImageName -ilike $pat) {
+            $forbiddenMatches += [pscustomobject]@{
+                ImageName = $entry.ImageName
+                Count     = [int]$entry.Count
+            }
+            break
+        }
+    }
+}
+
+$allTasks = @(Get-ScheduledTask -ErrorAction Stop)
+$xblTasks = @($allTasks | Where-Object { $_.TaskName -ieq 'XblGameSaveTask' } | ForEach-Object {
+    [pscustomobject]@{
+        TaskPath = [string]$_.TaskPath
+        TaskName = [string]$_.TaskName
+        State    = $_.State.ToString()
+    }
+})
+$xblTaskOk = ($xblTasks.Count -eq 0) -or ((@($xblTasks | Where-Object { $_.State -ine 'Disabled' })).Count -eq 0)
+
+$report = [pscustomobject]@{
+    BootTime          = $bootTime.ToString('o')
+    Total4688Events   = $events.Count
+    UniqueImageCount  = $imageCounts.Count
+    ExplorerLaunches  = $explorerCount
+    ForbiddenMatches  = @($forbiddenMatches)
+    XblGameSaveTasks  = @($xblTasks)
+    XblGameSaveTaskOk = [bool]$xblTaskOk
+}
+$report | ConvertTo-Json -Depth 5 | Set-Content -Path 'C:\Windows\Temp\exe-test\03-startup-audit.json' -Encoding UTF8
+Write-Output ("AUDIT_4688_TOTAL={0} UNIQUE_IMAGES={1} EXPLORER={2} FORBIDDEN={3} XBL_TASK_OK={4}" -f $events.Count, $imageCounts.Count, $explorerCount, $forbiddenMatches.Count, $xblTaskOk)
+'@ -TimeoutSec 120
+    Write-Output $rStartupAudit.Output
+
+    $startupAudit  = Download-GuestJson 'C:\Windows\Temp\exe-test\03-startup-audit.json' '03-startup-audit.json'
+    $forbiddenList = @($startupAudit.ForbiddenMatches | Where-Object { $null -ne $_ })
+    $xblTaskList   = @($startupAudit.XblGameSaveTasks | Where-Object { $null -ne $_ })
+
+    Assert-Check 'Post-reboot Event 4688 positive control observed explorer.exe launch' (
+        [int]$startupAudit.Total4688Events -gt 0 -and
+        [int]$startupAudit.ExplorerLaunches -ge 1
+    ) "4688Events=$($startupAudit.Total4688Events) explorer.exe=$($startupAudit.ExplorerLaunches)"
+
+    $forbiddenDetail = if ($forbiddenList.Count -eq 0) { '0 forbidden launches' } else { ($forbiddenList | ForEach-Object { "$($_.ImageName)x$($_.Count)" }) -join ', ' }
+    Assert-Check 'Post-reboot Event 4688 recorded ZERO OneDrive/Xbox startup launches' ($forbiddenList.Count -eq 0) $forbiddenDetail
+
+    $xblDetail = if ($xblTaskList.Count -eq 0) { 'Absent' } else { ($xblTaskList | ForEach-Object { "$($_.TaskPath)$($_.TaskName)=$($_.State)" }) -join ', ' }
+    Assert-Check 'Post-reboot scheduled task XblGameSaveTask is Disabled or absent' ([bool]$startupAudit.XblGameSaveTaskOk) $xblDetail
 }
 
 $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -134,6 +446,12 @@ try {
     $rDot = Invoke-GuestPs "if (Test-Path 'C:\Program Files\dotnet\dotnet.exe') { 'PRESENT' } else { 'ABSENT' }"
     Assert-Check 'Clean guest has NO pre-installed .NET runtime' ($rDot.Output.Trim() -eq 'ABSENT')
 
+    if ($CheckAllStartup) {
+        Invoke-AllStartupGuestCheck
+        $sw.Stop()
+        Write-Output ""
+        Write-Output ("=== ALL {0} STANDALONE PROFILE 'all' STARTUP GUEST CHECKS PASSED in {1:N1}s (artifacts: {2}) ===" -f $script:Passed, $sw.Elapsed.TotalSeconds, $OutDir)
+    } else {
     Write-Output "=== Phase 1: Single-file Jettison.exe --scan & --plan ($Profile) ==="
     $rScan1 = Run-GuestExe "--scan --profile $Profile --json-out C:\Windows\Temp\exe-test\01-scan.json"
     Write-Output ($rScan1.Output -split "`n" | Select-Object -First 4 | Out-String).Trim()
@@ -143,12 +461,13 @@ try {
     $scanBase = Download-GuestJson 'C:\Windows\Temp\exe-test\01-scan.json' '01-scan.json'
     $plan     = Download-GuestJson 'C:\Windows\Temp\exe-test\01-plan.json' '01-plan.json'
     $totalItems = @($scanBase.Items).Count
+    [string[]]$selectedLocalSystemIds = @(Get-SelectedLocalSystemTaskIds $scanBase)
     $regItemsBase  = @($scanBase.Items | Where-Object { $_.Kind -eq 'registry' })
     $taskItemsBase = @($scanBase.Items | Where-Object { $_.Kind -eq 'scheduled-task' })
     $appxItemsBase = @($scanBase.Items | Where-Object { $_.Kind -eq 'appx' })
 
     Assert-Check 'Single-file exe --scan loaded embedded catalog' ($totalItems -ge 30 -and $scanBase.OS.Architecture -eq 'Arm64') "Profile=$Profile Items=$totalItems Build=$($scanBase.OS.BuildString)"
-    Assert-Check "Single-file exe --plan marks all $totalItems eligible" ((@($plan.Items | Where-Object { $_.Eligible })).Count -eq $totalItems)
+    Assert-PlanEligibility $plan $totalItems $selectedLocalSystemIds
 
     Write-Output "=== Phase 2: Live WPF Fluent GUI Launch & Screenshot inside clean VM ==="
     $guiLaunch = @'
@@ -174,10 +493,13 @@ Write-Output ("GUI_ALIVE PID=$($p.Id) Title='$($p.MainWindowTitle)'")
     $null = Invoke-GuestPs "Get-Process Jettison -ErrorAction SilentlyContinue | ForEach-Object { `$_.CloseMainWindow() | Out-Null }; Start-Sleep -Seconds 2; Get-Process Jettison -ErrorAction SilentlyContinue | Stop-Process -Force" -AsTester
 
     Write-Output "=== Phase 3: Apply + Real Windows Reboot + Persistence ==="
+    if ($selectedLocalSystemIds.Count -gt 0) {
+        Invoke-GuestSystemLocalSystemApply -SelectedIds $selectedLocalSystemIds
+    }
     $rApply = Run-GuestExe "--apply --profile $Profile --run-id exe-01 --restart-explorer --json-out C:\Windows\Temp\exe-test\02-apply.json" -TimeoutSec 420
     Write-Output $rApply.Output
     $apply1 = Download-GuestJson 'C:\Windows\Temp\exe-test\02-apply.json' '02-apply.json'
-    Assert-Check "Apply created snapshot & applied all $totalItems items" ($apply1.SnapshotAction -eq 'Created' -and $apply1.AnyChanged -and (@($apply1.Items | Where-Object { $_.Status -in @('Applied','AlreadyCompliant') })).Count -eq $totalItems)
+    Assert-AdminApplyResult $apply1 $totalItems $selectedLocalSystemIds
 
     $null = Invoke-GuestPs "shutdown /r /t 1" -AllowNonZero
     Wait-GuestAfterReboot
@@ -218,6 +540,10 @@ Write-Output ("RUNNING_PROCS=" + ($badProcs -join ','))
     $rb2 = Download-GuestJson 'C:\Windows\Temp\exe-test\06-rb-force.json' '06-rb-force.json'
     Assert-Check 'Forced rollback exits 0 with 0 conflicts' ($rRb2.ExitCode -eq 0 -and $rb2.ConflictCount -eq 0)
 
+    if ($selectedLocalSystemIds.Count -gt 0) {
+        Invoke-GuestSystemLocalSystemRollback -SelectedIds $selectedLocalSystemIds
+    }
+
     $rScan3 = Run-GuestExe "--scan --profile $Profile --json-out C:\Windows\Temp\exe-test\06-final-scan.json"
     $scanFin = Download-GuestJson 'C:\Windows\Temp\exe-test\06-final-scan.json' '06-final-scan.json'
 
@@ -254,6 +580,7 @@ Write-Output ("RUNNING_PROCS=" + ($badProcs -join ','))
     $sw.Stop()
     Write-Output ""
     Write-Output ("=== ALL {0} SINGLE-FILE EXE + WPF GUI CHECKS PASSED in {1:N1}s (artifacts: {2}) ===" -f $script:Passed, $sw.Elapsed.TotalSeconds, $OutDir)
+    }
 } catch {
     Write-Output "=== FAILURE DIAGNOSTICS ==="
     try { & powershell -NoProfile -ExecutionPolicy Bypass -File $invoker -QmpPort $QmpPort -Screenshot "$OutDir\fail-screen.png" | Out-Null; Write-Output "Saved $OutDir\fail-screen.png" } catch {}

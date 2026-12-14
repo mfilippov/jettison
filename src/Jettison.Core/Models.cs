@@ -121,6 +121,7 @@ public sealed class OsInfo
     public string Architecture { get; set; } = "";
     public string User { get; set; } = "";
     public bool IsElevated { get; set; }
+    public bool IsLocalSystem { get; set; }
 }
 
 public sealed class RegistryValueSnapshot

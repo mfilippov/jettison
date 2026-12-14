@@ -13,7 +13,7 @@ public sealed class CatalogTests
         var notices = CatalogLoader.LoadThirdPartyNotices();
 
         Assert.Equal(1, cat.SchemaVersion);
-        Assert.Equal(123, cat.Items.Count);
+        Assert.Equal(132, cat.Items.Count);
         Assert.Equal(16, profs.Profiles.Count);
         Assert.Contains("Win11Debloat", notices);
         Assert.Contains("Sophia Script", notices);
@@ -128,18 +128,18 @@ public sealed class CatalogTests
     [InlineData("ui-safe", 12)]
     [InlineData("privacy-safe", 15)]
     [InlineData("edge-clean", 5)]
-    [InlineData("tasks-clean", 5)]
+    [InlineData("tasks-clean", 8)]
     [InlineData("features-clean", 8)]
     [InlineData("capabilities-clean", 9)]
-    [InlineData("hardening", 12)]
+    [InlineData("hardening", 15)]
     [InlineData("dev-tweaks", 12)]
     [InlineData("apps-safe", 9)]
     [InlineData("apps-optional", 11)]
     [InlineData("no-xbox", 6)]
     [InlineData("no-media-apps", 5)]
-    [InlineData("recommended", 46)]
-    [InlineData("lean", 70)]
-    [InlineData("all", 123)]
+    [InlineData("recommended", 49)]
+    [InlineData("lean", 76)]
+    [InlineData("all", 132)]
     public void Profiles_ResolveToExpectedItemCounts(string profileId, int expectedCount)
     {
         var engine = new DebloatEngine();
@@ -986,6 +986,266 @@ public sealed class CatalogTests
             try { rootKey?.DeleteSubKeyTree(regGuid, throwOnMissingSubKey: false); } catch { }
             if (root.Exists) root.Delete(recursive: true);
         }
+    }
+
+    [Fact]
+    public void ClickToDoAndRecall_TasksPoliciesAndFeature_HaveExpectedCoverageAndExcludePolicyConfiguration()
+    {
+        var engine = new DebloatEngine();
+        var byId = engine.Catalog.Items.ToDictionary(i => i.Id, StringComparer.OrdinalIgnoreCase);
+
+        const string clickToDoPath = @"\Microsoft\Windows\WindowsAI\ClickToDo\";
+        var legacyMaintenance = byId["tasks.disable-ai-family-and-legacy-maintenance"];
+        Assert.Equal("tasks", legacyMaintenance.Category);
+        Assert.Equal("Machine", legacyMaintenance.Scope);
+        Assert.Equal(
+            new[]
+            {
+                @"\Microsoft\Windows\Application Experience\PcaPatchDbTask",
+                @"\Microsoft\Windows\Diagnosis\Scheduled",
+                @"\Microsoft\Windows\Maintenance\WinSAT",
+                @"\Microsoft\Windows\RetailDemo\CleanupOfflineContent",
+                @"\Microsoft\Windows\Shell\FamilySafetyMonitor",
+                @"\Microsoft\Windows\Shell\FamilySafetyRefreshTask"
+            },
+            legacyMaintenance.TaskOperations!.Select(t => t.FullPath).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToArray());
+        Assert.All(legacyMaintenance.TaskOperations!, t => Assert.Equal("Disabled", t.DesiredState));
+
+        var clickToDoItem = byId["tasks.disable-click-to-do-caching"];
+        Assert.Equal("tasks", clickToDoItem.Category);
+        Assert.Equal("LocalSystem", clickToDoItem.Scope);
+        Assert.Equal(
+            new[]
+            {
+                $@"{clickToDoPath}ModelCachingIdle",
+                $@"{clickToDoPath}ModelCachingLimit",
+                $@"{clickToDoPath}ModelCachingUpdate"
+            },
+            clickToDoItem.TaskOperations!.Select(t => t.FullPath).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToArray());
+        Assert.All(clickToDoItem.TaskOperations!, t => Assert.Equal("Disabled", t.DesiredState));
+
+        var usageInsightsItem = byId["tasks.disable-usage-insights-maintenance"];
+        Assert.Equal("tasks", usageInsightsItem.Category);
+        Assert.Equal("LocalSystem", usageInsightsItem.Scope);
+        var usageInsightsOp = Assert.Single(usageInsightsItem.TaskOperations!);
+        Assert.Equal(@"\Microsoft\Windows\UsageAndQualityInsights\UsageAndQualityInsights-MaintenanceTask", usageInsightsOp.FullPath);
+        Assert.Equal("Disabled", usageInsightsOp.DesiredState);
+
+        var perfTraceItem = byId["tasks.disable-performance-trace-toasts"];
+        Assert.Equal("tasks", perfTraceItem.Category);
+        Assert.Equal("Machine", perfTraceItem.Scope);
+        Assert.Equal(
+            new[]
+            {
+                @"\Microsoft\Windows\PerformanceTrace\ShowFeedbackToast",
+                @"\Microsoft\Windows\PerformanceTrace\WhesvcToast"
+            },
+            perfTraceItem.TaskOperations!.Select(t => t.FullPath).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToArray());
+        Assert.All(perfTraceItem.TaskOperations!, t => Assert.Equal("Disabled", t.DesiredState));
+
+        const string windowsAiKey = @"Software\Policies\Microsoft\Windows\WindowsAI";
+        foreach (var (itemId, hive, valueName, expected) in new[]
+        {
+            ("privacy.disable-click-to-do", "HKCU", "DisableClickToDo", 1),
+            ("privacy.disable-click-to-do", "HKLM", "DisableClickToDo", 1),
+            ("privacy.disable-ai-copilot-recall", "HKCU", "DisableAIDataAnalysis", 1),
+            ("privacy.disable-ai-copilot-recall", "HKLM", "DisableAIDataAnalysis", 1),
+            ("privacy.disable-ai-copilot-recall", "HKLM", "AllowRecallEnablement", 0)
+        })
+        {
+            var op = Assert.Single(byId[itemId].Operations!, o =>
+                o.Hive == hive && o.SubKey.Equals(windowsAiKey, StringComparison.OrdinalIgnoreCase) && o.ValueName == valueName);
+            Assert.Equal("DWord", op.ValueKind);
+            Assert.Equal(expected, op.DesiredValue.GetInt32());
+        }
+
+        var recallFeature = Assert.Single(byId["features.disable-recall"].FeatureOperations!);
+        Assert.Equal("Recall", recallFeature.FeatureName);
+        Assert.Equal("Disabled", recallFeature.DesiredState);
+
+        var allTaskOps = engine.Catalog.Items.Where(i => i.TaskOperations is not null).SelectMany(i => i.TaskOperations!);
+        var policyConfigProbe = ScheduledTaskEngine.EvaluateOperations(allTaskOps, [
+            new ScheduledTaskLiveInfo { TaskPath = @"\Microsoft\Windows\WindowsAI\Recall\", TaskName = "PolicyConfiguration", State = "Ready" },
+            new ScheduledTaskLiveInfo { TaskPath = clickToDoPath, TaskName = "PolicyConfiguration", State = "Ready" }
+        ]);
+        Assert.DoesNotContain(policyConfigProbe, r => r.Exists);
+
+        var profiles = engine.Profiles.Profiles.ToDictionary(
+            p => p.Id, p => engine.ResolveItems(p.Id).Select(i => i.Id).ToHashSet(StringComparer.OrdinalIgnoreCase));
+        foreach (var (itemId, expectedProfiles) in new (string, string[])[]
+        {
+            ("tasks.disable-ai-family-and-legacy-maintenance", ["all", "lean", "recommended", "tasks-clean"]),
+            ("tasks.disable-click-to-do-caching", ["all", "lean", "recommended", "tasks-clean"]),
+            ("tasks.disable-usage-insights-maintenance", ["all", "lean", "recommended", "tasks-clean"]),
+            ("tasks.disable-performance-trace-toasts", ["all", "lean", "recommended", "tasks-clean"]),
+            ("privacy.disable-click-to-do", ["all", "lean", "privacy-safe", "recommended"]),
+            ("privacy.disable-ai-copilot-recall", ["all", "lean", "privacy-safe", "recommended"]),
+            ("features.disable-recall", ["all", "features-clean"])
+        })
+            Assert.Equal(expectedProfiles, profiles.Where(kv => kv.Value.Contains(itemId)).Select(kv => kv.Key).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToArray());
+    }
+
+    [Fact]
+    public void LocalSystemScope_CheckEligibility_SkipsNormalAdminAndAllowsLocalSystem()
+    {
+        using var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+        Assert.Equal(id.IsSystem, DebloatEngine.GetOsInfo().IsLocalSystem);
+
+        var engine = new DebloatEngine();
+        var byId = engine.Catalog.Items.ToDictionary(i => i.Id, StringComparer.OrdinalIgnoreCase);
+        var adminOs = new OsInfo { Build = 26300, Architecture = "Arm64", EditionId = "Professional", IsElevated = true, IsLocalSystem = false };
+        var systemOs = new OsInfo { Build = 26300, Architecture = "Arm64", EditionId = "Professional", IsElevated = true, IsLocalSystem = true };
+
+        foreach (var itemId in new[] { "tasks.disable-click-to-do-caching", "tasks.disable-usage-insights-maintenance" })
+        {
+            var (adminEligible, adminReasons) = DebloatEngine.CheckEligibility(byId[itemId], adminOs);
+            Assert.False(adminEligible);
+            var reason = Assert.Single(adminReasons);
+            Assert.Contains("LocalSystem", reason, StringComparison.OrdinalIgnoreCase);
+
+            var (sysEligible, sysReasons) = DebloatEngine.CheckEligibility(byId[itemId], systemOs);
+            Assert.True(sysEligible);
+            Assert.Empty(sysReasons);
+        }
+
+        var (machineEligible, machineReasons) = DebloatEngine.CheckEligibility(byId["tasks.disable-performance-trace-toasts"], adminOs);
+        Assert.True(machineEligible);
+        Assert.Empty(machineReasons);
+    }
+
+    [Fact]
+    public void OptInMaintenanceAndHardeningTasks_MatchExactSixTasksAndProfilePlacement()
+    {
+        var engine = new DebloatEngine();
+        var byId = engine.Catalog.Items.ToDictionary(i => i.Id, StringComparer.OrdinalIgnoreCase);
+
+        var specs = new (string Id, string Category, string[] ExpectedProfiles, (string TaskPath, string TaskName)[] Tasks)[]
+        {
+            ("system.disable-indexer-maintenance", "system", ["all", "lean"], [(@"\Microsoft\Windows\Shell\", "IndexerAutomaticMaintenance")]),
+            ("system.disable-data-usage-task", "system", ["all", "lean"], [(@"\Microsoft\Windows\DUSM\", "dusmtask")]),
+            ("system.disable-sysmain-maintenance", "system", ["all", "lean"], [(@"\Microsoft\Windows\Sysmain\", "ResPriStaticDbSync"), (@"\Microsoft\Windows\Sysmain\", "WsSwapAssessmentTask")]),
+            ("hardening.disable-synced-theme-download", "hardening", ["all", "hardening"], [(@"\Microsoft\Windows\Shell\", "ThemesSyncedImageDownload")]),
+            ("hardening.disable-sqm-inventory", "hardening", ["all", "hardening"], [(@"\Microsoft\Windows\PI\", "Sqm-Tasks")])
+        };
+
+        var profileItems = engine.Profiles.Profiles.ToDictionary(
+            p => p.Id,
+            p => engine.ResolveItems(p.Id).Select(i => i.Id).ToHashSet(StringComparer.OrdinalIgnoreCase));
+
+        var allNewOps = new List<ScheduledTaskOperationSpec>();
+        foreach (var (id, category, expectedProfiles, expectedTasks) in specs)
+        {
+            var item = byId[id];
+            Assert.Equal(category, item.Category);
+            Assert.Equal("scheduled-task", item.Kind);
+            Assert.Equal("Machine", item.Scope);
+            Assert.True(item.RequiresElevation);
+            Assert.Equal(22000, item.MinBuild);
+            Assert.Equal("medium", item.Risk);
+            Assert.Equal("RestoreScheduledTaskSnapshot", item.RollbackMethod);
+            Assert.Null(item.Source);
+            Assert.Null(item.Operations);
+            Assert.NotNull(item.TaskOperations);
+            Assert.All(item.TaskOperations, op =>
+            {
+                Assert.StartsWith(@"\Microsoft\Windows\", op.TaskPath);
+                Assert.EndsWith(@"\", op.TaskPath);
+                Assert.Equal("Disabled", op.DesiredState);
+            });
+            Assert.Equal(expectedTasks, item.TaskOperations.Select(op => (op.TaskPath, op.TaskName)).ToArray());
+            allNewOps.AddRange(item.TaskOperations);
+
+            var actualProfiles = profileItems
+                .Where(kv => kv.Value.Contains(id))
+                .Select(kv => kv.Key)
+                .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            Assert.Equal(expectedProfiles, actualProfiles);
+            Assert.DoesNotContain(id, profileItems["recommended"]);
+            Assert.DoesNotContain(id, profileItems["tasks-clean"]);
+        }
+
+        var targetTasks = new List<ScheduledTaskLiveInfo>
+        {
+            new() { TaskPath = @"\Microsoft\Windows\Shell\", TaskName = "IndexerAutomaticMaintenance", State = "Ready" },
+            new() { TaskPath = @"\Microsoft\Windows\DUSM\", TaskName = "dusmtask", State = "Ready" },
+            new() { TaskPath = @"\Microsoft\Windows\Sysmain\", TaskName = "ResPriStaticDbSync", State = "Ready" },
+            new() { TaskPath = @"\Microsoft\Windows\Sysmain\", TaskName = "WsSwapAssessmentTask", State = "Ready" },
+            new() { TaskPath = @"\Microsoft\Windows\Shell\", TaskName = "ThemesSyncedImageDownload", State = "Ready" },
+            new() { TaskPath = @"\Microsoft\Windows\PI\", TaskName = "Sqm-Tasks", State = "Ready" }
+        };
+        var untouchedTasks = new List<ScheduledTaskLiveInfo>
+        {
+            new() { TaskPath = @"\Microsoft\Windows\PI\", TaskName = "Secure-Boot-Update", State = "Ready" },
+            new() { TaskPath = @"\Microsoft\Windows\TPM\", TaskName = "Tpm-Maintenance", State = "Ready" },
+            new() { TaskPath = @"\Microsoft\Windows\Shell\", TaskName = "CreateObjectTask", State = "Ready" },
+            new() { TaskPath = @"\Microsoft\Windows\DUSM\", TaskName = "dusmtaskExtra", State = "Ready" },
+            new() { TaskPath = @"\Microsoft\Windows\Sysmain\", TaskName = "HybridDriveCachePrepopulate", State = "Ready" },
+            new() { TaskPath = @"\Microsoft\Windows\WindowsUpdate\", TaskName = "Scheduled Start", State = "Ready" },
+            new() { TaskPath = @"\Microsoft\Windows\Windows Defender\", TaskName = "Windows Defender Scheduled Scan", State = "Ready" },
+            new() { TaskPath = @"\Microsoft\Windows\InstallService\", TaskName = "ScanForUpdates", State = "Ready" }
+        };
+
+        var matched = ScheduledTaskEngine.EvaluateOperations(allNewOps, [.. targetTasks, .. untouchedTasks]);
+        Assert.Equal(6, matched.Count);
+        Assert.All(matched, r =>
+        {
+            Assert.True(r.Exists);
+            Assert.Equal("Disabled", r.DesiredState);
+            Assert.False(r.Compliant);
+        });
+        Assert.Equal(
+            targetTasks.Select(t => (t.TaskPath, t.TaskName)).ToArray(),
+            matched.Select(r => (r.TaskPath, r.TaskName)).ToArray());
+
+        var decoyOnly = ScheduledTaskEngine.EvaluateOperations(allNewOps, untouchedTasks);
+        Assert.DoesNotContain(decoyOnly, r => r.Exists);
+    }
+
+    [Fact]
+    public void HardeningDisableSearchUi_HasExactRegistryTargetMetadataAndProfilePlacement()
+    {
+        var engine = new DebloatEngine();
+        var item = Assert.Single(engine.Catalog.Items, i => i.Id.Equals("hardening.disable-search-ui", StringComparison.OrdinalIgnoreCase));
+
+        Assert.Equal("hardening.disable-search-ui", item.Id);
+        Assert.Equal("hardening", item.Category);
+        Assert.Equal("registry", item.Kind);
+        Assert.Equal("high", item.Risk);
+        Assert.Equal("Machine", item.Scope);
+        Assert.True(item.RequiresElevation);
+        Assert.Equal(new[] { "Professional", "ProfessionalN", "ProfessionalEducation", "ProfessionalEducationN", "ProfessionalWorkstation", "ProfessionalWorkstationN", "Enterprise", "EnterpriseN", "EnterpriseS", "EnterpriseSN", "Education", "EducationN", "IoTEnterprise", "IoTEnterpriseS" }, item.SupportedEditions.ToArray());
+        Assert.Equal(new[] { "Arm64", "X64" }, item.Architectures.ToArray());
+        Assert.Equal(22621, item.MinBuild);
+        Assert.Equal("Reboot", item.RebootRequirement);
+        Assert.Equal("RestoreRegistrySnapshot", item.RollbackMethod);
+        Assert.Null(item.Source);
+        Assert.Null(item.TaskOperations);
+        Assert.Null(item.FeatureOperations);
+        Assert.Null(item.CapabilityOperations);
+
+        Assert.Contains("Start search", item.Title, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Win+S", item.Title, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("type-to-search", item.RollbackNotes, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Win+S", item.RollbackNotes, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("reboot", item.RollbackNotes, StringComparison.OrdinalIgnoreCase);
+
+        Assert.NotNull(item.Operations);
+        var op = Assert.Single(item.Operations!);
+        Assert.Equal("HKLM", op.Hive);
+        Assert.Equal(@"SOFTWARE\Policies\Microsoft\Windows\Windows Search", op.SubKey);
+        Assert.Equal("DisableSearch", op.ValueName);
+        Assert.Equal("DWord", op.ValueKind);
+        Assert.Equal(1, op.DesiredValue.GetInt32());
+        Assert.Equal(@"HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Search\DisableSearch", op.FullPath);
+
+        var matchingProfiles = engine.Profiles.Profiles
+            .Where(p => engine.ResolveItems(p.Id).Any(i => i.Id.Equals("hardening.disable-search-ui", StringComparison.OrdinalIgnoreCase)))
+            .Select(p => p.Id)
+            .OrderBy(id => id, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        Assert.Equal(new[] { "all", "hardening" }, matchingProfiles);
     }
 
     [Fact]
