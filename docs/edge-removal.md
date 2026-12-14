@@ -69,6 +69,31 @@ We applied all five Edge controls and the five administrator-eligible task items
 
 With the guest still offline, RestoreBrowser installed Edge Stable 159.0.4402.55 from the pre-staged MSI (exit 0). The signed browser executable and uninstall entry were present, and a new tab rendered in a responding browser window. WebView2 remained at 152.0.4191.66. Both shared update tasks were ready, edgeupdate was running with automatic startup, and Store registration remained OK. The test covers reinstallation from a newer release, not an exact rollback. The 131-item catalog without the shared update task passed 56/56 ARM64 unit tests. The full all profile and x64 runtime were not tested in this experiment.
 
+## Residue after the full profile
+
+On the [clean ARM64 all-profile run](component-audit.md#fresh-all-profile-run-with-the-pca-fix) we used Jettison's `--edge` assistant and Windows Settings to uninstall Edge Stable 152.0.4191.66. The US policy file hash matched its original value afterwards. Browser shortcuts on the public desktop, machine Start menu and current user's taskbar disappeared. The browser uninstall entry and MicrosoftEdgeElevationService were gone after reboot.
+
+| Location | Before uninstall | After reboot | Decision |
+|---|---:|---:|---|
+| Program Files (x86) / Microsoft / Edge | 1,403 files | 3 files, 3,089,266 bytes | Keep the two pwahelper.exe paths and version manifest |
+| LocalAppData / Microsoft / Edge / User Data | 83 files, 5,327,381 bytes | 181 files, 13,497,936 bytes | Tested deletion on the disposable, unused profile only |
+| Microsoft.MicrosoftEdge.Stable | Registered | 5 files, 58,186 bytes in WindowsApps | Keep the web app host registration |
+| EdgeWebView | 1,398 files | 1,398 files, 1,058,602,220 bytes | Keep runtime and shared updates |
+
+All sizes are logical. `fsutil hardlink list` on WebView2's msedge.dll returned both the EdgeWebView and EdgeCore paths. Counting both trees would double-count shared data. The remaining Stable package contained manifest, signature, block map and two logos. Its manifest declared msedge_proxy.exe and a windows.hostRuntime extension using pwahelper.exe. Its presence alone does not prove an installed browser. We found no msedge.exe launch on the next boot.
+
+Run [Measure-EdgeResidue.ps1](../tests/Measure-EdgeResidue.ps1) in the elevated guest before removal and again after reboot. Save the result locally with `ConvertTo-Json -Depth 10`. Compare with [Measure-EdgeVm.ps1](../tests/Measure-EdgeVm.ps1) for the browser binary, regional policy and updater state.
+
+**Disposable guest only.** [Invoke-EdgeProfileVmCleanup.ps1](../tests/Invoke-EdgeProfileVmCleanup.ps1) previews the fixed tester profile after uninstall. Its explicit `-Apply` switch permanently deletes the entire test browser profile. This cannot be reversed by reinstalling Edge. The script rejects reparse points, active browser or setup processes and detected nonempty Web Applications folders. Use only on an isolated, unused tester account. The regular assistant never deletes user data.
+
+### Cleanup trial and third boot
+
+The preview found 181 files including two 4 MiB browser metrics files. The guest-only cleanup removed the unused tester profile. Separately we removed 22 verified OneDrive installer logs (914,295 bytes) from the tester's Microsoft/OneDrive/setup/logs directory. The 25-byte machine refcount.ini stayed in place. Both local trees contained zero files after another reboot. The total removed in these two trials was 14,412,231 logical bytes. This is separate from the earlier OneDrive payload cleanup. Neither trial is automatic in the shipped executable.
+
+At 172 seconds the third inventory showed 85 processes, 65 running services including qemu-ga and 172 enabled tasks excluding the temporary test task. Compared with the previous boot, StorSvc, UsoSvc, WaaSMedicSvc and wscsvc were active. WaaSMedicSvc had already stopped by 251 seconds. Four MicrosoftEdgeUpdate.exe launches left one process at 6.64 MiB private memory. Keep the shared updater. No browser launch was recorded.
+
+The final scan passed **131/131** without reapplication. WebView2 was still 152.0.4191.66, both update tasks were enabled, the policy file hash still matched the pre-uninstall hash, Store package status was OK, and PcaSvc and WSearch remained disabled and stopped. This was an offline registration and persistence check. It did not exercise online delivery of updates, installed web apps or x64.
+
 ## Reproducing the experiment
 
 Use a disposable guest with a separate checkpoint. Use [Measure-EdgeVm.ps1](../tests/Measure-EdgeVm.ps1) before and after each operation. Obtain the matching Stable MSI for the guest architecture and its SHA-256 from the [Microsoft enterprise release feed](https://edgeupdates.microsoft.com/api/products?view=enterprise). Stage the MSI before removing the browser so reinstalling does not depend on having another browser or a working network. The ARM64 MSI used here was 285,007,872 bytes with SHA-256 `4597C9C10596B91470530592111C2310E8CC5C603FF4CCA857C8A1FA548D19AB`. A new release needs its own hash.
