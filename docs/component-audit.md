@@ -34,6 +34,54 @@ Use [Invoke-ExeVmTest.ps1](../tests/Invoke-ExeVmTest.ps1) with `-Profile all -Ch
 
 In a separate offline run with process termination and task history enabled, the first scan after reboot found 130/131. PcaSvc had returned to automatic startup (Start=2). On the next boot, PcaPatchDbTask was also Ready, leaving 129/131. No profile was reapplied between boots. The audit function accounted for 138 events across 44 image names with no OneDrive, Xbox, SearchHost or SearchIndexer launches. The harness now captures startup results before asserting compliance so an unrelated change cannot suppress the launch report. System event 7040 recorded the service change before the first reboot. Task Scheduler event 140 recorded a task update about 131 seconds into the next session. Neither timestamp identifies the caller.
 
+### Who reconfigured Program Compatibility Assistant?
+
+We isolated the two settings on fresh offline Windows 11 Pro ARM64 26300.9457 overlays. Before OneDrive finished its first sign-in setup, we changed the running PcaSvc from Manual to Disabled and disabled the Application Experience task PcaPatchDbTask. No other catalog items were needed to reproduce the drift.
+
+* **Service.** In two trials with the service still running, event 7040 reported Disabled to Automatic 25 and 32 ms after FileSyncConfig.exe started. In the second trial Microsoft-Windows-RPC event 5 showed PID 5752, the PcaSvc host, calling SCMR [RChangeServiceConfigW](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-scmr/61ea7ed0-c49d-4152-a164-b4830f16c8a4) (opnum 11) 1.927 ms before event 7040. Server event 6 followed on PID 760. FileSyncConfig.exe was PID 3400. The trace identifies the RPC client but omits the arguments. The upstream trigger remains uncertain. A separate launch of FileSyncConfig.exe during OneDrive removal did not reproduce the change.
+* **Task.** On the following boot, Task Scheduler event 140 at 139.439 s coincided with [Security event 4702](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4702) at 139.440 s. The client was svchost.exe PID 4152, hosting only PcaSvc. The task was Ready.
+* **Control.** With a graceful stop after disabling PcaSvc, FileSyncConfig.exe and OneDrive.exe still started at 184.757 and 186.005 s. PcaSvc remained stopped and disabled and the task remained disabled.
+
+Run [Measure-PcaChanges.ps1](../tests/Measure-PcaChanges.ps1) elevated inside the QEMU guest on each boot. Enable successful Process Creation and Other Object Access Events auditing and Task Scheduler operational history in the disposable guest beforehand. The probe reads existing logs and matches task clients to process creation records and live service hosts. An empty match leaves attribution open. The service RPC evidence came from a separate guest-only ETW recording.
+
+#### What triggers each change?
+
+Further offline trials on the same build separated two actions. **Starting PcaSvc can restore the task. The first application monitoring request handled by a running instance can promote the service to Automatic.** The earlier correlation with OneDrive depends on which program first enters compatibility monitoring.
+
+* With PcaSvc stopped and set to Manual, we disabled PcaPatchDbTask and started the service. Security 4702 identified the new service PID 2036 as the task update client 56 ms after the start request. Ten seconds later the task was Ready and the service was still Manual. In a separate trial, changing the running service to Automatic during monitoring left the disabled task untouched.
+* In two first-sign-in traces the OneDriveSetup child requested monitoring of FileSyncConfig.exe. Application Experience event 32765 recorded the installer as the `RAiMonitorProcess` client and FileSyncConfig.exe as the monitored image. Both traces showed chain number 1. Neither trace showed FileSyncConfig.exe configuring the service.
+* On another overlay we interrupted OneDriveSetup before the child installation and saw no subsequent FileSyncConfig.exe or OneDrive.exe launches during the trial. At 206 s uptime PID 6072 was still running with Disabled startup. Launching a test windowed x86 program via Shell.Application switched startup to Automatic by 212 s. The program only slept for 1.2 s and carried a Windows 10 supportedOS manifest. A separate trial also reproduced the switch without a manifest.
+* After that first promotion, setting startup back to Disabled and launching either the same program or a fresh copy left the same service instance Disabled. ETW showed monitoring chains 2 and 3, including a FirstRun classification for the copy. Restarting PcaSvc made the next monitored launch promote startup again, even for a NotFirstRun image. Both Manual and Disabled changed to Automatic. This explains why a second test in the same instance can miss the effect. With PcaSvc disabled **and stopped**, the test program launched and both settings stayed disabled.
+
+For a combined trace in the disposable guest, record Microsoft-Windows-RPC (keyword 0x4000000000000000, level 4) and Microsoft-Windows-Application-Experience (all keywords, level 5) together around the first shell launch. Compare RPC events 5 and 6 and Application Experience event 32765 to System 7040. The table shows one repeat launch after restarting the service, with times relative to the Disabled to Automatic event.
+
+| Offset (ms) | PID / thread | Observation |
+| ---: | --- | --- |
+| −1.630 | 8968 / 1020 | Client calls interface 0767a036-0d22-48aa-ba69-b619480f38cb, opnum 0 |
+| −1.192 | 8888 / 2872 | PcaSvc receives that call |
+| −0.933 | 8888 / 2872 | Same thread calls SCMR opnum 11 |
+| +1.256 | 8888 / 2872 | ChainStart for the test program, chain 1 |
+| +6.504 | 8888 / 2872 | RAiMonitorProcess names client 8968 and the test program |
+| +9.926 | 8968 / 1020 | PcaClient logs MonitorProcess for that image |
+
+The trace establishes the observed call sequence. It does not establish how Windows selects every monitored image or guarantee the same behavior on other builds. Keep the fix scoped to the selected service. Waiting for OneDrive or excluding one executable would miss other clients.
+
+#### Apply and rollback checks
+
+The existing `system.disable-health-and-insights-services` item now uses the Service Control Manager for PcaSvc when changing Manual or Automatic to Disabled. It asks a running service to stop, without terminating the host or stopping dependencies. The snapshot records whether Jettison confirmed the stop. Rollback only requests a restart after restoring the original startup mode for a confirmed stop. Older snapshots keep the registry-only path. A refused stop can still leave the current instance running until reboot. The task remains a separate selection under `tasks.disable-ai-family-and-legacy-maintenance`.
+
+To repeat the regression checks, use an elevated interactive administrator on a disposable offline guest. Apply the service item with a distinct run ID per row. Use the same ID for rollback. Inspect both Win32_Service.StartMode and State after each operation.
+
+| Initial PcaSvc | After apply | Expected rollback | Observed on ARM64 |
+| --- | --- | --- | --- |
+| Manual, running | Disabled, stopped | Manual, running | Passed |
+| Manual, stopped | Disabled, stopped | Manual, stopped | Passed |
+| Automatic (delayed), running | Disabled, stopped | Automatic, running with DelayedAutoStart=1 | Passed |
+
+For the first row, a dry run left the service disabled and stopped. Changing the startup mode externally to Automatic before rollback produced exit code 2 and left it Automatic and stopped. Returning the mode to Disabled allowed the same snapshot to restore Manual and running.
+
+Finally we applied both items together with the published ARM64 executable, starting with PcaPatchDbTask Ready and PcaSvc running with delayed automatic startup. At 166 s after reboot the service was Disabled and stopped, the task was Disabled and the targeted scan passed 2/2. Rollback reported zero conflicts and restored Ready, Automatic, running and DelayedAutoStart=1. This check covered the two affected items on the existing test overlay. A fresh 131-item run and x64 runtime validation remain unverified for this change.
+
 ### Edge Update process lifetimes
 
 On two offline ARM64 overlays from the same base we enabled successful process creation and termination auditing plus Task Scheduler operational history before reboot. [Measure-UpdaterStartup.ps1](../tests/Measure-UpdaterStartup.ps1) reads the current boot in the elevated guest. It pairs Security 4688 and 4689 by image, PID and record order up to the next use of that PID. Compare Task Scheduler event 129 ProcessID with the launch PID and timestamp. A missing exit and no live match is inconclusive.

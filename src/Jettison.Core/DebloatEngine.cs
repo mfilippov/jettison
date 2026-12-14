@@ -397,7 +397,14 @@ public sealed class DebloatEngine
                     }
                     else
                     {
-                        RegistryEngine.WriteValue(op.Hive, subKey, op.ValueName, op.ValueKind, desiredSer);
+                        bool pca = before.ValueExists && PcaService.IsTarget(item.Id, op.Hive, subKey,
+                            op.ValueName, op.ValueKind, desiredSer, before.Kind, before.ValueSerialized);
+                        if (pca)
+                            PcaService.Configure("4");
+                        else
+                            RegistryEngine.WriteValue(op.Hive, subKey, op.ValueName, op.ValueKind, desiredSer);
+
+                        bool? pcaServiceStopped = pca ? PcaService.TryStopIfRunning() : null;
                         var after = RegistryEngine.ReadState(op.Hive, subKey, op.ValueName);
                         if (!RegistryEngine.ValuesEqual(after.ValueExists, after.Kind, after.ValueSerialized, true, op.ValueKind, desiredSer))
                             throw new InvalidOperationException($"Verification failed after writing {fullPath}");
@@ -418,7 +425,8 @@ public sealed class DebloatEngine
                             OriginalKind = before.Kind,
                             OriginalValue = before.ValueSerialized,
                             AppliedKind = after.Kind,
-                            AppliedValue = after.ValueSerialized
+                            AppliedValue = after.ValueSerialized,
+                            PcaServiceStopped = pcaServiceStopped
                         });
                     }
                 }
@@ -936,7 +944,12 @@ public sealed class DebloatEngine
                     }
 
                     var deletedKeys = new List<string>();
-                    if (op.ValueExistedBefore)
+                    bool pca = op.PcaServiceStopped.HasValue && op.ValueExistedBefore &&
+                        PcaService.IsTarget(rec.Id, op.Hive, op.SubKey, op.ValueName, op.AppliedKind,
+                            op.AppliedValue, op.OriginalKind, op.OriginalValue);
+                    if (pca)
+                        PcaService.Configure(op.OriginalValue!);
+                    else if (op.ValueExistedBefore)
                         RegistryEngine.WriteValue(op.Hive, op.SubKey, op.ValueName, op.OriginalKind, op.OriginalValue);
                     else
                         deletedKeys = RegistryEngine.RemoveValueAndPruneEmptyKeys(op.Hive, op.SubKey, op.ValueName, !op.KeyExistedBefore, op.ExistingAncestorSubKey);
@@ -944,6 +957,9 @@ public sealed class DebloatEngine
                     var after = RegistryEngine.ReadState(op.Hive, op.SubKey, op.ValueName);
                     if (!RegistryEngine.ValuesEqual(after.ValueExists, after.Kind, after.ValueSerialized, op.ValueExistedBefore, op.OriginalKind, op.OriginalValue))
                         throw new InvalidOperationException($"Rollback verification failed for {op.FullPath}");
+
+                    if (pca && op.PcaServiceStopped == true && !PcaService.TryStartIfStopped())
+                        throw new InvalidOperationException("PcaSvc startup mode restored but its running state could not be confirmed.");
 
                     itemRestored = true;
                     opResultsRev.Add(new RollbackOpResult
