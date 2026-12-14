@@ -41,6 +41,13 @@ public sealed class AppStrings : INotifyPropertyChanged
     public string ProfilesHeader => T("PROFILES", "ПРОФИЛИ");
 
     // Sidebar Bottom Controls
+    public string SidebarEdgeButton => "Microsoft Edge…";
+    public string SidebarEdgeTip => T(
+        "Guided Microsoft Edge browser removal (retains WebView2 Runtime) & reinstall options",
+        "Пошаговое удаление браузера Microsoft Edge (с сохранением WebView2 Runtime) и способы переустановки");
+    public string SidebarEdgeAutomationName => T(
+        "Microsoft Edge browser removal and recovery options",
+        "Удаление браузера Microsoft Edge и восстановление политики");
     public string SavePreset => T("Save Preset", "Сохр. пресет");
     public string LoadPreset => T("Load Preset", "Загр. пресет");
     public string SavePresetTip => T("Save current checkbox selection to a portable JSON preset", "Сохранить текущий выбор твиков в JSON-пресет");
@@ -163,6 +170,233 @@ public sealed class AppStrings : INotifyPropertyChanged
     public string PlanBadgeWillChange => T("Will Change", "Изменится");
     public string PlanBadgeNoOp => T("No-Op", "Без изм.");
     public string PlanBadgeIneligible => T("Ineligible", "Неприменимо");
+
+    // Microsoft Edge Guided Removal Dialog
+    public string EdgeWindowTitle => T("Microsoft Edge — Jettison", "Microsoft Edge — Jettison");
+    public string EdgeHeaderTitle => T("Microsoft Edge Browser", "Браузер Microsoft Edge");
+    public string EdgeHeaderSubtitle => T(
+        "Guided browser removal while keeping WebView2 Runtime intact",
+        "Пошаговое удаление браузера с сохранением WebView2 Runtime");
+    public string EdgeRefreshTip => T(
+        "Re-inspect Microsoft Edge browser and Windows regional policy state",
+        "Повторно проверить состояние браузера Microsoft Edge и региональной политики Windows");
+
+    // Edge Status Card
+    public string EdgeStatusBrowserLabel => T("Microsoft Edge browser:", "Браузер Microsoft Edge:");
+    public string EdgeStatusRegionLabel => T("Region / Mode:", "Регион / режим:");
+    public string EdgeStatusPolicyLabel => T("Windows policy:", "Политика Windows:");
+    public string EdgeStatusReasonLabel => T("Details:", "Подробности:");
+    public string EdgeWebView2RetainedNote => T(
+        "WebView2 Runtime and Microsoft Edge Update are never removed by Jettison.",
+        "WebView2 Runtime и Microsoft Edge Update не удаляются Jettison и остаются в системе.");
+    public string EdgeStateChecking => T("Inspecting…", "Проверка…");
+    public string EdgeStateInstalled => T("Installed", "Установлен");
+    public string EdgeStateNotInstalled => T("Not installed", "Не установлен");
+    public string EdgeStateUnknown => T("Unknown", "Неизвестно");
+    public string EdgePolicyStandard => T("Standard (no override pending)", "Стандартная (изменений нет)");
+    public string EdgePolicyActive => T("Temporary override active", "Временное исключение активно");
+    public string EdgePolicyPending => T("Recovery pending — restore recommended", "Требуется восстановление политики");
+    public string EdgePolicyUnknown => T("Unknown (inspection failed)", "Неизвестно (ошибка проверки)");
+    public string EdgeModeAlreadyRemoved => T("Browser is not installed", "Браузер не установлен");
+    public string EdgeModeDirectSettings => T("Direct uninstall via Windows Settings (no override required)", "Прямое удаление через Параметры Windows (обход не требуется)");
+    public string EdgeModeNeedsOverride => T("Requires temporary regional policy override (experimental)", "Требуется временное изменение региональной политики (экспериментально)");
+    public string EdgeModeOverrideUnavailable => T("Automatic override unavailable on this system", "Автоматическое изменение недоступно в этой системе");
+
+    // Edge Guidance Card
+    public string EdgeGuideHeader => T("How to uninstall Microsoft Edge safely", "Как безопасно удалить Microsoft Edge");
+    public string EdgeGuideStep1 => T(
+        "1. Open Windows Settings → Installed apps (ms-settings:appsfeatures).",
+        "1. Откройте Параметры Windows → Установленные приложения (ms-settings:appsfeatures).");
+    public string EdgeGuideStep2 => T(
+        "2. Locate \"Microsoft Edge\" and click Uninstall. Windows displays and owns the uninstall confirmation.",
+        "2. Найдите «Microsoft Edge» и нажмите «Удалить». Подтверждение удаления выполняет сама Windows.");
+    public string EdgeGuideStep3 => T(
+        "3. Uninstall ONLY \"Microsoft Edge\". Do NOT remove \"Microsoft Edge WebView2 Runtime\" or \"Microsoft Edge Update\".",
+        "3. Удаляйте ТОЛЬКО «Microsoft Edge». НЕ удаляйте «Microsoft Edge WebView2 Runtime» и «Microsoft Edge Update».");
+    public string EdgeGuideStep4Override => T(
+        "4. Keep this dialog open while uninstalling: Jettison watches for Edge removal and automatically restores Windows policy (also on Cancel/Close or after 10 minutes).",
+        "4. Не закрывайте это окно во время удаления: Jettison отследит удаление Edge и автоматически восстановит политику Windows (а также при отмене/закрытии или через 10 минут).");
+    public string EdgeGuideStep4Direct => T(
+        "4. After uninstalling in Windows Settings, click Refresh above to verify browser status.",
+        "4. После удаления в Параметрах Windows нажмите «Обновить» выше, чтобы проверить статус браузера.");
+
+    // Edge Experimental Warning & Consent Card
+    public string EdgeWarningTitle => T(
+        "Experimental temporary change to Windows policy",
+        "Экспериментальное временное изменение политики Windows");
+    public string EdgeWarningBullet1 => T(
+        "• Jettison temporarily adds your device region to the Edge uninstall rule and clears NoRemove. Microsoft does not support this change. Edge may still refuse removal.",
+        "• Jettison временно добавит регион устройства в правило удаления Edge и снимет флаг NoRemove. Microsoft не поддерживает этот способ. Edge может отказать в удалении.");
+    public string EdgeWarningBullet2 => T(
+        "• Reinstall is required to get the Microsoft Edge browser back — restoring Windows policy reverts system changes only, NOT the browser.",
+        "• Для возврата браузера Microsoft Edge потребуется переустановка — восстановление политики Windows откатывает только системные изменения, НЕ сам браузер.");
+    public string EdgeWarningBullet3 => T(
+        "• Impacts Windows Widgets, Progressive Web Apps (PWAs), and features that depend on the Edge browser (WebView2 Runtime remains intact).",
+        "• Влияет на Виджеты Windows, PWA-приложения и функции, зависящие от браузера Edge (WebView2 Runtime сохраняется).");
+    public string EdgeWarningBullet4 => T(
+        "• Keep Jettison open until removal finishes. If interrupted, reopen Jettison as administrator to restore the policy.",
+        "• Не закрывайте Jettison до завершения удаления. Если работа прервалась, откройте Jettison от имени администратора и восстановите политику.");
+    public string EdgeAdminRequiredNote => T(
+        "Administrator privileges are required for the experimental temporary policy change and policy restoration.",
+        "Для экспериментального временного изменения и восстановления политики требуются права администратора.");
+    public string EdgeConsentCheckText => T(
+        "I understand this makes an unsupported temporary change to protected Windows regional policy, impacts Widgets/PWAs, and requires reinstalling Microsoft Edge later.",
+        "Я согласен временно изменить политику Windows. Чтобы вернуть Edge, мне придётся установить его заново.");
+    public string EdgeConsentAutomationName => T(
+        "Consent to experimental temporary Windows regional policy change",
+        "Согласие на экспериментальное временное изменение региональной политики Windows");
+    public string EdgeIneligibleNote => T(
+        "This system is not eligible for the automatic temporary regional override. See the details above.",
+        "Эта система не подходит для автоматического временного регионального исключения. Подробности указаны выше.");
+
+    // Edge Pending Recovery Banner
+    public string EdgeRecoveryPendingTitle => T(
+        "Pending Windows policy restoration detected",
+        "Обнаружено незавершённое восстановление политики Windows");
+    public string EdgeRecoveryPendingBody => T(
+        "Temporary regional policy changes are still active. Click \"Restore Windows policy\" to revert system changes (this does NOT reinstall or modify the browser).",
+        "Временные изменения региональной политики всё ещё активны. Нажмите «Восстановить политику Windows», чтобы вернуть системные настройки (это НЕ переустанавливает и не изменяет браузер).");
+
+    // Edge Reinstall Card
+    public string EdgeReinstallTitle => T("Reinstall Microsoft Edge", "Переустановка Microsoft Edge");
+    public string EdgeReinstallSubtitle => T(
+        "Restoring Windows policy does not restore the browser. Use the official Microsoft Edge Enterprise MSI page or WinGet anytime:",
+        "Восстановление политики Windows не возвращает браузер. Используйте официальную страницу MSI или команду WinGet в любой момент:");
+    public string EdgeMsiLabel => T("Official Microsoft Edge MSI download:", "Официальная загрузка MSI Microsoft Edge:");
+    public string EdgeOpenDownloadLink => T("Open official download page", "Открыть официальную страницу загрузки");
+    public string EdgeCopyUrl => T("Copy URL", "Копировать URL");
+    public string EdgeWinGetLabel => T("WinGet install command:", "Команда установки WinGet:");
+    public string EdgeCopiedUrl => T("Copied official MSI URL to clipboard.", "Ссылка на официальный MSI скопирована в буфер обмена.");
+    public string EdgeCopiedWinGet => T("Copied WinGet command to clipboard.", "Команда WinGet скопирована в буфер обмена.");
+
+    // Edge Footer Buttons
+    public string EdgeBtnOpenSettings => T("Open Windows Settings", "Открыть Параметры Windows");
+    public string EdgeBtnPrepareAndOpen => T("Prepare & Open Settings", "Подготовить и открыть Параметры");
+    public string EdgeBtnWaitingUninstall => T("Waiting for uninstall…", "Ожидание удаления…");
+    public string EdgeBtnRestorePolicy => T("Restore Windows policy", "Восстановить политику Windows");
+    public string EdgeBtnCancelAndRestore => T("Cancel & Restore", "Отмена и возврат");
+    public string EdgeBtnClose => T("Close", "Закрыть");
+
+    // Edge Dynamic Messages
+    public string FormatEdgeInstalledWithVersion(string version) =>
+        string.IsNullOrWhiteSpace(version)
+            ? EdgeStateInstalled
+            : T($"Installed (v{version})", $"Установлен (v{version})");
+
+    public string FormatEdgeBrowserSummary(bool? installed, string? version) => installed switch
+    {
+        true => string.IsNullOrWhiteSpace(version)
+            ? T("Browser status: Microsoft Edge is still installed.", "Статус браузера: Microsoft Edge всё ещё установлен.")
+            : T($"Browser status: Microsoft Edge (v{version}) is still installed.", $"Статус браузера: Microsoft Edge (v{version}) всё ещё установлен."),
+        false => T("Browser status: Microsoft Edge is not installed (WebView2 Runtime preserved).", "Статус браузера: Microsoft Edge не установлен (WebView2 Runtime сохранён)."),
+        null => T("Browser status: Unknown (re-inspection failed).", "Статус браузера: неизвестно (ошибка повторной проверки).")
+    };
+
+    public string FormatEdgeInspectError(string error) => T(
+        $"Could not inspect Microsoft Edge state: {error}",
+        $"Не удалось проверить состояние Microsoft Edge: {error}");
+
+    public string FormatEdgePreparing() => T(
+        "Preparing temporary regional policy exception and clearing NoRemove flag…",
+        "Подготовка временного регионального исключения и снятие флага NoRemove…");
+
+    public string FormatEdgeRestoring() => T(
+        "Restoring Windows regional policy (browser is not affected)…",
+        "Восстановление региональной политики Windows (браузер не затрагивается)…");
+
+    public string FormatEdgeMonitoring(TimeSpan remaining, string? pollError)
+    {
+        var clamped = remaining < TimeSpan.Zero ? TimeSpan.Zero : remaining;
+        var mmss = $"{(int)clamped.TotalMinutes:D2}:{clamped.Seconds:D2}";
+        var baseText = T(
+            $"Keep Jettison open. Uninstall ONLY \"Microsoft Edge\" in Windows Settings (keep WebView2 Runtime & Edge Update). Auto-restore active — {mmss} remaining.",
+            $"Не закрывайте Jettison. Удалите ТОЛЬКО «Microsoft Edge» в Параметрах Windows (не трогайте WebView2 Runtime и Edge Update). Автовозврат активен — осталось {mmss}.");
+        if (string.IsNullOrWhiteSpace(pollError)) return baseText;
+        return baseText + " " + T($"(Last check error: {pollError})", $"(Ошибка последней проверки: {pollError})");
+    }
+
+    public string FormatEdgePlainSettingsOpened() => T(
+        "Opened Windows Settings → Installed apps. Uninstall ONLY \"Microsoft Edge\" (keep WebView2 Runtime and Edge Update), then click Refresh to verify browser status.",
+        "Открыты Параметры Windows → Установленные приложения. Удалите ТОЛЬКО «Microsoft Edge» (оставьте WebView2 Runtime и Edge Update), затем нажмите «Обновить» для проверки статуса браузера.");
+
+    public string FormatEdgeSettingsLaunchError(string error) => T(
+        $"Could not open Windows Settings (ms-settings:appsfeatures): {error}",
+        $"Не удалось открыть Параметры Windows (ms-settings:appsfeatures): {error}");
+
+    public string FormatEdgeLinkLaunchError(string error) => T(
+        $"Could not open browser for download URL ({error}). Copy the plain URL below instead.",
+        $"Не удалось открыть ссылку в браузере ({error}). Скопируйте URL вручную ниже.");
+
+    public string FormatEdgeClipboardError(string error) => T(
+        $"Could not copy to clipboard: {error}",
+        $"Не удалось скопировать в буфер обмена: {error}");
+
+    public string FormatEdgePrepareFailed(string prepareError, bool restoreSucceeded, string? restoreError, bool? installed, string? version)
+    {
+        var policyPart = restoreSucceeded
+            ? T("Automatic Windows policy restore succeeded.", "Автоматическое восстановление политики Windows выполнено.")
+            : T($"Automatic Windows policy restore ALSO failed: {restoreError}", $"Автоматическое восстановление политики Windows ТАКЖЕ завершилось ошибкой: {restoreError}");
+        return T(
+            $"Preparation failed: {prepareError}. {policyPart} {FormatEdgeBrowserSummary(installed, version)}",
+            $"Ошибка подготовки: {prepareError}. {policyPart} {FormatEdgeBrowserSummary(installed, version)}");
+    }
+
+    public string FormatEdgeLaunchFailedAfterPrepare(string launchError, bool restoreSucceeded, string? restoreError, bool? installed, string? version)
+    {
+        var policyPart = restoreSucceeded
+            ? T("Temporary Windows policy changes were automatically restored.", "Временные изменения политики Windows автоматически отменены.")
+            : T($"Automatic Windows policy restore failed: {restoreError}. Use \"Restore Windows policy\".", $"Автоматическое восстановление политики Windows не удалось: {restoreError}. Нажмите «Восстановить политику Windows».");
+        return T(
+            $"Failed to launch Windows Settings: {launchError}. {policyPart} {FormatEdgeBrowserSummary(installed, version)}",
+            $"Не удалось открыть Параметры Windows: {launchError}. {policyPart} {FormatEdgeBrowserSummary(installed, version)}");
+    }
+
+    public string FormatEdgeRestoreOutcome(string triggerKey, bool restoreSucceeded, string? restoreError, bool? recoveryStillPending, bool? installed, string? version)
+    {
+        string triggerPrefix = triggerKey switch
+        {
+            "removed" => T("Microsoft Edge disappearance detected.", "Обнаружено удаление Microsoft Edge."),
+            "timeout" => T("10-minute monitoring window timed out.", "Истекло 10-минутное ожидание удаления."),
+            "cancel" => T("Operation cancelled.", "Операция отменена."),
+            _ => T("Policy restore requested.", "Запрошено восстановление политики.")
+        };
+
+        string policyPart;
+        if (!restoreSucceeded)
+        {
+            policyPart = T(
+                $"Windows policy restore failed: {restoreError}.",
+                $"Ошибка восстановления политики Windows: {restoreError}.");
+        }
+        else if (recoveryStillPending == true)
+        {
+            policyPart = T(
+                "Restore ran, but Windows policy recovery is still reported as pending.",
+                "Восстановление выполнено, но система всё ещё сообщает о незавершённом восстановлении политики.");
+        }
+        else if (recoveryStillPending == false)
+        {
+            policyPart = T(
+                "Windows regional policy were restored (this does not reinstall the browser).",
+                "Региональная политика Windows восстановлена (браузер при этом не переустанавливается).");
+        }
+        else
+        {
+            policyPart = T(
+                "Restore completed, but post-restore inspection could not verify policy state.",
+                "Восстановление выполнено, но не удалось повторно проверить состояние политики.");
+        }
+
+        return $"{triggerPrefix} {policyPart} {FormatEdgeBrowserSummary(installed, version)}";
+    }
+
+    public string FormatEdgeCloseRestoreFailedPrompt(string error) => T(
+        $"Automatic restoration of Windows regional policy failed or remains pending:\n\n{error}\n\nClose this window anyway? (Temporary policy changes will remain pending until restored.)",
+        $"Автоматическое восстановление региональной политики Windows завершилось с ошибкой или не завершено:\n\n{error}\n\nВсё равно закрыть это окно? (Временные изменения политики останутся активными до восстановления.)");
+
+    public string FormatEdgeRelaunchError(string error) => T(
+        $"Could not relaunch as Administrator: {error}",
+        $"Не удалось перезапустить от имени администратора: {error}");
 
     // Dynamic Helpers
     public string FormatTheme(int modeIndex) => modeIndex switch

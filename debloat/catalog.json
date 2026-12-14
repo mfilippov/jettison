@@ -1311,7 +1311,7 @@
     },
     {
       "id": "edge.disable-telemetry-and-update-checks",
-      "title": "Disable Edge diagnostic/personalization telemetry, Collections, Insider promo & switch edgeupdate to Manual",
+      "title": "Disable Edge diagnostic/personalization telemetry, Collections & Insider promo (keeps shared WebView2 updater enabled)",
       "category": "edge",
       "kind": "registry",
       "risk": "low",
@@ -1320,9 +1320,9 @@
       "supportedEditions": ["All"],
       "architectures": ["Arm64", "X64"],
       "minBuild": 22000,
-      "rebootRequirement": "RebootRecommended",
+      "rebootRequirement": "None (restart Edge to apply)",
       "rollbackMethod": "RestoreRegistrySnapshot",
-      "rollbackNotes": "Restores all Edge/EdgeUpdate policy values and edgeupdate service Start type (Auto=2) with conflict detection; does not uninstall Edge or WebView2.",
+      "rollbackNotes": "Restores all Edge telemetry policy values (or deletes created values/empty keys) with conflict detection; keeps Edge, WebView2, and the shared Microsoft Edge Update / WebView2 updater enabled.",
       "source": {
         "repo": "ChrisTitusTech/winutil",
         "commit": "70c23c80641d7370532af2f619b2842658600842",
@@ -1385,20 +1385,6 @@
           "valueName": "DefaultBrowserSettingEnabled",
           "valueKind": "DWord",
           "desiredValue": 0
-        },
-        {
-          "hive": "HKLM",
-          "subKey": "SOFTWARE\\Policies\\Microsoft\\EdgeUpdate",
-          "valueName": "AutoUpdateCheckPeriodMinutes",
-          "valueKind": "DWord",
-          "desiredValue": 0
-        },
-        {
-          "hive": "HKLM",
-          "subKey": "SYSTEM\\CurrentControlSet\\Services\\edgeupdate",
-          "valueName": "Start",
-          "valueKind": "DWord",
-          "desiredValue": 3
         }
       ]
     },
@@ -1456,30 +1442,6 @@
       "taskOperations": [
         { "taskPath": "\\Microsoft\\Windows\\Maps\\", "taskName": "MapsToastTask", "desiredState": "Disabled" },
         { "taskPath": "\\Microsoft\\Windows\\Maps\\", "taskName": "MapsUpdateTask", "desiredState": "Disabled" }
-      ]
-    },
-    {
-      "id": "tasks.disable-edge-update-tasks",
-      "title": "Disable Microsoft Edge Update background scheduled tasks (stops MicrosoftEdgeUpdate.exe)",
-      "category": "tasks",
-      "kind": "scheduled-task",
-      "risk": "low",
-      "scope": "Machine",
-      "requiresElevation": true,
-      "supportedEditions": ["All"],
-      "architectures": ["Arm64", "X64"],
-      "minBuild": 22000,
-      "rebootRequirement": "None",
-      "rollbackMethod": "RestoreScheduledTaskSnapshot",
-      "rollbackNotes": "Re-enables all matched MicrosoftEdgeUpdateTaskMachine* scheduled tasks with conflict detection; Edge can still update manually via About Edge.",
-      "source": {
-        "repo": "ChrisTitusTech/winutil",
-        "commit": "70c23c80641d7370532af2f619b2842658600842",
-        "path": "config/tweaks.json",
-        "license": "MIT"
-      },
-      "taskOperations": [
-        { "taskPath": "\\", "taskName": "MicrosoftEdgeUpdateTaskMachine*", "desiredState": "Disabled" }
       ]
     },
     {

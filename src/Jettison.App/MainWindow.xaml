@@ -101,6 +101,22 @@
                     <!-- Bottom Quick Controls + Presets + Theme & Language -->
                     <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
                         <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,0,0,10" />
+                        <Button x:Name="EdgeToolsButton" Margin="0,0,0,6" Padding="8,5"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                IsEnabled="{Binding IsIdle}" Click="EdgeToolsButton_Click"
+                                ToolTip="{Binding Loc.SidebarEdgeTip}"
+                                AutomationProperties.Name="{Binding Loc.SidebarEdgeAutomationName}">
+                            <DockPanel LastChildFill="True">
+                                <TextBlock DockPanel.Dock="Right" Text="&#xE76C;" FontFamily="{StaticResource FluentIconFont}"
+                                           FontSize="10" Opacity="0.6" VerticalAlignment="Center" Margin="6,0,0,0" />
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE774;" FontFamily="{StaticResource FluentIconFont}"
+                                               FontSize="12" VerticalAlignment="Center" Margin="0,0,7,0" />
+                                    <TextBlock Text="{Binding Loc.SidebarEdgeButton}" FontSize="11.5"
+                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </DockPanel>
+                        </Button>
                         <UniformGrid Columns="2" Margin="0,0,0,6">
                             <Button Content="{Binding Loc.SavePreset}" ToolTip="{Binding Loc.SavePresetTip}"
                                     Margin="0,0,3,0" Padding="5,5" FontSize="11"

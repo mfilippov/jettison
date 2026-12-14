@@ -25,6 +25,8 @@ public partial class MainWindow : Window
         SourceInitialized += (_, _) => WindowBackdropHelper.SyncTitleBarTheme(this, _vm.CurrentForcedDarkMode);
         Loaded += async (_, _) =>
         {
+            if (string.IsNullOrWhiteSpace(_screenshotOutPath) && Jettison.Core.EdgeRemoval.RecoveryPending)
+                new EdgeWindow { Owner = this }.ShowDialog();
             await _vm.RefreshAllAsync();
             if (!string.IsNullOrWhiteSpace(_screenshotOutPath))
             {
@@ -143,6 +145,19 @@ public partial class MainWindow : Window
     private void SelectAllButton_Click(object sender, RoutedEventArgs e) => _vm.SelectAll(true);
     private void ClearAllButton_Click(object sender, RoutedEventArgs e) => _vm.SelectAll(false);
     private void ToggleLanguageButton_Click(object sender, RoutedEventArgs e) => _vm.ToggleLanguage();
+
+    private void EdgeToolsButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var dlg = new EdgeWindow { Owner = this };
+            dlg.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Jettison", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
 
     private void SavePresetButton_Click(object sender, RoutedEventArgs e)
     {

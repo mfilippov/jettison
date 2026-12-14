@@ -332,6 +332,8 @@ public static class CliRunner
             Launch with no arguments to open the WPF Fluent GUI, or pass CLI flags:
               --version | -v | --help | -h
               --list-profiles | --list-items | --list-runs | --list-startup
+              --edge [--ui-lang en|ru]     Open the interactive Edge browser assistant
+              --edge-recover               Restore pending Edge policy changes (admin)
               --disable-startup <name> | --enable-startup <name>
               --scan [--profile <id>] [--preset <file.json>] [--category <cat>] [--item <id>] [--json-out <file>]
               --plan [--profile <id>] [--preset <file.json>] [--category <cat>] [--item <id>] [--json-out <file>]

@@ -13,7 +13,7 @@ public sealed class CatalogTests
         var notices = CatalogLoader.LoadThirdPartyNotices();
 
         Assert.Equal(1, cat.SchemaVersion);
-        Assert.Equal(132, cat.Items.Count);
+        Assert.Equal(131, cat.Items.Count);
         Assert.Equal(16, profs.Profiles.Count);
         Assert.Contains("Win11Debloat", notices);
         Assert.Contains("Sophia Script", notices);
@@ -128,7 +128,7 @@ public sealed class CatalogTests
     [InlineData("ui-safe", 12)]
     [InlineData("privacy-safe", 15)]
     [InlineData("edge-clean", 5)]
-    [InlineData("tasks-clean", 8)]
+    [InlineData("tasks-clean", 7)]
     [InlineData("features-clean", 8)]
     [InlineData("capabilities-clean", 9)]
     [InlineData("hardening", 15)]
@@ -137,9 +137,9 @@ public sealed class CatalogTests
     [InlineData("apps-optional", 11)]
     [InlineData("no-xbox", 6)]
     [InlineData("no-media-apps", 5)]
-    [InlineData("recommended", 49)]
-    [InlineData("lean", 76)]
-    [InlineData("all", 132)]
+    [InlineData("recommended", 48)]
+    [InlineData("lean", 75)]
+    [InlineData("all", 131)]
     public void Profiles_ResolveToExpectedItemCounts(string profileId, int expectedCount)
     {
         var engine = new DebloatEngine();
@@ -1246,6 +1246,72 @@ public sealed class CatalogTests
             .ToArray();
 
         Assert.Equal(new[] { "all", "hardening" }, matchingProfiles);
+    }
+
+    [Fact]
+    public void Catalog_PreservesSharedEdgeWebView2UpdaterAndKeepsEdgeTelemetryPolicies()
+    {
+        var engine = new DebloatEngine();
+        var items = engine.Catalog.Items;
+
+        Assert.DoesNotContain(items, i => i.Id.Equals("tasks.disable-edge-update-tasks", StringComparison.OrdinalIgnoreCase));
+
+        var allTaskOps = items.Where(i => i.TaskOperations is not null).SelectMany(i => i.TaskOperations!).ToList();
+        Assert.DoesNotContain(allTaskOps, t =>
+            t.TaskName.Contains("MicrosoftEdgeUpdateTaskMachine", StringComparison.OrdinalIgnoreCase) ||
+            t.TaskName.Contains("EdgeUpdate", StringComparison.OrdinalIgnoreCase));
+
+        var sharedUpdaterTaskProbe = ScheduledTaskEngine.EvaluateOperations(allTaskOps, [
+            new ScheduledTaskLiveInfo { TaskPath = @"\", TaskName = "MicrosoftEdgeUpdateTaskMachineCore{1234}", State = "Ready" },
+            new ScheduledTaskLiveInfo { TaskPath = @"\", TaskName = "MicrosoftEdgeUpdateTaskMachineUA{5678}", State = "Ready" },
+            new ScheduledTaskLiveInfo { TaskPath = @"\", TaskName = "MicrosoftEdgeUpdateTaskMachineCore", State = "Ready" },
+            new ScheduledTaskLiveInfo { TaskPath = @"\", TaskName = "MicrosoftEdgeUpdateTaskMachineUA", State = "Ready" }
+        ]);
+        Assert.DoesNotContain(sharedUpdaterTaskProbe, r => r.Exists);
+
+        var allRegOps = items.Where(i => i.Operations is not null).SelectMany(i => i.Operations!).ToList();
+        Assert.DoesNotContain(allRegOps, op =>
+            op.SubKey.Equals(@"SYSTEM\CurrentControlSet\Services\edgeupdate", StringComparison.OrdinalIgnoreCase) ||
+            op.SubKey.Equals(@"SYSTEM\CurrentControlSet\Services\edgeupdatem", StringComparison.OrdinalIgnoreCase) ||
+            op.SubKey.StartsWith(@"SYSTEM\CurrentControlSet\Services\edgeupdate\", StringComparison.OrdinalIgnoreCase) ||
+            op.SubKey.StartsWith(@"SYSTEM\CurrentControlSet\Services\edgeupdatem\", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(allRegOps, op =>
+            op.ValueName.Equals("AutoUpdateCheckPeriodMinutes", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(allRegOps, op =>
+            op.SubKey.Equals(@"SOFTWARE\Policies\Microsoft\EdgeUpdate", StringComparison.OrdinalIgnoreCase) &&
+            (op.ValueName.Equals("UpdateDefault", StringComparison.OrdinalIgnoreCase) ||
+             op.ValueName.Equals("DisableAutoUpdateChecksCheckboxValue", StringComparison.OrdinalIgnoreCase) ||
+             op.ValueName.StartsWith("Update{", StringComparison.OrdinalIgnoreCase)));
+
+        var edgeTelemetry = Assert.Single(items, i => i.Id.Equals("edge.disable-telemetry-and-update-checks", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("edge", edgeTelemetry.Category);
+        Assert.Equal("registry", edgeTelemetry.Kind);
+        Assert.Equal("RestoreRegistrySnapshot", edgeTelemetry.RollbackMethod);
+        Assert.DoesNotContain("edgeupdate", edgeTelemetry.Title, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("WebView2", edgeTelemetry.Title, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("WebView2", edgeTelemetry.RollbackNotes, StringComparison.OrdinalIgnoreCase);
+
+        Assert.NotNull(edgeTelemetry.Operations);
+        Assert.Equal(
+            new[]
+            {
+                "AlternateErrorPagesEnabled",
+                "DefaultBrowserSettingEnabled",
+                "DiagnosticData",
+                "EdgeAssetDeliveryServiceEnabled",
+                "EdgeCollectionsEnabled",
+                "MicrosoftEdgeInsiderPromotionEnabled",
+                "PersonalizationReportingEnabled",
+                "TabServicesEnabled"
+            },
+            edgeTelemetry.Operations!.Select(o => o.ValueName).OrderBy(v => v, StringComparer.Ordinal).ToArray());
+        Assert.All(edgeTelemetry.Operations!, op =>
+        {
+            Assert.Equal("HKLM", op.Hive);
+            Assert.Equal(@"SOFTWARE\Policies\Microsoft\Edge", op.SubKey);
+            Assert.Equal("DWord", op.ValueKind);
+            Assert.Equal(0, op.DesiredValue.GetInt32());
+        });
     }
 
     [Fact]
