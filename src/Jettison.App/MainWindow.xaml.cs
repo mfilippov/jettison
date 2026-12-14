@@ -340,7 +340,9 @@ public partial class MainWindow : Window
                 var failedItems = apply.Items.Where(i => i.Status == "Failed").ToList();
                 var summary = $"Apply {(failedItems.Count > 0 ? "completed with errors" : "complete")} (RunId: {apply.RunId}).\nApplied: {applied}\nAlready compliant: {already}";
                 if (skipped > 0)
-                    summary += $"\nSkipped: {skipped}";
+                    summary += $"\nSkipped: {skipped}\n" + string.Join("\n", apply.Items
+                        .Where(i => i.Status is "SkippedIneligible" or "SkippedMdmManaged")
+                        .Select(i => $"  • {i.Id}: {i.Reason}"));
                 if (failedItems.Count > 0)
                     summary += $"\nFailed: {failedItems.Count}\n" + string.Join("\n", failedItems.Select(f => $"  • {f.Id}: {f.Reason}"));
                 summary += $"\nSnapshot: {apply.SnapshotPath}";

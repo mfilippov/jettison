@@ -359,7 +359,7 @@ public sealed class StartupAppVm : ObservableObject
 
 public sealed class MainViewModel : ObservableObject
 {
-    private readonly DebloatEngine _engine = new();
+    private readonly DebloatEngine _engine = new() { IncludeSystemTasks = true };
     private List<CatalogItemVm> _allItems = [];
     private List<StartupAppVm> _allStartupApps = [];
     private ScanReport? _lastScanReport;

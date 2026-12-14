@@ -41,11 +41,17 @@ public partial class PlanDialog : Window
             ? "Полный снимок состояния до изменений будет сохранён в C:\\ProgramData\\Jettison\\runs\\<RunId>\\snapshot.json. Реестр, задачи и компоненты DISM поддерживают безопасный откат; удалённые приложения и Appx можно вернуть через Store / WinGet."
             : "A full pre-apply snapshot will be saved under C:\\ProgramData\\Jettison\\runs\\<RunId>\\snapshot.json. Registry, scheduled-task, and optional-feature tweaks support conflict-aware rollback; removed apps and Appx packages can be reinstalled via Microsoft Store / WinGet.";
 
+        if (plan.Items.Any(p => p.WillChange && p.Scope == "LocalSystem"))
+            SummaryText.Text += loc.IsRussian
+                ? "\nЗащищённые задания будут изменены через временное задание LocalSystem. Остальные изменения выполняются от вашего имени."
+                : "\nProtected tasks will be changed through a temporary LocalSystem task. Other changes run under your account.";
+
         var rows = plan.Items.Select(p => new PlanDialogRow
         {
             Header = $"[{p.Category.ToUpperInvariant()}] {p.Title} ({p.Id})",
             Meta = $"Scope: {p.Scope}  |  Reboot: {p.RebootRequirement}  |  Rollback: {p.RollbackMethod}",
-            TargetsText = string.Join(Environment.NewLine, p.Targets.Select(t => $"  • [{t.ObjectType}] {t.Target}  =>  {t.Action}")),
+            TargetsText = string.Join(Environment.NewLine, p.EligibilityNotes.Concat(
+                p.Targets.Select(t => $"  • [{t.ObjectType}] {t.Target}  =>  {t.Action}"))),
             BadgeText = !p.Eligible ? loc.PlanBadgeIneligible : p.WillChange ? loc.PlanBadgeWillChange : loc.PlanBadgeNoOp,
             BadgeBrush = !p.Eligible
                 ? new SolidColorBrush(Color.FromRgb(110, 110, 110))

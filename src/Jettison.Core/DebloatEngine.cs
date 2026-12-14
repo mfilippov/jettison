@@ -15,6 +15,7 @@ public sealed class DebloatEngine
     public CatalogDocument Catalog { get; }
     public ProfilesDocument Profiles { get; }
     public string StateDir { get; }
+    public bool IncludeSystemTasks { get; init; }
 
     public DebloatEngine(string? stateDir = null, string? catalogPath = null, string? profilesPath = null)
     {
@@ -323,7 +324,7 @@ public sealed class DebloatEngine
             var item = items[idx];
             progress?.Invoke(item.Title, idx + 1, items.Count);
 
-            var (eligible, reasons) = CheckEligibility(item, os);
+            var (eligible, reasons) = CheckEligibility(item, os, IncludeSystemTasks);
             if (!eligible)
             {
                 itemRecords.Add(new AppliedItemRecord
@@ -493,9 +494,16 @@ public sealed class DebloatEngine
                     }
                 }
 
+                string? taskError = null;
                 if (toChange.Count > 0)
                 {
-                    ScheduledTaskEngine.SetTaskStatesBatch(toChange);
+                    if (item.Scope == "LocalSystem" && !os.IsLocalSystem)
+                    {
+                        // Keep the original states in the snapshot even on partial failure.
+                        try { ProtectedTaskBatch.Apply(item.Id, toChange); }
+                        catch (Exception e) { taskError = e.Message; }
+                    }
+                    else ScheduledTaskEngine.SetTaskStatesBatch(toChange);
                 }
 
                 itemRecords.Add(new AppliedItemRecord
@@ -505,7 +513,8 @@ public sealed class DebloatEngine
                     Category = item.Category,
                     Kind = "scheduled-task",
                     Scope = item.Scope,
-                    Status = itemChanged ? "Applied" : "AlreadyCompliant",
+                    Status = taskError != null ? "Failed" : itemChanged ? "Applied" : "AlreadyCompliant",
+                    Reason = taskError,
                     Changed = itemChanged,
                     TaskOperations = taskRecords
                 });
@@ -832,6 +841,9 @@ public sealed class DebloatEngine
             selected = selected.Where(i => catSet.Contains(i.Category));
         }
         var snapItems = selected.ToList();
+        if (!dryRun && !os.IsLocalSystem && !IncludeSystemTasks &&
+            snapItems.Any(r => r.Kind == "scheduled-task" && r.Scope == "LocalSystem" && r.Changed))
+            throw new InvalidOperationException("This snapshot includes protected tasks. Run rollback as LocalSystem or use --include-system as Administrator.");
 
         if (!dryRun && snapItems.Any(r =>
                 (r.Kind == "registry" && (r.Operations?.Any(o => o.Changed && o.Hive.Equals("HKLM", StringComparison.OrdinalIgnoreCase)) ?? false)) ||
@@ -1078,7 +1090,10 @@ public sealed class DebloatEngine
 
                 if (!dryRun && batchRestore.Count > 0)
                 {
-                    ScheduledTaskEngine.SetTaskStatesBatch(batchRestore);
+                    if (rec.Scope == "LocalSystem" && !os.IsLocalSystem)
+                        ProtectedTaskBatch.Apply(rec.Id, batchRestore);
+                    else
+                        ScheduledTaskEngine.SetTaskStatesBatch(batchRestore);
                 }
 
                 string itemStatus = itemHasConflict
@@ -1475,7 +1490,7 @@ public sealed class DebloatEngine
         return (WindowsCapabilityEngine.QueryAll(), false);
     }
 
-    public static (bool Eligible, List<string> Reasons) CheckEligibility(CatalogItem item, OsInfo os)
+    public static (bool Eligible, List<string> Reasons) CheckEligibility(CatalogItem item, OsInfo os, bool includeSystemTasks = false)
     {
         var reasons = new List<string>();
         if (os.Build < item.MinBuild)
@@ -1486,12 +1501,13 @@ public sealed class DebloatEngine
             !item.SupportedEditions.Contains("All", StringComparer.OrdinalIgnoreCase) &&
             !item.SupportedEditions.Contains(os.EditionId, StringComparer.OrdinalIgnoreCase))
             reasons.Add($"Edition {os.EditionId} not in [{string.Join(", ", item.SupportedEditions)}]");
-        if (string.Equals(item.Scope, "LocalSystem", StringComparison.OrdinalIgnoreCase) && !os.IsLocalSystem)
+        if (string.Equals(item.Scope, "LocalSystem", StringComparison.OrdinalIgnoreCase) && !os.IsLocalSystem &&
+            !(includeSystemTasks && os.IsElevated && ProtectedTaskBatch.Supports(item)))
             reasons.Add("Requires LocalSystem (NT AUTHORITY\\SYSTEM) context; protected tasks cannot be modified from a normal Administrator session");
         return (reasons.Count == 0, reasons);
     }
 
-    private static ItemScanResult ScanItem(
+    private ItemScanResult ScanItem(
         CatalogItem item,
         OsInfo os,
         IReadOnlyDictionary<string, AppxItemState> appxStates,
@@ -1502,7 +1518,7 @@ public sealed class DebloatEngine
         bool capsUnavailable,
         Func<OneDriveState>? oneDriveScanOverride = null)
     {
-        var (eligible, reasons) = CheckEligibility(item, os);
+        var (eligible, reasons) = CheckEligibility(item, os, IncludeSystemTasks);
 
         if (item.Kind == "registry")
         {

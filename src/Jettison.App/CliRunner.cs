@@ -36,6 +36,7 @@ public static class CliRunner
             bool force = false;
             bool dryRun = false;
             bool restartExplorer = false;
+            bool includeSystem = false;
 
             for (int i = 0; i < args.Length; i++)
             {
@@ -69,6 +70,7 @@ public static class CliRunner
                     case "--force": force = true; break;
                     case "--dry-run": dryRun = true; break;
                     case "--restart-explorer": restartExplorer = true; break;
+                    case "--include-system": includeSystem = true; break;
                     case "--profile": profile = NextArg(args, ref i, a); break;
                     case "--preset": presetPath = NextArg(args, ref i, a); break;
                     case "--export-preset": action = "export-preset"; exportPresetPath = NextArg(args, ref i, a); break;
@@ -90,7 +92,9 @@ public static class CliRunner
                 return 1;
             }
 
-            var engine = new DebloatEngine(stateDir: stateDir);
+            if (includeSystem && action is not ("scan" or "plan" or "apply" or "rollback"))
+                throw new ArgumentException("--include-system requires --scan, --plan, --apply or --rollback.");
+            var engine = new DebloatEngine(stateDir: stateDir) { IncludeSystemTasks = includeSystem };
             if (!string.IsNullOrWhiteSpace(presetPath))
             {
                 var (presetDoc, validIds, unknownIds) = engine.LoadPreset(presetPath);
@@ -189,6 +193,8 @@ public static class CliRunner
                     {
                         var tag = !r.Eligible ? "INELIGIBLE" : r.Compliant ? "COMPLIANT" : "PENDING";
                         Console.WriteLine($"[{tag,-9}] [{r.Category,-7}] {r.Id} ({r.Kind}, scope={r.Scope})");
+                        foreach (var note in r.EligibilityNotes)
+                            Console.WriteLine($"    {note}");
                         if (r.Operations is not null)
                         {
                             foreach (var o in r.Operations)
@@ -245,6 +251,8 @@ public static class CliRunner
                     {
                         Console.WriteLine($"- [{p.Category,-7}] {p.Id}: {p.Title}");
                         Console.WriteLine($"    Scope: {p.Scope} | Eligible: {p.Eligible} | WillChange: {p.WillChange} | Reboot: {p.RebootRequirement} | Rollback: {p.RollbackMethod}");
+                        foreach (var note in p.EligibilityNotes)
+                            Console.WriteLine($"    {note}");
                         foreach (var t in p.Targets)
                             Console.WriteLine($"    Target [{t.ObjectType}] {t.Target} => {t.Action}");
                     }
@@ -259,6 +267,8 @@ public static class CliRunner
                     foreach (var r in report.Items)
                     {
                         Console.WriteLine($"  [{r.Category,-7}] {r.Id,-42} => {r.Status}");
+                        if (r.Status == "SkippedIneligible")
+                            Console.WriteLine($"    Skipped: {r.Reason}");
                         if (r.OneDriveRecord is { } odRec && (odRec.ResidueRemovedFileCount > 0 || odRec.ResidueFailedCount > 0))
                             Console.WriteLine($"    OneDrive residue: removed {odRec.ResidueRemovedFileCount} file(s) ({odRec.ResidueRemovedBytes}B), preserved={odRec.ResiduePreservedFileCount}, failed={odRec.ResidueFailedCount}");
                         if (r.Status == "Failed" && !string.IsNullOrWhiteSpace(r.Reason))
@@ -267,6 +277,12 @@ public static class CliRunner
                     if (report.HasFailures)
                     {
                         Console.Error.WriteLine($"ERROR: Apply completed with {report.FailedCount} failed item(s). Snapshot: {report.SnapshotPath}");
+                        return 1;
+                    }
+                    if (report.Items.Any(r => r.Status == "SkippedIneligible" &&
+                        includeSystem))
+                    {
+                        Console.Error.WriteLine("Some selected items could not be applied. Review skipped items above.");
                         return 1;
                     }
                     return 0;
@@ -340,7 +356,8 @@ public static class CliRunner
               --apply [--profile <id>] [--preset <file.json>] [--run-id <id>] [--restart-explorer] [--json-out <file>]
               --export-preset <file.json> [--profile <id>] [--category <cat>] [--item <id>]
               --rollback [--run-id <id>] [--dry-run] [--force] [--restart-explorer] [--json-out <file>]
-            Exit codes: 0 = OK, 1 = Error, 2 = Rollback conflicts detected (re-run with --force to override).
+              --include-system   Include the two protected task groups as Administrator for scan, plan, apply or rollback.
+            Exit codes: 0 = OK, 1 = Error or incomplete explicit apply, 2 = Rollback conflicts detected (re-run with --force to override).
             """);
     }
 }

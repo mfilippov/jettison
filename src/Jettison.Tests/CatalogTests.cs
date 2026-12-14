@@ -1103,6 +1103,9 @@ public sealed class CatalogTests
             var reason = Assert.Single(adminReasons);
             Assert.Contains("LocalSystem", reason, StringComparison.OrdinalIgnoreCase);
 
+            Assert.True(DebloatEngine.CheckEligibility(byId[itemId], adminOs, includeSystemTasks: true).Eligible);
+            var standardUser = new OsInfo { Build = 26300, Architecture = "Arm64", EditionId = "Professional" };
+            Assert.False(DebloatEngine.CheckEligibility(byId[itemId], standardUser, includeSystemTasks: true).Eligible);
             var (sysEligible, sysReasons) = DebloatEngine.CheckEligibility(byId[itemId], systemOs);
             Assert.True(sysEligible);
             Assert.Empty(sysReasons);
