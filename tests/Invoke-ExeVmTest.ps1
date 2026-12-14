@@ -9,8 +9,10 @@
 # Opt-in -CheckAllStartup (requires -Profile all):
 #   Runs a standalone disposable-guest verification flow via the VM helper (skipping the incompatible
 #   full-profile rollback phases) that enables guest-only Process Creation (4688) Success auditing
-#   before reboot, verifies post-reboot Event 4688 positive control (explorer.exe) and zero forbidden
-#   OneDrive/Xbox launches without exporting raw command lines, and verifies XblGameSaveTask is disabled or absent.
+#   before reboot, exports sorted leaf-only ImageCounts and separate SearchHost.exe / SearchIndexer.exe
+#   launch counts in 03-startup-audit.json (without paths, command lines or raw event messages),
+#   verifies post-reboot Event 4688 positive control (explorer.exe), ImageCounts consistency, zero
+#   forbidden OneDrive/Xbox launches, and that XblGameSaveTask is disabled or absent.
 param(
     [string]$Profile = 'recommended',
     [string]$RunName = 'exe-e2e',
@@ -323,10 +325,16 @@ if ($incSetting -notmatch 'Success') { throw "Unexpected Process Creation audit 
     $stReb   = Download-GuestJson 'C:\Windows\Temp\exe-test\03-state.json' '03-state.json'
     $scanReb = Download-GuestJson 'C:\Windows\Temp\exe-test\03-scan.json'  '03-scan.json'
 
+    # Preserve the launch report even when a service reverted during boot.
+    Test-StartupAudit -scanReb $scanReb
+
     $nonCompliantIds = @($scanReb.Items | Where-Object { -not $_.Compliant } | ForEach-Object { $_.Id })
     Assert-Check "Post-reboot ALL $totalItems items remain Compliant" ($scanReb.CompliantItems -eq $totalItems) ("Compliant=$($scanReb.CompliantItems)/$totalItems" + $(if ($nonCompliantIds.Count -gt 0) { ' NonCompliant=' + ($nonCompliantIds -join ',') } else { '' }))
     Assert-Check 'Post-reboot SecureBoot & TPM intact' ($stReb.SecureBootEnabled -and $stReb.TpmReady)
 
+}
+
+function Test-StartupAudit($scanReb) {
     # Query Event 4688 since LastBootUpTime inside the disposable guest only.
     # Extract ONLY leaf executable image names from NewProcessName (never read or export CommandLine or raw event Message).
     $rStartupAudit = Invoke-GuestPs @'
@@ -367,9 +375,13 @@ foreach ($ev in $events) {
     $imageCounts[$key].Count++
 }
 
-$explorerCount = if ($imageCounts.ContainsKey('explorer.exe')) { [int]$imageCounts['explorer.exe'].Count } else { 0 }
+$sortedImageCounts = @($imageCounts.Values | Sort-Object ImageName)
+
+$explorerCount      = if ($imageCounts.ContainsKey('explorer.exe')) { [int]$imageCounts['explorer.exe'].Count } else { 0 }
+$searchHostCount    = if ($imageCounts.ContainsKey('searchhost.exe')) { [int]$imageCounts['searchhost.exe'].Count } else { 0 }
+$searchIndexerCount = if ($imageCounts.ContainsKey('searchindexer.exe')) { [int]$imageCounts['searchindexer.exe'].Count } else { 0 }
 $forbiddenMatches = @()
-foreach ($entry in ($imageCounts.Values | Sort-Object ImageName)) {
+foreach ($entry in $sortedImageCounts) {
     foreach ($pat in $forbiddenPatterns) {
         if ($entry.ImageName -ilike $pat) {
             $forbiddenMatches += [pscustomobject]@{
@@ -392,27 +404,47 @@ $xblTasks = @($allTasks | Where-Object { $_.TaskName -ieq 'XblGameSaveTask' } | 
 $xblTaskOk = ($xblTasks.Count -eq 0) -or ((@($xblTasks | Where-Object { $_.State -ine 'Disabled' })).Count -eq 0)
 
 $report = [pscustomobject]@{
-    BootTime          = $bootTime.ToString('o')
-    Total4688Events   = $events.Count
-    UniqueImageCount  = $imageCounts.Count
-    ExplorerLaunches  = $explorerCount
-    ForbiddenMatches  = @($forbiddenMatches)
-    XblGameSaveTasks  = @($xblTasks)
-    XblGameSaveTaskOk = [bool]$xblTaskOk
+    BootTime              = $bootTime.ToString('o')
+    Total4688Events       = [int]$events.Count
+    UniqueImageCount      = [int]$imageCounts.Count
+    ExplorerLaunches      = [int]$explorerCount
+    SearchHostLaunches    = [int]$searchHostCount
+    SearchIndexerLaunches = [int]$searchIndexerCount
+    ImageCounts           = @($sortedImageCounts)
+    ForbiddenMatches      = @($forbiddenMatches)
+    XblGameSaveTasks      = @($xblTasks)
+    XblGameSaveTaskOk     = [bool]$xblTaskOk
 }
 $report | ConvertTo-Json -Depth 5 | Set-Content -Path 'C:\Windows\Temp\exe-test\03-startup-audit.json' -Encoding UTF8
-Write-Output ("AUDIT_4688_TOTAL={0} UNIQUE_IMAGES={1} EXPLORER={2} FORBIDDEN={3} XBL_TASK_OK={4}" -f $events.Count, $imageCounts.Count, $explorerCount, $forbiddenMatches.Count, $xblTaskOk)
+Write-Output ("AUDIT_4688_TOTAL={0} UNIQUE_IMAGES={1} EXPLORER={2} SEARCH_HOST={3} SEARCH_INDEXER={4} FORBIDDEN={5} XBL_TASK_OK={6}" -f $events.Count, $imageCounts.Count, $explorerCount, $searchHostCount, $searchIndexerCount, $forbiddenMatches.Count, $xblTaskOk)
 '@ -TimeoutSec 120
     Write-Output $rStartupAudit.Output
 
-    $startupAudit  = Download-GuestJson 'C:\Windows\Temp\exe-test\03-startup-audit.json' '03-startup-audit.json'
-    $forbiddenList = @($startupAudit.ForbiddenMatches | Where-Object { $null -ne $_ })
-    $xblTaskList   = @($startupAudit.XblGameSaveTasks | Where-Object { $null -ne $_ })
+    $startupAudit   = Download-GuestJson 'C:\Windows\Temp\exe-test\03-startup-audit.json' '03-startup-audit.json'
+    $imageCountList = @($startupAudit.ImageCounts | Where-Object { $null -ne $_ })
+    $forbiddenList  = @($startupAudit.ForbiddenMatches | Where-Object { $null -ne $_ })
+    $xblTaskList    = @($startupAudit.XblGameSaveTasks | Where-Object { $null -ne $_ })
+
+    # Report search launches separately. Do not assume every edition supports both controls.
+    foreach ($control in @("hardening.disable-search-ui", "system.disable-windows-search-indexing", "system.disable-indexer-maintenance")) {
+        $item = $scanReb.Items | Where-Object Id -eq $control | Select-Object -First 1
+        if ($item) { Write-Output ("[INFO] {0} compliant={1}" -f $control, $item.Compliant) }
+    }
 
     Assert-Check 'Post-reboot Event 4688 positive control observed explorer.exe launch' (
         [int]$startupAudit.Total4688Events -gt 0 -and
         [int]$startupAudit.ExplorerLaunches -ge 1
     ) "4688Events=$($startupAudit.Total4688Events) explorer.exe=$($startupAudit.ExplorerLaunches)"
+
+    $imageCountTotal = ($imageCountList | Measure-Object -Property Count -Sum).Sum
+    $invalid = @($imageCountList | Where-Object {
+        ($_.PSObject.Properties.Name -join ",") -ne "ImageName,Count" -or
+        [string]::IsNullOrWhiteSpace($_.ImageName) -or $_.ImageName -match "[\\/]" -or [int]$_.Count -lt 1
+    })
+    Assert-Check 'Startup image counts agree with the guest trace' (
+        $invalid.Count -eq 0 -and $imageCountList.Count -eq $startupAudit.UniqueImageCount -and
+        $imageCountTotal -le $startupAudit.Total4688Events
+    ) "Images=$($imageCountList.Count) Classified=$imageCountTotal/$($startupAudit.Total4688Events)"
 
     $forbiddenDetail = if ($forbiddenList.Count -eq 0) { '0 forbidden launches' } else { ($forbiddenList | ForEach-Object { "$($_.ImageName)x$($_.Count)" }) -join ', ' }
     Assert-Check 'Post-reboot Event 4688 recorded ZERO OneDrive/Xbox startup launches' ($forbiddenList.Count -eq 0) $forbiddenDetail

@@ -24,6 +24,16 @@ Explorer and Start responded after reboot. Defender, WMI, CryptSvc, AppXSvc and 
 
 On a fresh offline ARM64 overlay, [Invoke-ExeVmTest.ps1](../tests/Invoke-ExeVmTest.ps1) with `-Profile all -CheckAllStartup` passed 11/11 checks in 339.5 seconds. Two items ran under LocalSystem and 129 in the elevated account. The first post-reboot scan found 131/131 compliant without reapplying. Secure Boot and TPM checks passed. Among 166 process creation events (51 unique images), Explorer launched once and no OneDrive or Xbox startup matches were recorded. XblGameSaveTask was disabled. The existing OneDrive residue cleanup reported 400 files removed (307,095,503 bytes), with no failures. This was a sign-in check, not an extended test of future servicing or PCA changes.
 
+### Repeat audit of the 131-item profile
+
+A fresh offline ARM64 guest on build 26300.9457 passed the original 11 startup checks. The two LocalSystem entries ran separately before the elevated user applied the profile. The first reboot produced 131 compliant items without reapplying, 263 process creation events, 51 distinct image names, one Explorer launch and no OneDrive or Xbox matches. Both PCA items were compliant. OneDrive cleanup reported 400 files (307,095,503 logical bytes).
+
+We started the same overlay again without reapplying. The second scan still reported 131/131. We ran the updated startup audit function on this boot. All 133 events were accounted for across 45 image names. Explorer started once, SoftLandingTask.exe once and MicrosoftEdgeUpdate.exe four times. SearchHost.exe, SearchIndexer.exe and the checked OneDrive and Xbox images had zero matches. Counts include the test harness itself. A launch does not establish that a process remained resident.
+
+Use [Invoke-ExeVmTest.ps1](../tests/Invoke-ExeVmTest.ps1) with `-Profile all -CheckAllStartup`. The expanded `03-startup-audit.json` includes sorted executable names and counts in `ImageCounts`, plus separate `SearchHostLaunches` and `SearchIndexerLaunches` fields. Search counts are observations. They do not determine whether other builds pass. The guest exports no command lines or executable paths.
+
+In a separate offline run with process termination and task history enabled, the first scan after reboot found 130/131. PcaSvc had returned to automatic startup (Start=2). On the next boot, PcaPatchDbTask was also Ready, leaving 129/131. No profile was reapplied between boots. The audit function accounted for 138 events across 44 image names with no OneDrive, Xbox, SearchHost or SearchIndexer launches. The harness now captures startup results before asserting compliance so an unrelated change cannot suppress the launch report. System event 7040 recorded the service change before the first reboot. Task Scheduler event 140 recorded a task update about 131 seconds into the next session. Neither timestamp identifies the caller.
+
 ### Windows Search after reboot
 
 Both `lean` and `all` include `system.disable-windows-search-indexing` and `system.disable-indexer-maintenance`. The clean post-reboot scan confirmed `WSearch\Start = 4` and `Shell\IndexerAutomaticMaintenance = Disabled`. In the separate 38-second sample, WSearch was absent from running services. Neither the startup list nor the process snapshot contained SearchIndexer.exe, SearchProtocolHost.exe or SearchFilterHost.exe.
