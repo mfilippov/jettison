@@ -34,6 +34,14 @@ Use [Invoke-ExeVmTest.ps1](../tests/Invoke-ExeVmTest.ps1) with `-Profile all -Ch
 
 In a separate offline run with process termination and task history enabled, the first scan after reboot found 130/131. PcaSvc had returned to automatic startup (Start=2). On the next boot, PcaPatchDbTask was also Ready, leaving 129/131. No profile was reapplied between boots. The audit function accounted for 138 events across 44 image names with no OneDrive, Xbox, SearchHost or SearchIndexer launches. The harness now captures startup results before asserting compliance so an unrelated change cannot suppress the launch report. System event 7040 recorded the service change before the first reboot. Task Scheduler event 140 recorded a task update about 131 seconds into the next session. Neither timestamp identifies the caller.
 
+### Edge Update process lifetimes
+
+On two offline ARM64 overlays from the same base we enabled successful process creation and termination auditing plus Task Scheduler operational history before reboot. [Measure-UpdaterStartup.ps1](../tests/Measure-UpdaterStartup.ps1) reads the current boot in the elevated guest. It pairs Security 4688 and 4689 by image, PID and record order up to the next use of that PID. Compare Task Scheduler event 129 ProcessID with the launch PID and timestamp. A missing exit and no live match is inconclusive.
+
+For the longer sample we also read the retained events between consecutive Kernel-General boot markers. With `all`, the Core task started PID 3528 at sign-in. It ran for 825 seconds and its child ran for 1.094 seconds. A separate services.exe child ran for 222 ms and its own child for 60 ms. The clean guest also ran the Core task (813 seconds), two service-parented pairs and a UA task (722 ms). The long lifetimes include the end of the observation window and may reflect guest shutdown. Do not interpret them as updater timeouts.
+
+On another boot, at about 51 seconds with `all` and 55 seconds on the control, each guest had one live Core process with 7.45 and 7.23 MiB of private bytes respectively. These are single observations, not evidence of a memory regression. SoftLandingTask and mobsync exited in both samples. Keep the shared Edge and WebView2 updater enabled. The offline test does not establish online update behavior.
+
 ### Windows Search after reboot
 
 Both `lean` and `all` include `system.disable-windows-search-indexing` and `system.disable-indexer-maintenance`. The clean post-reboot scan confirmed `WSearch\Start = 4` and `Shell\IndexerAutomaticMaintenance = Disabled`. In the separate 38-second sample, WSearch was absent from running services. Neither the startup list nor the process snapshot contained SearchIndexer.exe, SearchProtocolHost.exe or SearchFilterHost.exe.
