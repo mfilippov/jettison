@@ -87,6 +87,7 @@ public sealed class AppStrings : INotifyPropertyChanged
     public string FilterXbox => T("Xbox", "Xbox");
     public string FilterMedia => T("Media", "Медиа");
     public string FilterOneDrive => T("OneDrive", "OneDrive");
+    public string FilterLocalOnly => T("Local Only", "Локально");
     public string SearchToolTip => T("Filter by title, item ID, registry path, or package name", "Поиск по названию, ID, пути реестра или пакету");
     public string ClearSearchToolTip => T("Clear search", "Очистить поиск");
 

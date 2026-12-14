@@ -45,6 +45,10 @@ public partial class PlanDialog : Window
             SummaryText.Text += loc.IsRussian
                 ? "\nЗащищённые задания будут изменены через временное задание LocalSystem. Остальные изменения выполняются от вашего имени."
                 : "\nProtected tasks will be changed through a temporary LocalSystem task. Other changes run under your account.";
+        if (plan.Items.Any(p => p.WillChange && p.Category == "local-only"))
+            SummaryText.Text += loc.IsRussian
+                ? "\nПроверьте Local Only. Удаление кодеков может повлиять на HEIC и запись видео. Для возврата кодеков и OpenSSH потребуется переустановка."
+                : "\nReview Local Only. Codec removal may affect HEIC and recording. Removed codecs and OpenSSH require reinstallation.";
 
         var rows = plan.Items.Select(p => new PlanDialogRow
         {

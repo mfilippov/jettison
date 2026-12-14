@@ -90,6 +90,7 @@ public sealed class CatalogItemVm : ObservableObject
         "appx-xbox" => "\uE7FC",     // Game / Xbox
         "appx-media" => "\uE8B2",    // Photo/Video / Media Apps
         "onedrive" => "\uE753",      // Cloud / OneDrive
+        "local-only" => "\uE770",    // ThisPC / Local Only
         _ => "\uE946"
     };
 
@@ -109,6 +110,7 @@ public sealed class CatalogItemVm : ObservableObject
         "appx-xbox" => new SolidColorBrush(Color.FromArgb(36, 16, 124, 16)),
         "appx-media" => new SolidColorBrush(Color.FromArgb(36, 194, 57, 179)),
         "onedrive" => new SolidColorBrush(Color.FromArgb(36, 0, 120, 212)),
+        "local-only" => new SolidColorBrush(Color.FromArgb(36, 105, 121, 126)),
         _ => new SolidColorBrush(Color.FromArgb(32, 128, 128, 128))
     };
 

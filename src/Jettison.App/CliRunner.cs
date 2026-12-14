@@ -280,7 +280,7 @@ public static class CliRunner
                         return 1;
                     }
                     if (report.Items.Any(r => r.Status == "SkippedIneligible" &&
-                        includeSystem))
+                        (includeSystem || r.Id == "local.remove-openssh-client")))
                     {
                         Console.Error.WriteLine("Some selected items could not be applied. Review skipped items above.");
                         return 1;

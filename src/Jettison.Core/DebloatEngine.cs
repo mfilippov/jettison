@@ -324,7 +324,7 @@ public sealed class DebloatEngine
             var item = items[idx];
             progress?.Invoke(item.Title, idx + 1, items.Count);
 
-            var (eligible, reasons) = CheckEligibility(item, os, IncludeSystemTasks);
+            var (eligible, reasons) = CheckSelection(item, os, capsBeforeAll);
             if (!eligible)
             {
                 itemRecords.Add(new AppliedItemRecord
@@ -1507,6 +1507,18 @@ public sealed class DebloatEngine
         return (reasons.Count == 0, reasons);
     }
 
+    private (bool Eligible, List<string> Reasons) CheckSelection(CatalogItem item, OsInfo os,
+        IReadOnlyList<WindowsCapabilityLiveInfo> capabilities)
+    {
+        var (_, reasons) = CheckEligibility(item, os, IncludeSystemTasks);
+        if (item.Id == "local.remove-openssh-client" &&
+            capabilities.Any(c => c.Name.Equals("OpenSSH.Client~~~~0.0.1.0", StringComparison.OrdinalIgnoreCase)
+                && !c.State.Equals("NotPresent", StringComparison.OrdinalIgnoreCase)) &&
+            InboxSshGuard.GetBlockReason() is { } reason)
+            reasons.Add(reason);
+        return (reasons.Count == 0, reasons);
+    }
+
     private ItemScanResult ScanItem(
         CatalogItem item,
         OsInfo os,
@@ -1518,7 +1530,7 @@ public sealed class DebloatEngine
         bool capsUnavailable,
         Func<OneDriveState>? oneDriveScanOverride = null)
     {
-        var (eligible, reasons) = CheckEligibility(item, os, IncludeSystemTasks);
+        var (eligible, reasons) = CheckSelection(item, os, liveCaps);
 
         if (item.Kind == "registry")
         {

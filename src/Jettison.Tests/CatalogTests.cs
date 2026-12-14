@@ -13,8 +13,8 @@ public sealed class CatalogTests
         var notices = CatalogLoader.LoadThirdPartyNotices();
 
         Assert.Equal(1, cat.SchemaVersion);
-        Assert.Equal(131, cat.Items.Count);
-        Assert.Equal(16, profs.Profiles.Count);
+        Assert.Equal(140, cat.Items.Count);
+        Assert.Equal(17, profs.Profiles.Count);
         Assert.Contains("Win11Debloat", notices);
         Assert.Contains("Sophia Script", notices);
         Assert.Contains("WinUtil", notices);
@@ -30,7 +30,7 @@ public sealed class CatalogTests
         {
             Assert.True(seenIds.Add(item.Id), $"Duplicate item id: {item.Id}");
             Assert.False(string.IsNullOrWhiteSpace(item.Title));
-            Assert.Contains(item.Category, new[] { "ui", "privacy", "edge", "tasks", "features", "capabilities", "hardening", "dev", "system", "appx", "appx-optional", "appx-xbox", "appx-media", "onedrive" });
+            Assert.Contains(item.Category, new[] { "ui", "privacy", "edge", "tasks", "features", "capabilities", "hardening", "dev", "system", "appx", "appx-optional", "appx-xbox", "appx-media", "onedrive", "local-only" });
             Assert.Contains(item.Kind, new[] { "registry", "scheduled-task", "optional-feature", "windows-capability", "start-pins", "onedrive-uninstall", "appx" });
             Assert.False(string.IsNullOrWhiteSpace(item.Scope));
             Assert.False(string.IsNullOrWhiteSpace(item.RollbackMethod));
@@ -137,9 +137,10 @@ public sealed class CatalogTests
     [InlineData("apps-optional", 11)]
     [InlineData("no-xbox", 6)]
     [InlineData("no-media-apps", 5)]
+    [InlineData("local-only", 9)]
     [InlineData("recommended", 48)]
     [InlineData("lean", 75)]
-    [InlineData("all", 131)]
+    [InlineData("all", 140)]
     public void Profiles_ResolveToExpectedItemCounts(string profileId, int expectedCount)
     {
         var engine = new DebloatEngine();
@@ -1102,10 +1103,10 @@ public sealed class CatalogTests
             Assert.False(adminEligible);
             var reason = Assert.Single(adminReasons);
             Assert.Contains("LocalSystem", reason, StringComparison.OrdinalIgnoreCase);
-
             Assert.True(DebloatEngine.CheckEligibility(byId[itemId], adminOs, includeSystemTasks: true).Eligible);
             var standardUser = new OsInfo { Build = 26300, Architecture = "Arm64", EditionId = "Professional" };
             Assert.False(DebloatEngine.CheckEligibility(byId[itemId], standardUser, includeSystemTasks: true).Eligible);
+
             var (sysEligible, sysReasons) = DebloatEngine.CheckEligibility(byId[itemId], systemOs);
             Assert.True(sysEligible);
             Assert.Empty(sysReasons);
@@ -1315,6 +1316,177 @@ public sealed class CatalogTests
             Assert.Equal("DWord", op.ValueKind);
             Assert.Equal(0, op.DesiredValue.GetInt32());
         });
+    }
+
+    [Fact]
+    public void LocalOnlyCategoryAndProfile_HaveExactItemsOperationsAndProfileIsolation()
+    {
+        var engine = new DebloatEngine();
+        var byId = engine.Catalog.Items.ToDictionary(i => i.Id, StringComparer.OrdinalIgnoreCase);
+
+        var localOnlyProfile = Assert.Single(engine.Profiles.Profiles, p => p.Id.Equals("local-only", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("Local Only", localOnlyProfile.Title);
+        Assert.Equal(new[] { "local-only" }, localOnlyProfile.Categories?.ToArray());
+        Assert.Null(localOnlyProfile.Items);
+
+        var expectedIds = new[]
+        {
+            "local.disable-cloud-backup",
+            "local.disable-wifi-sync",
+            "local.remove-openssh-client",
+            "local.remove-av1-video-extension",
+            "local.remove-hevc-video-extension",
+            "local.remove-vp9-video-extensions",
+            "local.remove-mpeg2-video-extension",
+            "local.remove-avc-encoder-video-extension",
+            "local.remove-web-media-extensions"
+        };
+
+        var categoryItems = engine.Catalog.Items
+            .Where(i => i.Category.Equals("local-only", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        Assert.Equal(expectedIds.Length, categoryItems.Count);
+        Assert.Equal(
+            expectedIds.OrderBy(id => id, StringComparer.OrdinalIgnoreCase).ToArray(),
+            categoryItems.Select(i => i.Id).OrderBy(id => id, StringComparer.OrdinalIgnoreCase).ToArray());
+
+        foreach (var item in categoryItems)
+        {
+            Assert.Equal("local-only", item.Category);
+            Assert.Null(item.Source);
+            Assert.Null(item.Operations);
+            Assert.Null(item.FeatureOperations);
+            Assert.True(item.RequiresElevation);
+            Assert.Equal(new[] { "All" }, item.SupportedEditions.ToArray());
+            Assert.Equal(new[] { "Arm64", "X64" }, item.Architectures.ToArray());
+            Assert.Equal(22000, item.MinBuild);
+        }
+
+        // Profile isolation: only 'local-only' and 'all' include these 9 items; all legacy profiles remain isolated.
+        foreach (var profile in engine.Profiles.Profiles)
+        {
+            var resolvedIds = engine.ResolveItems(profile.Id)
+                .Select(i => i.Id)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            if (profile.Id.Equals("local-only", StringComparison.OrdinalIgnoreCase))
+            {
+                Assert.Equal(expectedIds.Length, resolvedIds.Count);
+                Assert.All(expectedIds, id => Assert.Contains(id, resolvedIds));
+            }
+            else if (profile.Id.Equals("all", StringComparison.OrdinalIgnoreCase))
+            {
+                Assert.All(expectedIds, id => Assert.Contains(id, resolvedIds));
+            }
+            else
+            {
+                Assert.All(expectedIds, id => Assert.DoesNotContain(id, resolvedIds));
+            }
+        }
+
+        // Scheduled tasks: exact 4 cloud backup/restore tasks + exact 1 WlanSvc CDSSync task (no services touched).
+        var cloudBackup = byId["local.disable-cloud-backup"];
+        Assert.Equal("scheduled-task", cloudBackup.Kind);
+        Assert.Equal("Machine", cloudBackup.Scope);
+        Assert.Equal("RestoreScheduledTaskSnapshot", cloudBackup.RollbackMethod);
+        Assert.NotNull(cloudBackup.TaskOperations);
+        Assert.Equal(
+            new[]
+            {
+                (@"\Microsoft\Windows\AppListBackup\", "Backup"),
+                (@"\Microsoft\Windows\AppListBackup\", "BackupNonMaintenance"),
+                (@"\Microsoft\Windows\CloudRestore\", "Backup"),
+                (@"\Microsoft\Windows\CloudRestore\", "Restore")
+            },
+            cloudBackup.TaskOperations!.Select(t => (t.TaskPath, t.TaskName)).ToArray());
+        Assert.All(cloudBackup.TaskOperations!, t => Assert.Equal("Disabled", t.DesiredState));
+
+        var wifiSync = byId["local.disable-wifi-sync"];
+        Assert.Equal("scheduled-task", wifiSync.Kind);
+        Assert.Equal("Machine", wifiSync.Scope);
+        Assert.Equal("RestoreScheduledTaskSnapshot", wifiSync.RollbackMethod);
+        Assert.NotNull(wifiSync.TaskOperations);
+        var wifiOp = Assert.Single(wifiSync.TaskOperations!);
+        Assert.Equal(@"\Microsoft\Windows\WlanSvc\", wifiOp.TaskPath);
+        Assert.Equal("CDSSync", wifiOp.TaskName);
+        Assert.Equal("Disabled", wifiOp.DesiredState);
+
+        var localTaskOps = cloudBackup.TaskOperations!.Concat(wifiSync.TaskOperations!).ToList();
+        var targetTasks = new List<ScheduledTaskLiveInfo>
+        {
+            new() { TaskPath = @"\Microsoft\Windows\AppListBackup\", TaskName = "Backup", State = "Ready" },
+            new() { TaskPath = @"\Microsoft\Windows\AppListBackup\", TaskName = "BackupNonMaintenance", State = "Ready" },
+            new() { TaskPath = @"\Microsoft\Windows\CloudRestore\", TaskName = "Backup", State = "Ready" },
+            new() { TaskPath = @"\Microsoft\Windows\CloudRestore\", TaskName = "Restore", State = "Ready" },
+            new() { TaskPath = @"\Microsoft\Windows\WlanSvc\", TaskName = "CDSSync", State = "Ready" }
+        };
+        var decoyTasks = new List<ScheduledTaskLiveInfo>
+        {
+            new() { TaskPath = @"\Microsoft\Windows\WlanSvc\", TaskName = "OtherWlanTask", State = "Ready" },
+            new() { TaskPath = @"\Microsoft\Windows\AppListBackup\", TaskName = "OtherBackupTask", State = "Ready" },
+            new() { TaskPath = @"\Microsoft\Windows\CloudRestore\", TaskName = "OtherRestoreTask", State = "Ready" },
+            new() { TaskPath = @"\Microsoft\Windows\Windows Defender\", TaskName = "Windows Defender Scheduled Scan", State = "Ready" }
+        };
+        var matchedTasks = ScheduledTaskEngine.EvaluateOperations(localTaskOps, [.. targetTasks, .. decoyTasks]);
+        Assert.Equal(5, matchedTasks.Count);
+        Assert.All(matchedTasks, r =>
+        {
+            Assert.True(r.Exists);
+            Assert.False(r.Compliant);
+            Assert.Equal("Disabled", r.DesiredState);
+        });
+        Assert.Equal(
+            targetTasks.Select(t => (t.TaskPath, t.TaskName)).ToArray(),
+            matchedTasks.Select(r => (r.TaskPath, r.TaskName)).ToArray());
+        Assert.DoesNotContain(ScheduledTaskEngine.EvaluateOperations(localTaskOps, decoyTasks), r => r.Exists);
+
+        // Windows capability: exact OpenSSH.Client~~~~0.0.1.0 only (never matches Server or other versions).
+        var sshClient = byId["local.remove-openssh-client"];
+        Assert.Equal("windows-capability", sshClient.Kind);
+        Assert.Equal("high", sshClient.Risk);
+        Assert.Equal("Machine", sshClient.Scope);
+        Assert.Equal("ReinstallCapability", sshClient.RollbackMethod);
+        Assert.NotNull(sshClient.CapabilityOperations);
+        var sshOp = Assert.Single(sshClient.CapabilityOperations!);
+        Assert.Equal("OpenSSH.Client~~~~0.0.1.0", sshOp.CapabilityPattern);
+        Assert.Equal("NotPresent", sshOp.DesiredState);
+
+        var capProbe = WindowsCapabilityEngine.EvaluateOperations(sshClient.CapabilityOperations!, [
+            new WindowsCapabilityLiveInfo { Name = "OpenSSH.Client~~~~0.0.1.0", State = "Installed" },
+            new WindowsCapabilityLiveInfo { Name = "OpenSSH.Server~~~~0.0.1.0", State = "Installed" },
+            new WindowsCapabilityLiveInfo { Name = "OpenSSH.Client~~~~0.0.2.0", State = "Installed" },
+            new WindowsCapabilityLiveInfo { Name = "Hello.Face.20134~~~~0.0.1.0", State = "Installed" }
+        ]);
+        var matchedCap = Assert.Single(capProbe);
+        Assert.True(matchedCap.Exists);
+        Assert.Equal("OpenSSH.Client~~~~0.0.1.0", matchedCap.FullName);
+        Assert.False(matchedCap.Compliant);
+
+        // Six individual Appx media/codec extensions (current user + provisioned, high risk, honest rollback notes).
+        var expectedAppx = new (string Id, string PackageName, string Store)[]
+        {
+            ("local.remove-av1-video-extension", "Microsoft.AV1VideoExtension", "9MVZQVXJBQ9V"),
+            ("local.remove-hevc-video-extension", "Microsoft.HEVCVideoExtension", "9N4WGH0Z6VHQ"),
+            ("local.remove-vp9-video-extensions", "Microsoft.VP9VideoExtensions", "9N4D0MSMP0PT"),
+            ("local.remove-mpeg2-video-extension", "Microsoft.MPEG2VideoExtension", "9N95Q1ZZPMH4"),
+            ("local.remove-avc-encoder-video-extension", "Microsoft.AVCEncoderVideoExtension", "9PB0TRCNRHFX"),
+            ("local.remove-web-media-extensions", "Microsoft.WebMediaExtensions", "9N5TDP8VCMHS")
+        };
+
+        foreach (var (id, packageName, store) in expectedAppx)
+        {
+            var appx = byId[id];
+            Assert.Equal("appx", appx.Kind);
+            Assert.Equal("high", appx.Risk);
+            Assert.Equal("CurrentUser+Provisioned", appx.Scope);
+            Assert.Equal("ReinstallRequired", appx.RollbackMethod);
+            Assert.Equal(packageName, appx.PackageName);
+            Assert.True(appx.RemoveCurrentUser);
+            Assert.True(appx.RemoveProvisioned);
+            Assert.Equal(store, appx.StoreId);
+            Assert.Equal(store, appx.WinGetId);
+        }
+
     }
 
     [Fact]

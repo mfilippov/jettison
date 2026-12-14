@@ -84,6 +84,12 @@
       "categories": ["appx-media"]
     },
     {
+      "id": "local-only",
+      "title": "Local Only",
+      "description": "Disables 5 backup and Wi-Fi sync tasks and removes six media extensions and the inbox SSH client. Use on a clean machine with a local account. Review media and SSH dependencies before applying.",
+      "categories": ["local-only"]
+    },
+    {
       "id": "recommended",
       "title": "Recommended full safe profile",
       "description": "All 48 curated low-risk reversible UI, privacy, Edge/WebView2, scheduled tasks, and safe consumer Appx removals. Keeps OneDrive, Search Indexer, Print Spooler, DiagTrack, SysMain, Xbox, Store, Defender, shared WebView2 updates, and Windows Update intact.",
@@ -97,9 +103,9 @@
     },
     {
       "id": "all",
-      "title": "Everything (131 tweaks)",
-      "description": "Selects all 131 tweaks. Two protected task groups require LocalSystem. Includes Lean + DISM Optional Features + Windows Capabilities (keeping Hello.Face) + Hardening (incl. real start2.bin Start Menu pin cleanup, lmhosts, synced-theme/PI SQM tasks & high-risk DisableSearch UI policy) + Dev & Power tweaks + Xbox apps/services/task + Media/Notepad/Paint removal + current-user OneDrive uninstall. Keeps Store, Windows Update, shared WebView2 updates, Hello.Face, and Defender intact.",
-      "categories": ["ui", "privacy", "edge", "tasks", "features", "capabilities", "hardening", "dev", "appx", "system", "appx-optional", "appx-xbox", "appx-media", "onedrive"]
+      "title": "Everything (140 tweaks)",
+      "description": "Selects all 140 tweaks. Two protected task groups require LocalSystem. Includes Lean + DISM Optional Features + Windows Capabilities (keeping Hello.Face) + Hardening (incl. real start2.bin Start Menu pin cleanup, lmhosts, synced-theme/PI SQM tasks & high-risk DisableSearch UI policy) + Dev & Power tweaks + Xbox apps/services/task + Media/Notepad/Paint removal + current-user OneDrive uninstall + Local Only (5 cloud/Wi-Fi sync tasks, six media/codec extensions, inbox SSH client). Keeps Store, Windows Update, shared WebView2 updates, Hello.Face, and Defender intact.",
+      "categories": ["ui", "privacy", "edge", "tasks", "features", "capabilities", "hardening", "dev", "appx", "system", "appx-optional", "appx-xbox", "appx-media", "onedrive", "local-only"]
     }
   ]
 }
