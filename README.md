@@ -44,7 +44,7 @@ Jettison applies curated Windows 11 UI, privacy, Microsoft Edge policy, schedule
 
 ## Key Guarantees
 
-- **Single portable binary, zero prerequisites:** `Jettison.exe` embeds the trimmed .NET 10 runtime, Windows 11 Fluent WPF UI (Mica backdrop, Light/Dark/System themes, EN/RU switcher), headless CLI, 131-item catalog, 16 profiles, blank Start Menu layout template, and brand icon into one file (~36.4 MB `win-arm64`, ~38.9 MB `win-x64`). Runs offline on a fresh Windows 11 install with no .NET runtime installed.
+- **Single portable binary, zero prerequisites:** `Jettison.exe` embeds the trimmed .NET 10 runtime, Windows 11 Fluent WPF UI (Mica backdrop, Light/Dark/System themes, EN/RU switcher), headless CLI, 140-item catalog, 17 profiles, blank Start Menu layout template, and brand icon into one file (~36.4 MB `win-arm64`, ~38.9 MB `win-x64`). Runs offline on a fresh Windows 11 install with no .NET runtime installed.
 - **Zero broken core OS features:** Never disables `wuauserv`, `UsoSvc`, `BITS`, `InstallService`, `CryptSvc`, or `WinDefend`. Preserves Edge WebView2 binaries and keeps the shared Microsoft Edge Update / WebView2 updater enabled (does not disable `edgeupdate`, its scheduled tasks, or automatic update checks). Verified against live Windows Update online search and Microsoft Store / WinGet package reinstallation.
 - **Safe, conflict-aware registry, service, scheduled-task, Start Menu layout & DISM rollback:** Before changing any registry value, service start type (with automatic Windows Service Control Manager fallback for ACL-protected service keys such as `DPS`), scheduled task, Start Menu `start2.bin` layout (backed up with SHA-256 verification), or Windows Optional Feature, Jettison records exact pre-apply state under `C:\ProgramData\Jettison\runs\<run-id>\snapshot.json`. On rollback, external edits trigger a **Conflict** (CLI exit code `2`) unless `--force` is explicitly passed; newly created empty key hierarchies (including CLSID overrides, `Shell Extensions\Blocked`, and `Policies\NonEnum`) are pruned cleanly back to the pre-existing ancestor.
 - **Native Windows Startup Apps manager:** Audits `HKCU\Run`, `HKLM\Run`, `HKLM\WOW6432Node\Run`, and user/common Startup folders and toggles entries via Windows Task Manager's native `StartupApproved` binary format — never deleting startup keys or shortcuts.
@@ -58,9 +58,9 @@ Jettison applies curated Windows 11 UI, privacy, Microsoft Edge policy, schedule
 
 ### GUI Mode
 Double-click `Jettison.exe` (or run it with no arguments) to open the Windows 11 Fluent interface:
-- **Catalog & Audit:** Inspect live compliance across all **131 items**, use 15 filters (`All`, `UI`, `Privacy`, `Edge`, `Tasks`, `Features`, `Capabilities`, `Hardening`, `Dev`, `Apps`, `System`, `Optional`, `Xbox`, `Media`, `OneDrive`) or search text, and expand **Details & targets** on any card.
+- **Catalog & Audit:** Inspect live compliance across all **140 items**, use 16 filters (`All`, `UI`, `Privacy`, `Edge`, `Tasks`, `Features`, `Capabilities`, `Hardening`, `Dev`, `Apps`, `System`, `Optional`, `Xbox`, `Media`, `OneDrive`, `Local Only`) or search text, and expand **Details & targets** on any card.
 - **Startup Apps:** Audit all user/machine Startup entries and enable/disable them in 1 click using Windows Task Manager's native `StartupApproved` mechanism.
-- **Profiles & Custom Presets sidebar:** Click any of the **16 profiles** (`ui-safe`, `privacy-safe`, `edge-clean`, `tasks-clean`, `features-clean`, `capabilities-clean`, `hardening`, `dev-tweaks`, `apps-safe`, `no-xbox`, `no-media-apps`, `recommended`, `lean`, or **`all`** to apply all 131 tweaks at once), or use **Save Preset / Load Preset** to export and reuse your own `.json` selections. On startup, only pending low-risk `recommended` items are pre-selected; opt-in categories stay unchecked until chosen. If selected tweaks require Administrator rights, Jettison offers a 1-click UAC restart.
+- **Profiles & Custom Presets sidebar:** Click any of the **17 profiles** (`smoke`, `ui-safe`, `privacy-safe`, `edge-clean`, `tasks-clean`, `features-clean`, `capabilities-clean`, `hardening`, `dev-tweaks`, `apps-safe`, `no-xbox`, `no-media-apps`, `apps-optional`, `local-only`, `recommended`, `lean`, or **`all`** to apply all 140 tweaks at once), or use **Save Preset / Load Preset** to export and reuse your own `.json` selections. On startup, only pending low-risk `recommended` items are pre-selected; opt-in categories stay unchecked until chosen. If selected tweaks require Administrator rights, Jettison offers a 1-click UAC restart.
 - **Export, Themes & Language:** Export a live audit report (Markdown or JSON) from the top bar, switch between `System`, `Light`, and `Dark` Windows 11 Fluent themes, and toggle **`EN / RU`** live in the sidebar.
 - **Plan & Apply / History & Rollback:** Preview every exact target before applying, inspect live Expected-vs-Actual conflict previews on saved snapshots, restore cleanly (or Force Rollback conflicts), or trigger 1-click WinGet reinstall for removed Appx packages.
 
@@ -95,7 +95,9 @@ Pass any CLI flag to run headless without initializing WPF (ideal for automation
 # Apply recommended, lean, opt-in profiles, or EVERYTHING at once (elevated Administrator shell)
 .\Jettison.exe --apply --profile recommended --run-id my-run-01 --restart-explorer
 .\Jettison.exe --apply --profile lean --run-id my-lean-01 --restart-explorer
-.\Jettison.exe --apply --profile all --run-id my-all-01 --restart-explorer
+.\Jettison.exe --apply --profile local-only --run-id local-01
+.\Jettison.exe --plan --profile all --include-system
+.\Jettison.exe --apply --profile all --include-system --run-id my-all-01 --restart-explorer
 
 # Preview rollback & check for external-edit conflicts (dry run)
 .\Jettison.exe --rollback --run-id my-run-01 --dry-run
@@ -115,7 +117,7 @@ Pass any CLI flag to run headless without initializing WPF (ideal for automation
 
 ---
 
-## Profiles & Catalog (131 Items, 16 Profiles)
+## Profiles & Catalog (140 Items, 17 Profiles)
 
 | Profile | Items | Elevation | Description |
 |---|---:|---|---|
@@ -134,7 +136,8 @@ Pass any CLI flag to run headless without initializing WPF (ideal for automation
 | `no-media-apps` | 5 | Admin | Dedicated opt-in Media & Inbox Apps removal (never included in `recommended` or `lean`): Windows Media Player (`ZuneMusic`), Windows Camera (`WindowsCamera`), Microsoft Photos (`Windows.Photos`), **Windows Notepad (`WindowsNotepad`)**, and **Microsoft Paint (`Paint`)** |
 | `recommended` | **48** | Admin | All `ui` + `privacy` + `edge` + `tasks` + `apps-safe` (low-risk, keeps OneDrive, Search Indexer, Print Spooler, DiagTrack, SysMain, Xbox, Media/Inbox apps, Hello.Face, Store, Defender, shared WebView2 updates, and Windows Update intact) |
 | `lean` | **75** | Admin | `recommended` + opt-in `system` (Game DVR, OneDrive policy + `OneDriveSetup` StartupApproved, `DiagTrack`/`WerSvc`, Cross-Device Resume & `CDPSvc`/`CDPUserSvc`, `WSearch`, `SysMain`, `DPS` + `WdiServiceHost`/`WdiSystemHost`, `DusmSvc`, `Spooler` + `PrintDeviceConfigurationService`, **`whesvc`/`wuqisvc`/`PcaSvc`**, `WSAIFabricSvc`/`MapsBroker`/`InventorySvc` Manual, Clipboard History + `cbdhsvc`) + paired indexer, data usage and SysMain maintenance tasks + `apps-optional` |
-| `all` | **131** | Admin | Selects all items, including `hardening` (with the high-risk Search UI disable policy), `no-xbox`, and current-user OneDrive removal. The `lean` profile retains the OneDrive client and Start search UI. |
+| `local-only` | 9 | Admin | Disables five app list, cloud restore and Wi-Fi sync tasks. Removes six media extensions and the inbox OpenSSH client. |
+| `all` | **140** | Admin with `--include-system` | Selects all items, including `local-only`, `hardening` (with the high-risk Search UI disable policy), `no-xbox`, and current-user OneDrive removal. The `lean` profile retains the OneDrive client and Start search UI. |
 
 **Before applying `all`**, let OneDrive finish syncing and make sure any files you need offline are available locally. Jettison runs the Windows OneDrive uninstaller for the signed-in user. Rollback reports `ReinstallRequired` and provides `winget install --id Microsoft.OneDrive -e`. Reinstalling requires a network connection. The Xbox task uses snapshot-backed rollback.
 
@@ -167,11 +170,13 @@ The `tasks-clean`, `recommended`, `lean` and `all` profiles include three indepe
 | `tasks.disable-click-to-do-caching` | Disables three model caching tasks. Existing model files remain. | LocalSystem |
 | `tasks.disable-usage-insights-maintenance` | Disables the scheduled Usage and Quality Insights maintenance executable. | LocalSystem |
 
-An administrator can inspect all three. Apply skips the two protected items with `SkippedIneligible`. Jettison does not elevate to SYSTEM or change task permissions. In a deployment already running as LocalSystem, apply only the two protected items with a separate run ID and use that identity for rollback.
+### Applying the full catalog
 
-```powershell
-.\Jettison.exe --apply --item tasks.disable-click-to-do-caching --item tasks.disable-usage-insights-maintenance --run-id machine-tasks
-```
+In the GUI, select the **`all`** profile or **Select All**, review the plan and apply as Administrator. In the CLI, use `--include-system` as shown above. Without it, an administrator session skips the two LocalSystem items. For those items Jettison creates a temporary on-demand task that runs Windows schtasks.exe as LocalSystem for four fixed task names. It removes the temporary task and checks the resulting states. Use `.\Jettison.exe --rollback --run-id my-all-01 --include-system` for the same run. Browser removal is separate from the catalog.
+
+**Local Only** is intended for local accounts with a separate media player. It leaves sign-in services and OpenSSH Server alone. Removing codecs can affect playback and encoding in other apps. Rollback restores task settings and reports reinstallation instructions for packages and the SSH client. Store access or installation media may be needed. The OEM HEVC extension may require a device entitlement.
+
+Apply on a clean system before installing standalone OpenSSH. Removing the inbox client can deregister an existing standalone ssh-agent. Jettison skips this item if the service points outside the inbox location or its registration cannot be verified. Review any skipped items before relying on a full run.
 
 Run user profiles such as `all` in the intended user's session because they write HKCU. The `privacy-safe`, `recommended`, `lean` and `all` profiles set Click to Do and Recall policies. The `features-clean` and `all` profiles also disable the Recall optional feature. Keep the Recall policy handler available to enforce settings. [Microsoft's Windows AI policies](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-windowsai) can delete saved Recall snapshots. Rollback cannot recover those snapshots.
 
@@ -185,7 +190,7 @@ Historical VM checks below were automated against a reproducible frozen Windows 
 - **Historical earlier 131-item catalog VM run.** The ARM64 VM passed 54 unit tests. We checked the five new items after reboot, rolled them back without conflicts and verified the full catalog again after reapplying. [The process audit](docs/all-profile-audit.md) covers startup events and intermittent resets of compatibility settings.
 
 ### Automated Test Suites
-- **Fast Unit Tests (`dotnet test Jettison.sln`):** Validate embedded catalog/profile schema (131 items, 16 profiles incl. `all`), `ui` HKCU-only invariant, shared Edge/WebView2 updater preservation, `StartMenuPinsEngine` apply & exact SHA-256 rollback, `PresetDocument` save/load + unknown-ID tolerance, `ScheduledTaskEngine` wildcard evaluation, `OptionalFeatureEngine` DISM state & non-admin fallback, `WindowsCapabilityEngine` wildcard & non-admin fallback, `StartupAppsEngine` native 12-byte `StartupApproved` toggle, default unnamed registry values + CLSID hierarchy pruning, all 6 `RegistryValueKind` round-trips, and full `Scan → Plan → Apply → Conflict Rollback → Forced Rollback`.
+- **Fast Unit Tests (`dotnet test Jettison.sln`):** Validate embedded catalog/profile schema (140 items, 17 profiles incl. `all`), `ui` HKCU-only invariant, shared Edge/WebView2 updater preservation, `StartMenuPinsEngine` apply & exact SHA-256 rollback, `PresetDocument` save/load + unknown-ID tolerance, `ScheduledTaskEngine` wildcard evaluation, `OptionalFeatureEngine` DISM state & non-admin fallback, `WindowsCapabilityEngine` wildcard & non-admin fallback, `StartupAppsEngine` native 12-byte `StartupApproved` toggle, default unnamed registry values + CLSID hierarchy pruning, all 6 `RegistryValueKind` round-trips, and full `Scan → Plan → Apply → Conflict Rollback → Forced Rollback`.
 - **Clean-VM Offline E2E — Wave 8 (`tests/Invoke-Wave8VmTest.ps1`):** **12/12 PASS (169.3s)** on a VM with **no .NET runtime installed** — verified `StartMenuPinsEngine` (`hardening.clear-start-menu-pins` replaces live `start2.bin` + seeds `Default` + `ConfigureStartPins`), `lmhosts` in `hardening.disable-llmnr-and-wpad`, and `system.disable-health-and-insights-services` (`whesvc`, `wuqisvc`, `PcaSvc`) → real Windows reboot (**3/3** Compliant, **0** Wave 8 services running, **`WinDefend=Running`**, **`Hello.Face=Installed`**, Secure Boot & TPM intact, visually verified post-reboot Start Menu screenshot with zero `Pinned` tiles) → exact rollback (**0** conflicts, `start2.bin` restored with SHA-256 verification, `Default` seed & policy/marker pruned, **6/6** registry/service ops restored).
 - **Clean-VM Offline E2E — Wave 7 (`tests/Invoke-Wave7VmTest.ps1`):** **15/15 PASS (407.3s)** on a VM with **no .NET runtime installed** — verified `hardening` (12/12), `no-xbox` (5/5 incl. 4 Xbox services), `no-media-apps` (5/5 incl. Notepad & Paint), upgraded `system` items (`PrintDeviceConfigurationService`, `WdiServiceHost`/`WdiSystemHost`, `cbdhsvc`), and 4 new Windows Capabilities → real Windows reboot (`12/12` + `5/5` + `5/5` + `3/3` + `4/4` Compliant, **0** disabled services/tray processes running incl. `SecurityHealthSystray` & `WMIADAP`, **`WinDefend=Running`**, **`Hello.Face=Installed`**, Secure Boot & TPM intact) → exact rollback (**22/22** hardening ops, **8/8** upgraded system ops, **4/4** Xbox services, and honest `ReinstallRequired` for Appx & Capabilities).
 - **Clean-VM Offline E2E — Wave 6 (`tests/Invoke-Wave6VmTest.ps1`):** **14/14 PASS (324.4s)** on a VM with **no .NET runtime installed** — verified `hardening`, `dev-tweaks` (12/12), and `no-media-apps` → real Windows reboot → exact rollback (`HomeCLSID`, `Shell Extensions\Blocked`, and `Policies\NonEnum` pruned cleanly).

@@ -161,6 +161,16 @@ Removing the [inbox capability](https://learn.microsoft.com/en-us/windows-server
 
 An offline Add-WindowsCapability attempt with LimitAccess failed for lack of source files. The separate client and agent remained intact. The earlier inbox folder total was only 5,702,302 logical bytes. Do not automatically remove the inbox client on machines with a separate installation. Version precedence alone is insufficient to establish that removal is safe.
 
+#### Full catalog and separate client checks
+
+The opt-in `local-only` profile adds nine items. Only `all` also selects them. On a clean offline ARM64 overlay, an elevated local user ran `Jettison.exe --apply --profile all --include-system --run-id full`. The report recorded 137 applied and three already compliant, with no failures or skips. Both protected task groups and all nine new items were applied. OneDrive cleanup removed 400 files (307,095,503 bytes).
+
+On another overlay with the standalone OpenSSH client installed, the same plan marked 139 items eligible. Only the inbox SSH client was blocked. An explicit attempt to remove it reported `SkippedIneligible` and returned exit code 1. The capability stayed installed and the standalone agent kept running. All 210 unit tests passed in the ARM64 guest.
+
+After reboot, `--scan --profile all --include-system` reported 140 compliant and zero pending. Windows reported all nine targeted tasks disabled, no remaining current-user or provisioned entries for the six media extensions, and OpenSSH.Client absent. The Store, HEIF, RAW and WebP packages reported OK and Defender was running.
+
+Selective rollback of the two protected items and all nine local-only items from that run with `--include-system` restored the nine tasks to Ready without conflicts. No temporary Jettison tasks remained before or after rollback. The six media extensions and SSH client returned `ReinstallRequired` with individual commands. This test did not reinstall them or roll back the other 129 items.
+
 ### Edge Update process lifetimes
 
 On two offline ARM64 overlays from the same base we enabled successful process creation and termination auditing plus Task Scheduler operational history before reboot. [Measure-UpdaterStartup.ps1](../tests/Measure-UpdaterStartup.ps1) reads the current boot in the elevated guest. It pairs Security 4688 and 4689 by image, PID and record order up to the next use of that PID. Compare Task Scheduler event 129 ProcessID with the launch PID and timestamp. A missing exit and no live match is inconclusive.

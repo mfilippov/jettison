@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Added the opt-in `local-only` profile for five cloud sync tasks, six media extensions and the inbox OpenSSH client. A separate ssh-agent registration blocks client removal.
+- Expanded `all` to 140 items. Administrators can include both protected task groups in the same run through the GUI or CLI (`--include-system`). Use the same flag for rollback.
+
 ## v0.8.0 — 2026-12-13
 
 ### Highlights
