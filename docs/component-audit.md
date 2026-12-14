@@ -82,6 +82,85 @@ For the first row, a dry run left the service disabled and stopped. Changing the
 
 Finally we applied both items together with the published ARM64 executable, starting with PcaPatchDbTask Ready and PcaSvc running with delayed automatic startup. At 166 s after reboot the service was Disabled and stopped, the task was Disabled and the targeted scan passed 2/2. Rollback reported zero conflicts and restored Ready, Automatic, running and DelayedAutoStart=1. This check covered the two affected items on the existing test overlay. A fresh 131-item run and x64 runtime validation remain unverified for this change.
 
+### Fresh all-profile run with the PCA fix
+
+On 2026-12-14 we published commit `3bd17e0` for ARM64 and started a new offline Windows 11 Pro 26300.9457 overlay without a system .NET installation. The initial scan found 2/131 already compliant (Recall and XPS). The LocalSystem pass changed two task items. The administrator pass applied 126, found three already compliant and skipped the two LocalSystem entries as expected. The PcaSvc operation recorded Automatic to Disabled and a confirmed stop. OneDrive cleanup removed 400 files totalling 307,095,503 logical bytes.
+
+All 12 startup checks passed after reboot, including **131/131 compliant** on the first scan with no reapplication. The startup audit classified 166 launches across 50 executable names, including one Explorer launch. No OneDrive, Xbox, SearchHost, SearchIndexer or CrossDeviceResume launches appeared. Secure Boot and TPM checks passed. PcaSvc and WSearch were stopped and disabled. PcaPatchDbTask and XblGameSaveTask were disabled.
+
+We left the overlay running to take the following snapshots. The first scan includes the Edge browser because its removal uses a separate assistant. The second follows [browser removal and a reboot](edge-removal.md#residue-after-the-full-profile). These are observations at different uptimes, unsuitable for estimating net memory savings.
+
+| Guest observation | After all | After Edge uninstall |
+|---|---:|---:|
+| Seconds since boot at inventory start | 102 | 172 |
+| Live processes, including test tools | 82 | 82 |
+| Running services, including qemu-ga | 61 | 61 |
+| Ready or running tasks excluding the temporary QgaRun task | 172 | 172 |
+| Distinct tasks started excluding QgaRun | 20 | 19 |
+| AppX names across users / provisioned names | 73 / 18 | 73 / 18 |
+| Enabled optional features / installed capabilities | 8 / 10 | 8 / 10 |
+| SoftLandingTask.exe lifetime (ms) | 179 | 154 |
+| mobsync.exe lifetime (ms) | 10,295 | 10,195 |
+| upfc.exe lifetime (ms) | 88 | 60 |
+
+Both boots showed two MicrosoftEdgeUpdate.exe starts. One process was still present at each sample. The updater also maintains WebView2. The four Xbox services were disabled. The non-removable XboxGameCallableUI package remained registered. Recall PolicyConfiguration ran while Recall was disabled. Keep the policy task and shared infrastructure. Neither the short-lived processes nor the unchanged service count demonstrated a further persistent saving from disabling a service.
+
+For reproduction, enable successful process creation and termination auditing and Task Scheduler operational history before reboot in the disposable guest. Run [Measure-GuestInventory.ps1](../tests/Measure-GuestInventory.ps1) and [Measure-UpdaterStartup.ps1](../tests/Measure-UpdaterStartup.ps1) as the elevated interactive tester. Serialize each result with `ConvertTo-Json -Depth 7`. Check the Errors map and the Explorer positive control. The inventory captures later audit events than the first scan, including its own instrumentation. Keep raw inventories local.
+
+### Which tasks actually keep a process running?
+
+Across the three post-profile inventories, 19 distinct non-test tasks started on every observed boot. WwanSvc/OobeDiscovery appeared twice. AppID/PolicyConverter and UpdateOrchestrator/Schedule Work appeared once each. Only four non-test tasks were still running at all three samples. The recurring groups were the shared Edge updater, Wininet/CacheTask, Multimedia/SystemSoundsService and WlanSvc/CDSSync. Registration of the SoftLanding task did not translate into an observed task start.
+
+We followed up on a separate clean offline ARM64 overlay of the same build. [Measure-GuestTaskHosts.ps1](../tests/Measure-GuestTaskHosts.ps1) runs in the elevated interactive guest account. It groups live Task Scheduler instances by EnginePID and reads process memory and selected loaded modules. A task can start or exit between these calls. A module name alone does not attribute the memory to that module.
+
+* CacheTask and SystemSoundsService shared PID 4340. On a later boot they again shared one taskhostw.exe, with 2,932,736 private bytes for the process. Keep both. A singleton host also ran the Edge Update Core task, which maintains WebView2 after browser removal.
+* CDSSync was the only reported task in PID 2760. The task XML showed an interactive WNF trigger with a one-minute delay. Its registered handler was WiFiCloudStore.dll, also loaded in PID 2760. Windows identifies this DLL as the WiFi Sync Provider. WlanSvc was stopped with Manual startup. At 155 and 343 seconds the host had 2,011,136 and 1,847,296 private bytes respectively. Its CPU counter read zero. Stopping and disabling only this task ended that process. After applying all and rebooting, the task was disabled, WlanSvc was still Manual and stopped and the scan passed 131/131.
+* No physical Wi-Fi or cellular adapter was present. This experiment did not test network provisioning, credential sync, roaming or real connectivity. Keep both CDSSync and OobeDiscovery enabled in the catalog defaults. A future opt-in for machines without wireless hardware would need a separate connectivity test. Process private bytes are not a measured system-wide RAM saving.
+
+After re-enabling CDSSync and rebooting with the same profile, the scan again passed 131/131. At 125 seconds the probe reported PID 4152 hosting CDSSync alone, with WiFiCloudStore.dll loaded, 2,007,040 private bytes and 0.016 s CPU. CacheTask and SystemSoundsService shared PID 2072. Both trials kept WlanSvc at Manual and stopped. The component cleanup below also ran between boots, so use the task-to-process mapping for attribution rather than comparing total process counts.
+
+### Component store maintenance trial
+
+The fresh guest's System32 OneDriveSetup.exe was 83,903,832 bytes. Its NTFS hard links included a WinSxS path. Deleting the System32 name alone cannot release the shared content. The file remained after the all profile and normal servicing.
+
+DISM reported two reclaimable packages before and after applying all. In the disposable guest, after the profile reboot, we ran `DISM /Online /Cleanup-Image /StartComponentCleanup` once without ResetBase. It returned 0. The same `/AnalyzeComponentStore` query produced the following measurements.
+
+| Stage | Actual store size | Backups and disabled features | Reclaimable packages | C drive available bytes |
+|---|---:|---:|---:|---:|
+| Before cleanup | 7.08 GB | 2.36 GB | 2 | 46,317,322,240 |
+| After cleanup | 7.04 GB | 2.32 GB | 2 | 46,320,078,848 |
+| After reboot | 7.04 GB | 2.32 GB | 2 | 46,360,010,752 |
+
+The recommendation stayed Yes throughout. The first free-space delta was 2.63 MiB and the post-reboot delta was about 41 MiB. Background writes and the reboot affect free space. These deltas do not establish a guaranteed saving. The backup category is not an estimate of removable files. Keep normal Windows servicing and leave cleanup out of automatic profiles.
+
+### Optional app payloads
+
+On the clean follow-up guest, the main installed package directories for Calculator, Snipping Tool and Terminal contained about 19.53, 10.99 and 19.42 MiB of logical file data respectively. None of these applications appeared in the three launch inventories. The nine image and video extensions together accounted for about 64 MiB. Removing them can cost format support in other applications. These measurements exclude separate dependencies and do not estimate recoverable disk space. Keep these applications and codecs in the current profile.
+
+### Local account, VLC and standalone OpenSSH
+
+A separate clean offline Windows 11 Pro ARM64 26300.9457 VM used an interactive administrator with PrincipalSource Local. This trial did not apply the all profile. The following operations were isolated experiments. None was added to the automatic profiles.
+
+#### Account tasks
+
+CloudRestore/Backup ran without a Microsoft account. Task Scheduler events 100 and 102 were 515 ms apart and LastTaskResult was zero. The guest had no network. A successful task result does not establish any upload. CloudRestore/Restore and AppListBackup's Backup and BackupNonMaintenance had no recorded run. We disabled those four tasks and WlanSvc/CDSSync, rebooted, confirmed all five were disabled and restored all five to Ready. The Store package reported OK. We left wlidsvc, VaultSvc, TokenBroker and Windows Hello unchanged. The trial did not exercise physical Wi-Fi, biometric login or online Store operations. See [Windows Backup settings](https://support.microsoft.com/en-us/privacy/your-microsoft-account-your-data-your-choices).
+
+#### VLC software decode
+
+We staged the [VideoLAN x64 ZIP](https://get.videolan.org/vlc/3.0.24/win64/) for VLC 3.0.24 and FFmpeg 9.0.2 from the imageio-ffmpeg 0.8.2 Windows x64 wheel. The ZIP and wheel SHA-256 hashes matched their respective publisher indexes. [Test-VlcGuest.ps1](../tests/Test-VlcGuest.ps1) generates short local Matroska clips and captures PNG frames in the guest. An initial cold H.264 run hit a 30-second timeout. The final test allowed 90 seconds per process and used the same clips and options for both measurements.
+
+We removed the current-user and provisioned copies of Microsoft.AV1VideoExtension, Microsoft.HEVCVideoExtension, Microsoft.VP9VideoExtensions, Microsoft.MPEG2VideoExtension, Microsoft.AVCEncoderVideoExtension and Microsoft.WebMediaExtensions. Their main package directories in the earlier sample totalled about 37.6 MiB of logical data. After reboot no matching registrations, provisioned entries or package directories were found. HEIF, RAW and WebP remained registered.
+
+VLC decoded H.264, HEVC, VP9, AV1 and MPEG-2 before and after removal. For each codec the four distinct PNG hashes matched in order. Compare FrameHashes with Select-Object -Unique per codec because the scene filter repeats frames. This only tests software video decoding in VLC. It does not test audio, encoding, hardware acceleration, thumbnails or other players. In particular, keeping the HEIF extension alone does not guarantee [HEIC photo support](https://support.microsoft.com/en-gb/windows/apps/photos/photos-app-video-editor-error-can-t-view-this-file-type). There was no local reinstall payload in WindowsApps. Keep the extensions by default.
+
+#### OpenSSH installation order
+
+The guest started with OpenSSH.Client~~~~0.0.1.0 (9.5p2) and the inbox ssh-agent service disabled. We verified the release digest and signature of the [10.4p1 ARM64 MSI](https://github.com/PowerShell/Win32-OpenSSH/releases/tag/10.4.0.0p1-Preview) and installed only the Client feature. No server was installed. In a refreshed PATH the separate copies of ssh, scp and sftp took precedence. The agent service was now Automatic and running from Program Files.
+
+Removing the [inbox capability](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_install_firstuse) left all three separate executables on PATH and ssh -V returned 10.4p1. **It also deleted the ssh-agent service registration** (SCM error 1060) even though the separate agent executable remained. Repairing the same client MSI with msiexec /fa returned 0 and restored the separate agent service. After reboot the agent was still Automatic and running. We did not connect to a remote server or load any keys.
+
+An offline Add-WindowsCapability attempt with LimitAccess failed for lack of source files. The separate client and agent remained intact. The earlier inbox folder total was only 5,702,302 logical bytes. Do not automatically remove the inbox client on machines with a separate installation. Version precedence alone is insufficient to establish that removal is safe.
+
 ### Edge Update process lifetimes
 
 On two offline ARM64 overlays from the same base we enabled successful process creation and termination auditing plus Task Scheduler operational history before reboot. [Measure-UpdaterStartup.ps1](../tests/Measure-UpdaterStartup.ps1) reads the current boot in the elevated guest. It pairs Security 4688 and 4689 by image, PID and record order up to the next use of that PID. Compare Task Scheduler event 129 ProcessID with the launch PID and timestamp. A missing exit and no live match is inconclusive.
