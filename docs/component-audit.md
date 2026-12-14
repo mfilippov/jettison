@@ -1,0 +1,384 @@
+# Service, scheduled task and COM audit
+
+Windows 11 Pro ARM64 26300.9457, offline disposable VM, 2026-12-14. The [earlier audit](all-profile-audit.md) defined the original set at 31 seconds after boot. We joined by task path and service name, normalizing the per-user suffix. After the 126-item profile the sample at 32 seconds contained the same 63 running services and 179 of the 185 enabled tasks. The six absent tasks are marked Off. Task definitions and service metadata were checked again at 65 seconds.
+
+## Decisions and verification
+
+The five additions are independent, snapshot-backed scheduled task changes. None is part of recommended. Use the three maintenance switches only where the paired services are disabled. Selecting an individual task does not check or change its paired service. Keep the theme task if you rely on wallpaper sync.
+
+| Catalog ID | Rows | Profiles |
+|---|---|---|
+| `system.disable-data-usage-task` | T64 | lean, all |
+| `system.disable-indexer-maintenance` | T124 | lean, all |
+| `system.disable-sysmain-maintenance` | T138, T139 | lean, all |
+| `hardening.disable-sqm-inventory` | T104 | hardening, all |
+| `hardening.disable-synced-theme-download` | T125 | hardening, all |
+
+We used the two existing LocalSystem items separately, then applied the user profile in the elevated test account. In the baseline, Windows again changed PcaSvc and PcaPatchDbTask. We reapplied those two existing items before testing the new tasks. No permanent enforcement was added. The six targets were Ready before the trial, Disabled after reboot, Ready after rollback with zero conflicts, then Disabled again after reapplying and rebooting. The two 131-item checks both passed. Neither run was a first-pass installation of 131 items on an untouched machine.
+
+The last sample at 38 seconds showed 171 enabled tasks. Six changes came from this trial and two critical NGEN tasks were also no longer enabled without a Jettison change. Of 60 running services, the three missing relative to the 63-service baseline were FrameServerMonitor, sppsvc and TrustedInstaller. Their start modes were not changed by these tweaks. These differences are not evidence of RAM savings. None of the six new targets ran in the short initial observation window.
+
+Explorer and Start responded after reboot. Defender, WMI, CryptSvc, AppXSvc and XtaCache were running. Secure Boot and TPM readiness checked true. The separate Secure-Boot-Update and three TPM tasks stayed Ready. Application event 8198 from Security-SPP appeared both before and after the trial. No online activation, update, wallpaper sync, physical device or extended maintenance-cycle testing was performed.
+
+### Independent clean VM
+
+On a fresh offline ARM64 overlay, [Invoke-ExeVmTest.ps1](../tests/Invoke-ExeVmTest.ps1) with `-Profile all -CheckAllStartup` passed 11/11 checks in 339.5 seconds. Two items ran under LocalSystem and 129 in the elevated account. The first post-reboot scan found 131/131 compliant without reapplying. Secure Boot and TPM checks passed. Among 166 process creation events (51 unique images), Explorer launched once and no OneDrive or Xbox startup matches were recorded. XblGameSaveTask was disabled. The existing OneDrive residue cleanup reported 400 files removed (307,095,503 bytes), with no failures. This was a sign-in check, not an extended test of future servicing or PCA changes.
+
+### Windows Search after reboot
+
+Both `lean` and `all` include `system.disable-windows-search-indexing` and `system.disable-indexer-maintenance`. The clean post-reboot scan confirmed `WSearch\Start = 4` and `Shell\IndexerAutomaticMaintenance = Disabled`. In the separate 38-second sample, WSearch was absent from running services. Neither the startup list nor the process snapshot contained SearchIndexer.exe, SearchProtocolHost.exe or SearchFilterHost.exe.
+
+SearchHost.exe remained present as the search UI (PID 4664, 87.6 MiB private bytes, 205.7 MiB working set). These counters overlap and do not predict reclaimable RAM. The UI process alone does not indicate that indexing is enabled.
+
+### Search UI follow-up on a separate ARM64 overlay
+
+In the earlier boot trace, COM chain `5ff0913c-7d57-4e3c-8cbd-d36aae56d26f` connected Explorer (4348) to sihost (3708) and then sihost to SearchHost (2660). The latter received method 6 on IID `92696c00-7578-48e1-ac1a-2ca909e2c8cf`. This identifies the shell client in that trace. The parent process in a fresh VM was a shared svchost running DcomLaunch and other services. We left the broker and the CBS package intact.
+
+We isolated six existing controls on a fresh guest (indexing, index maintenance, taskbar icon, Bing suggestions, highlights/web and WebView2). SearchHost still launched at sign-in. After a separate reboot with `Get-MMAgent` confirming `ApplicationPreLaunch=False`, process creation auditing recorded Explorer at 05:58:16 and SearchHost at 05:58:17 guest time. We restored the global setting and excluded it from the new item.
+
+The [DisableSearch policy](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#disablesearch) disables the search UI for every user, including Win+S and typing in Start. It does not change WSearch. The new `hardening.disable-search-ui` item is limited to `hardening` and `all` on eligible Windows 11 editions from build 22621. Use `lean` to disable indexing while retaining Start search.
+
+With the 132-item ARM64 executable we applied just the new item over the six controls and rebooted. Start opened without a search field. Typing C and pressing Win+S in separate checks did not open Search. Of 289 security events 4688 since boot, Explorer and StartMenuExperienceHost were present and SearchHost was absent. Snapshot rollback returned Restored and removed the previously absent DisableSearch value. After reboot, SearchHost appeared in the first 136 events, typing C found Control Panel and Win+S opened Search. WSearch stayed disabled throughout. This check covers sign-in and interactive search on this build. We did not measure a net memory delta.
+
+## Running services
+
+Decision for all 63 rows is **keep**. Each reason describes the dependency or tradeoff that rules out a general-purpose change. Auto and Manual come from Win32_Service. The later column indicates presence at 65 seconds in the same boot. A service can stop when idle. The VM agent is specific to this testbench.
+
+| ID | Service | Start | Later | Reason to keep |
+|---|---|---|---|---|
+| S1 | `AppIDSvc` | Manual | yes | Core Application Identity service that verifies application signatures for AppLocker and security policies. |
+| S2 | `Appinfo` | Manual | yes | Required for UAC elevation and running administrative applications cleanly. |
+| S3 | `AppXSvc` | Auto | yes | Core AppX deployment infrastructure required for Microsoft Store and inbox UWP apps. |
+| S4 | `AudioEndpointBuilder` | Auto | yes | Manages audio device endpoints so playback and recording devices remain functional. |
+| S5 | `Audiosrv` | Auto | yes | Core Windows Audio service required for system and application sound output. |
+| S6 | `BDESVC` | Manual | yes | BitLocker Drive Encryption service protecting encrypted volumes and unlock workflows. |
+| S7 | `BFE` | Auto | yes | Base Filtering Engine required by Windows Firewall, IPsec, and network filtering. |
+| S8 | `BrokerInfrastructure` | Auto | yes | Core background task infrastructure coordinating system and app activation. |
+| S9 | `camsvc` | Auto | yes | Capability Access Manager enforcing privacy permissions for camera, microphone, and sensors. |
+| S10 | `ClipSVC` | Manual | yes | Client License Service required for Microsoft Store app licensing and activation. |
+| S11 | `CoreMessagingRegistrar` | Auto | yes | Core system messaging broker required for shell and UWP inter-process communication. |
+| S12 | `CryptSvc` | Auto | yes | Cryptographic Services required for Windows Update, catalog signatures, and certificates. |
+| S13 | `DcomLaunch` | Auto | yes | Fundamental DCOM Server Process Launcher required for COM and DCOM service activation. |
+| S14 | `Dhcp` | Auto | yes | Essential network service managing IPv4 and IPv6 DHCP leases and DNS registration. |
+| S15 | `DispBrokerDesktopSvc` | Auto | yes | Display Policy Service managing monitor topology, scaling, and multi-display connections. |
+| S16 | `Dnscache` | Auto | yes | Core DNS Client service required for host name resolution and network connectivity. |
+| S17 | `DsmSvc` | Manual | yes | Device Setup Manager required for plug-and-play device driver and metadata installation. |
+| S18 | `EventLog` | Auto | yes | Core Windows Event Log service essential for troubleshooting, security auditing, and diagnostics. |
+| S19 | `EventSystem` | Auto | yes | COM+ Event System distributing system notifications across core Windows components. |
+| S20 | `FontCache` | Auto | yes | Windows Font Cache service maintaining reliable typography rendering for shell and apps. |
+| S21 | `FrameServerMonitor` | Manual | no | Keep the camera monitor for camera apps and Windows Hello hardware absent from the VM. |
+| S22 | `gpsvc` | Auto | yes | Group Policy Client required to apply local security, administrative, and Jettison policy settings. |
+| S23 | `iphlpsvc` | Auto | yes | IP Helper providing IPv6 transition, tunnel connectivity, and network interface notifications. |
+| S24 | `KeyIso` | Manual | yes | CNG Key Isolation security service protecting private keys, certificates, and Windows Hello credentials. |
+| S25 | `LanmanWorkstation` | Auto | yes | Workstation service required for SMB file shares, mapped network drives, and UNC paths. |
+| S26 | `LicenseManager` | Manual | yes | Windows License Manager supporting Store app license validation and digital entitlements. |
+| S27 | `LSM` | Auto | yes | Local Session Manager core OS service managing user logon sessions and Fast User Switching. |
+| S28 | `MDCoreSvc` | Auto | yes | Microsoft Defender Core Service protecting endpoint security operations. |
+| S29 | `mpssvc` | Auto | yes | Windows Defender Firewall service enforcing inbound and outbound network protection rules. |
+| S30 | `NcbService` | Manual | yes | Network Connection Broker maintaining network connectivity state for modern apps and shell. |
+| S31 | `netprofm` | Manual | yes | Network List Service identifying connected networks and applying firewall network profiles. |
+| S32 | `nsi` | Auto | yes | Network Store Interface Service delivering network routing and interface state to the OS stack. |
+| S33 | `Power` | Auto | yes | Core Power service managing sleep states, power plans, battery policies, and hardware transitions. |
+| S34 | `ProfSvc` | Auto | yes | User Profile Service essential for loading, unloading, and maintaining Windows user profiles. |
+| S35 | `qemu-ga` | Auto | yes | Guest control and inventory transport. Exclude from estimates for physical Windows installations. |
+| S36 | `RmSvc` | Manual | yes | Radio Management Service controlling Wi-Fi, Bluetooth, cellular, and Airplane Mode toggles. |
+| S37 | `RpcEptMapper` | Auto | yes | RPC Endpoint Mapper fundamental to resolving RPC interfaces across Windows services. |
+| S38 | `RpcSs` | Auto | yes | Remote Procedure Call service foundational to nearly all Windows subsystem communications. |
+| S39 | `SamSs` | Auto | yes | Security Accounts Manager storing local account credentials and supporting authentication. |
+| S40 | `Schedule` | Auto | yes | Task Scheduler core service required for OS maintenance, security, and servicing tasks. |
+| S41 | `SENS` | Auto | yes | System Event Notification Service tracking logon, network, and power state events for services. |
+| S42 | `ShellHWDetection` | Auto | yes | AutoPlay device arrival notifications. Avoid changing removable-media behavior. |
+| S43 | `sppsvc` | Auto | no | Software Protection service protecting Windows OS activation and digital license state. |
+| S44 | `StateRepository` | Auto | yes | State Repository Service required by Start Menu, Shell, Store, and AppX package state. |
+| S45 | `SystemEventsBroker` | Auto | yes | System Events Broker coordinating background triggers for system and modern apps. |
+| S46 | `TextInputManagementService` | Auto | yes | Text input service required for IMEs, touch keyboard, and typing. |
+| S47 | `Themes` | Auto | yes | Keep desktop themes, accessibility and the shell appearance selected by the user. |
+| S48 | `TimeBrokerSvc` | Manual | yes | Time Broker coordinating timer-based background work for Windows components and apps. |
+| S49 | `TokenBroker` | Manual | yes | Web Account Manager supporting Microsoft Store, Windows Hello, and app authentication tokens. |
+| S50 | `TrustedInstaller` | Manual | yes | Windows Modules Installer required for CBS servicing and OS updates. |
+| S51 | `UserManager` | Auto | yes | User Manager service orchestrating user session runtime components and shell startup. |
+| S52 | `Wcmsvc` | Auto | yes | Windows Connection Manager managing automatic switching across Ethernet, Wi-Fi, and cellular links. |
+| S53 | `WdNisSvc` | Manual | yes | Microsoft Defender Network Inspection Service providing real-time network threat protection. |
+| S54 | `webthreatdefsvc` | Manual | yes | Web Threat Defense security service protecting against phishing and malicious credential reuse. |
+| S55 | `WinDefend` | Auto | yes | Microsoft Defender Antivirus service providing core malware protection. |
+| S56 | `WinHttpAutoProxySvc` | Manual | yes | WinHTTP Web Proxy Auto-Discovery supporting proxy resolution for system and Store traffic. |
+| S57 | `winmgmt` | Auto | yes | Windows Management Instrumentation core service required by OS and Jettison tooling. |
+| S58 | `wlidsvc` | Manual | yes | Microsoft Account Sign-in Assistant needed for Store, license sync, and MSA authentication. |
+| S59 | `WpnService` | Auto | yes | Windows Push Notifications System Service delivering local system alerts and action center toasts. |
+| S60 | `XtaCache` | Auto | yes | ARM64 Prism x86 and x64 translation cache service essential for emulated app compatibility. |
+| S61 | `UdkUserSvc_*` | Manual | yes | Coordinates shell components for the signed-in user. This service received COM calls. |
+| S62 | `webthreatdefusersvc_*` | Auto | yes | Per-user Web Threat Defense service supporting SmartScreen and credential protection. |
+| S63 | `WpnUserService_*` | Auto | yes | Per-user Windows Push Notifications host delivering desktop toast notifications. |
+
+## Scheduled tasks
+
+Paths are relative to `\Microsoft\Windows\` except where an absolute path is shown. The Action column lists the configured executable or the COM handler DLL from the guest registry. For 8 of the 122 COM tasks the in-process DLL was not resolved, so the table retains the class ID. Registration alone does not establish execution. Started means Task Scheduler Operational event 100 since boot in the 65-second sample. A dash means no event observed. The rationale is a risk assessment, not a claim that the underlying feature was exercised.
+
+| ID | Task | Action | Started | Decision | Rationale |
+|---|---|---|---|---|---|
+| T1 | `.NET Framework\.NET Framework NGEN v4.0.30319` | `mscoree.dll` | - | Keep | Compiles 32-bit .NET Framework assemblies into native images during maintenance for app reliability. |
+| T2 | `.NET Framework\.NET Framework NGEN v4.0.30319 64` | `mscoree.dll` | - | Keep | Compiles 64-bit .NET Framework assemblies into native images during idle OS servicing. |
+| T3 | `.NET Framework\.NET Framework NGEN v4.0.30319 64 Critical` | `mscoree.dll` | yes | Keep | Compiles priority 64-bit .NET Framework native images after security or runtime updates. |
+| T4 | `.NET Framework\.NET Framework NGEN v4.0.30319 Arm64` | `mscoree.dll` | - | Keep | Compiles ARM64 .NET Framework assemblies into native images for native compatibility. |
+| T5 | `.NET Framework\.NET Framework NGEN v4.0.30319 Arm64 Critical` | `mscoree.dll` | - | Keep | Compiles critical ARM64 .NET Framework native images promptly after runtime servicing. |
+| T6 | `.NET Framework\.NET Framework NGEN v4.0.30319 Critical` | `mscoree.dll` | yes | Keep | Compiles critical 32-bit .NET Framework native images promptly after updates. |
+| T7 | `AccountHealth\RecoverabilityToastTask` | `AccountHealth.dll` | - | Keep | Alerts the user when Microsoft account recovery or sign-in attention is needed. |
+| T8 | `Active Directory Rights Management Services Client\AD RMS Rights Policy Template Management (Manual)` | `msdrm.dll` | - | Keep | Manual-only AD RMS rights template task that stays dormant unless enterprise RMS is used. |
+| T9 | `AppID\EDP Policy Manager` | `AppLockerCsp.dll` | - | Keep | Refreshes AppID Enterprise Data Protection policy rules for application security boundaries. |
+| T10 | `AppID\PolicyConverter` | `appidpolicyconverter.exe` | - | Keep | Converts AppLocker XML policy definitions into binary format enforced by AppIDSvc. |
+| T11 | `AppID\VerifiedPublisherCertStoreCheck` | `appidcertstorecheck.exe` | - | Keep | Updates the AppLocker verified publisher certificate store for trusted app enforcement. |
+| T12 | `Application Experience\SdbinstMergeDbTask` | `sdbinst.exe` | - | Keep | Merges custom shim compatibility databases installed via sdbinst for legacy app support. |
+| T13 | `applicationdata\appuriverifierdaily` | `AppHostRegistrationVerifier.exe` | - | Keep | Performs daily verification of app-to-website URI handler associations for Store apps. |
+| T14 | `applicationdata\appuriverifierinstall` | `AppHostRegistrationVerifier.exe` | - | Keep | Validates app URI handler registrations when new packaged apps are installed. |
+| T15 | `applicationdata\CleanupTemporaryState` | `rundll32.exe` | - | Keep | Removes orphaned temporary AppData state left behind by packaged apps. |
+| T16 | `applicationdata\DsSvcCleanup` | `dstokenclean.exe` | - | Keep | Cleans up expired Data Sharing Service broker files to keep app data tidy. |
+| T17 | `AppListBackup\Backup` | `AppListBackupLauncher.dll` | - | Keep | Backs up the user's installed app list metadata to protect recovery workflows. |
+| T18 | `AppListBackup\BackupNonMaintenance` | `AppListBackupLauncher.dll` | - | Keep | Runs out-of-band app list backup when installed package inventory changes. |
+| T19 | `AppxDeploymentClient\Pre-staged app cleanup` | `rundll32.exe` | - | Keep | Removes superseded pre-staged AppX packages to keep Store deployment state consistent. |
+| T20 | `AppxDeploymentClient\UCPD velocity` | `UCPDMgr.exe` | - | Keep | Maintains User Choice Protection Driver configuration for default app association integrity. |
+| T21 | `BitLocker\BitLocker Encrypt All Drives` | `edptask.dll` | - | Keep | Supports scheduled BitLocker volume encryption protection policies. |
+| T22 | `BitLocker\BitLocker MDM policy Refresh` | `edptask.dll` | - | Keep | Refreshes BitLocker encryption compliance state for managed or policy-configured devices. |
+| T23 | `Bluetooth\UninstallDeviceTask` | `BthUdTask.exe` | - | Keep | Completes background cleanup when a paired Bluetooth peripheral is uninstalled. |
+| T24 | `BrokerInfrastructure\BgTaskRegistrationMaintenanceTask` | `{E984D939-0E00-4DD9-AC3A-7ACA04745521}` | - | Keep | Maintains background task registrations so core UWP and system brokers stay healthy. |
+| T25 | `capabilityaccessmanager\maintenancetasks` | `rundll32.exe` | - | Keep | Maintains privacy capability access state for microphone, camera, and location controls. |
+| T26 | `CertificateServicesClient\AikCertEnrollTask` | `ngctasks.dll` | - | Keep | Enrolls TPM Attestation Identity Key certificates supporting device security and Windows Hello. |
+| T27 | `CertificateServicesClient\CryptoPolicyTask` | `ngctasks.dll` | - | Keep | Applies cryptographic policy updates and root certificate configurations from Windows. |
+| T28 | `CertificateServicesClient\KeyPreGenTask` | `ngctasks.dll` | yes | Keep | Pre-generates cryptographic key pairs for smooth certificate enrollment and authentication. |
+| T29 | `CertificateServicesClient\SystemTask` | `dimsjob.dll` | - | Keep | Manages machine-level certificate auto-enrollment and renewal for network and security trust. |
+| T30 | `CertificateServicesClient\UserTask` | `dimsjob.dll` | - | Keep | Handles user-level certificate enrollment and renewal for authentication and encryption. |
+| T31 | `CertificateServicesClient\UserTask-Roam` | `dimsjob.dll` | - | Keep | Synchronizes roaming user certificates and credential material when configured. |
+| T32 | `Chkdsk\ProactiveScan` | `pstask.dll` | - | Keep | Runs online NTFS health checks during maintenance to catch file system corruption early. |
+| T33 | `Chkdsk\SyspartRepair` | `bcdboot.exe` | - | Keep | Repairs system partition metadata issues to safeguard OS boot reliability. |
+| T34 | `CloudExperienceHost\CreateObjectTask` | `{E4544ABA-62BF-4C54-AAB2-EC246342626C}` | - | Keep | Initializes CloudExperienceHost COM objects needed by OOBE, account setup, and sign-in dialogs. |
+| T35 | `CloudRestore\Backup` | `CloudRestoreLauncher.dll` | - | Keep | Preserve cloud backup of user settings. |
+| T36 | `CloudRestore\Restore` | `CloudRestoreLauncher.dll` | - | Keep | Preserve restoration of backed-up settings. |
+| T37 | `ConsentUX\UnifiedConsent\UnifiedConsentSyncTask` | `unifiedconsent.dll` | - | Keep | Synchronizes user privacy consent choices across Windows settings experiences. |
+| T38 | `Containers\CmCleanup` | `cmcleanup.dll` | - | Keep | Cleans up obsolete Windows container and sandbox metadata safely. |
+| T39 | `Data Integrity Scan\Data Integrity Check And Scan` | `discan.dll` | - | Keep | Verifies ReFS and storage data integrity metadata to protect stored files from corruption. |
+| T40 | `Data Integrity Scan\Data Integrity Scan` | `discan.dll` | - | Keep | Scans resilient storage volumes during maintenance to detect silent data corruption. |
+| T41 | `Data Integrity Scan\Data Integrity Scan for Crash Recovery` | `discan.dll` | - | Keep | Runs post-crash volume integrity verification to protect file system recovery. |
+| T42 | `Defrag\ScheduledDefrag` | `defrag.exe` | - | Keep | Performs routine SSD TRIM and volume optimization to maintain storage health. |
+| T43 | `Device Information\Device` | `devicecensus.exe` | - | Keep | System-context Device Census. This offline test cannot rule out effects on compatibility assessment. |
+| T44 | `Device Information\Device User` | `devicecensus.exe` | - | Keep | User-context Device Census. Preserve compatibility assessment pending an online update test. |
+| T45 | `Device Setup\Metadata Refresh` | `DeviceSetupManagerAPI.dll` | - | Keep | Refreshes hardware device metadata and icons for connected peripherals. |
+| T46 | `DeviceDirectoryClient\HandleCommand` | `DeviceDirectoryClient.dll` | - | Keep | Processes Device Directory commands supporting Windows account and device management. |
+| T47 | `DeviceDirectoryClient\HandleWnsCommand` | `DeviceDirectoryClient.dll` | - | Keep | Handles WNS-triggered Device Directory actions for Find My Device and account security. |
+| T48 | `DeviceDirectoryClient\IntegrityCheck` | `DeviceDirectoryClient.dll` | - | Keep | Verifies integrity of local device registration records used by Microsoft account features. |
+| T49 | `DeviceDirectoryClient\LocateCommandUserSession` | `DeviceDirectoryClient.dll` | - | Keep | Supports authorized Find My Device location requests in the active user session. |
+| T50 | `DeviceDirectoryClient\RegisterDeviceAccountChange` | `DeviceDirectoryClient.dll` | - | Keep | Updates device registration when user account associations change. |
+| T51 | `DeviceDirectoryClient\RegisterDeviceLocationRightsChange` | `DeviceDirectoryClient.dll` | - | Keep | Updates device directory state when location access permissions are changed. |
+| T52 | `DeviceDirectoryClient\RegisterDevicePeriodic24` | `DeviceDirectoryClient.dll` | - | Keep | Periodically refreshes device registration for Store, licensing, and account services. |
+| T53 | `DeviceDirectoryClient\RegisterDevicePolicyChange` | `DeviceDirectoryClient.dll` | - | Keep | Synchronizes device registration state after relevant security or MDM policy changes. |
+| T54 | `DeviceDirectoryClient\RegisterDeviceProtectionStateChanged` | `DeviceDirectoryClient.dll` | - | Keep | Reports BitLocker and device protection state changes to account recovery services. |
+| T55 | `DeviceDirectoryClient\RegisterDeviceSettingChange` | `DeviceDirectoryClient.dll` | - | Keep | Updates device registration records when key system settings change. |
+| T56 | `DeviceDirectoryClient\RegisterUserDevice` | `DeviceDirectoryClient.dll` | - | Keep | Registers the user's device association for Store, licenses, and account continuity. |
+| T57 | `Diagnosis\RecommendedTroubleshootingScanner` | `MitigationClient.dll` | - | Keep | Keep recommended troubleshooting and automatic repair available. |
+| T58 | `Diagnosis\UnexpectedCodepath` | `UCConfigTask.exe` | - | Keep | UCConfigTask runs on a system event. No independent benefit demonstrated for suppressing it. |
+| T59 | `DirectX\DirectXDatabaseUpdater` | `directxdatabaseupdater.exe` | - | Keep | Updates the DirectX graphics compatibility database for GPU drivers and apps. |
+| T60 | `DirectX\DXGIAdapterCache` | `dxgiadaptercache.exe` | yes | Keep | Refreshes the DXGI display adapter cache to prevent graphics enumeration glitches. |
+| T61 | `DiskCleanup\SilentCleanup` | `cleanmgr.exe` | - | Keep | Performs safe automatic cleanup of stale Windows temporary and servicing files. |
+| T62 | `DiskFootprint\Diagnostics` | `disksnapshot.exe` | - | Keep | Maintains disk usage diagnostic metadata used by Windows Storage settings. |
+| T63 | `DiskFootprint\StorageSense` | `StorageUsage.dll` | - | Keep | Powers user-configured Storage Sense cleanup of temporary files and Recycle Bin. |
+| T64 | `DUSM\dusmtask` | `dusmtask.exe` | - | **Opt-in** | Pair with disabled DusmSvc only. Per-app traffic accounting can become stale. |
+| T65 | `EDP\EDP App Launch Task` | `edptask.dll` | - | Keep | Handles Enterprise Data Protection launch checks for protected corporate apps. |
+| T66 | `EDP\EDP Auth Task` | `edptask.dll` | - | Keep | Refreshes authentication context for Enterprise Data Protection policies. |
+| T67 | `EDP\EDP Inaccessible Credentials Task` | `edptask.dll` | - | Keep | Notifies and recovers access when EDP-protected credentials become unavailable. |
+| T68 | `EDP\StorageCardEncryption Task` | `edptask.dll` | - | Keep | Manages removable storage card encryption when Enterprise Data Protection is active. |
+| T69 | `ExploitGuard\ExploitGuard MDM policy Refresh` | `MitigationConfiguration.dll` | yes | Keep | Refreshes Microsoft Defender Exploit Guard mitigation policies for endpoint security. |
+| T70 | `Flighting\FeatureConfig\ReconcileConfigs` | `fcon.dll` | - | Keep | Reconciles Windows servicing feature configurations delivered with cumulative updates. |
+| T71 | `Flighting\FeatureConfig\ReconcileFeatures` | `fcon.dll` | - | Keep | Maintains feature rollout states tied to Windows servicing and OS stability. |
+| T72 | `Flighting\FeatureConfig\SafeguardsReconciliation` | `fcon.dll` | - | Keep | Applies Windows Update compatibility safeguard holds to prevent broken upgrades. |
+| T73 | `Flighting\OneSettings\RefreshCache` | `wosc.dll` | - | Keep | Refreshes servicing configuration cache used by Windows Update and core OS components. |
+| T74 | `Hotpatch\Monitoring` | `cmd.exe` | - | Keep | Monitors Windows hotpatch security update health and compliance state. |
+| T75 | `input\InputSettingsRestoreDataAvailable` | `InputCloudStore.dll` | - | Keep | Input task restoring saved keyboard, pen, and touch preferences. |
+| T76 | `input\LocalUserSyncDataAvailable` | `InputCloudStore.dll` | - | Keep | Input task synchronizing local user typing and input settings. |
+| T77 | `input\MouseSyncDataAvailable` | `InputCloudStore.dll` | - | Keep | Input task applying mouse pointer and button preference sync data. |
+| T78 | `input\PenSyncDataAvailable` | `InputCloudStore.dll` | - | Keep | Input task applying stylus and pen input preference sync data. |
+| T79 | `input\RemoteMouseSyncDataAvailable` | `InputCloudStore.dll` | - | Keep | Input task synchronizing mouse settings across remote sessions. |
+| T80 | `input\RemotePenSyncDataAvailable` | `InputCloudStore.dll` | - | Keep | Input task synchronizing pen input settings across remote sessions. |
+| T81 | `input\RemoteTouchpadSyncDataAvailable` | `InputCloudStore.dll` | - | Keep | Input task synchronizing touchpad settings across remote sessions. |
+| T82 | `input\syncpensettings` | `SettingsHandlers_Pen.dll` | - | Keep | Input task preserving Surface and stylus pen configuration settings. |
+| T83 | `input\TouchpadSyncDataAvailable` | `InputCloudStore.dll` | - | Keep | Input task applying precision touchpad gesture and sensitivity settings. |
+| T84 | `InstallService\RestoreDevice` | `InstallServiceTasks.dll` | - | Keep | Store InstallService task supporting app restore on device recovery. |
+| T85 | `InstallService\ScanForUpdates` | `InstallServiceTasks.dll` | - | Keep | Microsoft Store task checking for inbox and Store app security updates. |
+| T86 | `InstallService\ScanForUpdatesAsUser` | `InstallServiceTasks.dll` | - | Keep | Per-user Store task scanning installed user apps for updates. |
+| T87 | `InstallService\SmartRetry` | `InstallServiceTasks.dll` | - | Keep | Store task retrying interrupted app installs and updates cleanly. |
+| T88 | `International\Synchronize Language Settings` | `CoreGlobConfig.dll` | yes | Keep | Keeps system UI, welcome screen, and user regional language settings aligned. |
+| T89 | `LanguageComponentsInstaller\Installation` | `LanguageComponentsInstaller.dll` | - | Keep | Installs requested language packs, keyboards, and OCR components reliably. |
+| T90 | `LanguageComponentsInstaller\ReconcileLanguageResources` | `{D0582E3B-3126-4CAA-9155-AC37C912A489}` | - | Keep | Repairs and aligns installed language resources after Windows servicing updates. |
+| T91 | `LanguageComponentsInstaller\Uninstallation` | `LanguageComponentsInstaller.dll` | - | Keep | Cleanly removes unused language components when languages are removed by the user. |
+| T92 | `License Manager\TempSignedLicenseExchange` | `TempSignedLicenseExchangeTask.dll` | - | Keep | Protects Store and OS licensing by exchanging temporary signed app licenses. |
+| T93 | `Location\WindowsActionDialog` | `WindowsActionDialog.exe` | - | Keep | Displays standard Windows location permission prompt dialogs when apps request access. |
+| T94 | `Management\Provisioning\Cellular` | `ProvTool.exe` | - | Keep | Applies carrier and cellular provisioning profiles on tablets and WWAN devices. |
+| T95 | `Management\Provisioning\Logon` | `ProvTool.exe` | - | Keep | Executes configured provisioning package tasks during user logon. |
+| T96 | `MUI\LPRemove` | `lpremove.exe` | - | Keep | Removes orphaned Multilingual User Interface language packs during OS servicing. |
+| T97 | `Multimedia\SystemSoundsService` | `PlaySndSrv.dll` | yes | Keep | Launches the per-session system sounds host for Windows audio notifications. |
+| T98 | `Network Connectivity Status Indicator\NcsiIdentifyUserProxies` | `netprofm.dll` | yes | Keep | Detects user proxy settings so Windows NCSI accurately reports internet connectivity. |
+| T99 | `NlaSvc\WiFiTask` | `WiFiTask.exe` | - | Keep | Updates Network Location Awareness state on Wi-Fi transitions to keep network profiles accurate. |
+| T100 | `PCRPF\PCR Prediction Framework Firmware Update Task` | `rundll32.exe` | - | Keep | Maintains TPM Platform Configuration Register predictions for BitLocker stability across firmware updates. |
+| T101 | `PerformanceTrace\ShowFeedbackToast` | `PerformanceTraceHandler.dll` | - | Off | Performance feedback popup. |
+| T102 | `PerformanceTrace\WhesvcToast` | `PerformanceTraceHandler.dll` | - | Off | Hotkey trace notification. This switch concerns the UI only. |
+| T103 | `PI\Secure-Boot-Update` | `TpmTasks.dll` | - | Keep | Security servicing task updating UEFI Secure Boot DB and DBX revocation databases. |
+| T104 | `PI\Sqm-Tasks` | `TpmTasks.dll` | - | **Opt-in** | Collects TPM and boot configuration information. The separate Secure Boot update and TPM maintenance tasks stay enabled. |
+| T105 | `Plug and Play\Device Install Group Policy` | `pnppolicy.dll` | - | Keep | Applies device installation restriction policies during hardware setup. |
+| T106 | `Plug and Play\Device Install Reboot Required` | `pnpui.dll` | yes | Keep | Notifies the user when newly installed hardware drivers require a restart. |
+| T107 | `Plug and Play\Sysprep Generalize Drivers` | `drvinst.exe` | - | Keep | Supports clean driver generalization during Windows imaging and Sysprep workflows. |
+| T108 | `Pluton\Pluton-Ksp-Provisioning` | `PlutonTasks.dll` | yes | Keep | Provisions Microsoft Pluton hardware security key storage provider for credentials and Hello. |
+| T109 | `Printing\EduPrintProv` | `eduprintprov.exe` | - | Keep | School printer provisioning. The VM has no managed printers to validate this change. |
+| T110 | `Printing\PrinterCleanupTask` | `PrinterCleanupTask.dll` | - | Keep | Keep cleanup for stale printer objects even when printing is currently off. |
+| T111 | `Printing\PrintJobCleanupTask` | `PrinterCleanupTask.dll` | - | Keep | Preserve print job cleanup if the spooler is restored. |
+| T112 | `PushToInstall\LoginCheck` | `sc.exe` | - | Keep | Checks pending Microsoft Store remote app installations on sign-in for Store continuity. |
+| T113 | `PushToInstall\Registration` | `sc.exe` | - | Keep | Maintains Microsoft Store push-to-install device registration for user-initiated Store installs. |
+| T114 | `Ras\MobilityManager` | `rasmbmgr.dll` | - | Keep | Manages VPN and MOBIKE connection continuity across network transitions. |
+| T115 | `RecoveryEnvironment\VerifyWinRE` | `ReAgentTask.dll` | - | Keep | Verifies Windows Recovery Environment health to protect boot repair and rollback capability. |
+| T116 | `ReFsDedupSvc\Initialization` | `{DCFF735B-64F7-45F3-B39C-6C66BBE2120F}` | - | Keep | Initializes ReFS data deduplication state safely when ReFS volumes are present. |
+| T117 | `Registry\RegIdleBackup` | `regidle.dll` | - | Keep | Protects local registry hive backup capability during idle system maintenance. |
+| T118 | `RemoteAssistance\RemoteAssistanceTask` | `RAServer.exe` | - | Keep | Rechecks Remote Assistance policy. Disabling policy processing could leave stale settings. |
+| T119 | `Sense\InstallSenseClient` | `SenseTask.exe` | - | Keep | Supports Microsoft Defender for Endpoint security client servicing when enabled. |
+| T120 | `Servicing\StartComponentCleanup` | `{752073A1-23F2-4396-85F0-8FDB879ED0ED}` | - | Keep | CBS servicing task cleaning superseded WinSxS components after updates. |
+| T121 | `Setup\PITRTask` | `PITRTask.dll` | - | Keep | Supports Windows Setup point-in-time rollback and upgrade recovery metadata. |
+| T122 | `Setup\SetupRecoveryDataTask` | `SetupRecoveryDataTask.dll` | - | Keep | Maintains Windows Setup recovery data to protect OS upgrade rollback paths. |
+| T123 | `Shell\CreateObjectTask` | `shell32.dll` | - | Keep | Initializes core Windows Shell COM objects required for desktop and explorer stability. |
+| T124 | `Shell\IndexerAutomaticMaintenance` | `srchadmin.dll` | - | **Opt-in** | Pair with WSearch disabled. Otherwise the search index loses scheduled maintenance. |
+| T125 | `Shell\ThemesSyncedImageDownload` | `Themes.SsfDownload.ScheduledTask.dll` | - | **Opt-in** | Skip automatic downloads of synced theme images if local wallpaper is sufficient. |
+| T126 | `Shell\UpdateUserPictureTask` | `Windows.UI.Immersive.dll` | - | Keep | Refreshes the user's account profile picture shown in Start and Settings. |
+| T127 | `Shell\UpdateUserPictureTaskContained` | `Windows.UI.Immersive.dll` | - | Keep | Updates contained user profile avatar metadata for local and Microsoft accounts. |
+| T128 | `SoftwareProtectionPlatform\SvcRestartTask` | `sppcext.dll` | - | Keep | Protects Windows activation by scheduling Software Protection license renewal checks. |
+| T129 | `SoftwareProtectionPlatform\SvcRestartTaskLogon` | `sppcext.dll` | yes | Keep | Verifies Windows digital license state at logon to prevent false activation warnings. |
+| T130 | `SoftwareProtectionPlatform\SvcRestartTaskNetwork` | `sppcext.dll` | - | Keep | Completes pending Windows activation checks once network connectivity becomes available. |
+| T131 | `SpacePort\SpaceAgentTask` | `SpaceAgent.exe` | - | Keep | Monitors Storage Spaces pools and virtual disks to protect stored data. |
+| T132 | `SpacePort\SpaceManagerTask` | `spaceman.exe` | - | Keep | Performs Storage Spaces pool maintenance and resilience health updates. |
+| T133 | `Speech\SpeechModelDownloadTask` | `SpeechModelDownload.exe` | - | Keep | Preserve speech model updates and voice input for users who depend on them. |
+| T134 | `StateRepository\MaintenanceTasks` | `rundll32.exe` | - | Keep | Maintenance task keeping the AppX and Shell StateRepository database healthy. |
+| T135 | `Storage Tiers Management\Storage Tiers Management Initialization` | `{5C9AB547-345D-4175-9AF6-65133463A100}` | - | Keep | Initializes Storage Spaces tiering metadata when tiered storage volumes are configured. |
+| T136 | `Subscription\EnableLicenseAcquisition` | `ClipRenew.exe` | yes | Keep | Protects Windows Enterprise and Pro subscription license acquisition and activation continuity. |
+| T137 | `Sustainability\PowerGridForecastTask` | `PowerGridForecastTask.dll` | yes | Keep | Provides grid carbon-intensity hints used by Windows Update scheduling when enabled. |
+| T138 | `Sysmain\ResPriStaticDbSync` | `sysmain.dll` | - | **Opt-in** | Pair with disabled SysMain. Skips the reserved priority database sync. |
+| T139 | `Sysmain\WsSwapAssessmentTask` | `rundll32 / sysmain.dll` | - | **Opt-in** | Pair with disabled SysMain. Skips the working set swap assessment. |
+| T140 | `SystemRestore\SR` | `srtasks.exe` | - | Keep | Protects scheduled System Restore checkpoints for OS recovery and rollback safety. |
+| T141 | `Task Manager\Interactive` | `wdc.dll` | - | Keep | Supports interactive Task Manager launch and startup diagnostics integration. |
+| T142 | `TextServicesFramework\MsCtfMonitor` | `MsCtfMonitor.dll` | yes | Keep | Text Services Framework host required for keyboard layouts, IMEs, and touch input. |
+| T143 | `Time Synchronization\ForceSynchronizeTime` | `TimeSyncTask.dll` | - | Keep | Forces NTP clock synchronization to protect TLS certificates, Kerberos, and security tokens. |
+| T144 | `Time Synchronization\SynchronizeTime` | `sc.exe` | - | Keep | Keeps the system clock accurate for network authentication, Store, and Windows Update. |
+| T145 | `Time Zone\SynchronizeTimeZone` | `tzsync.exe` | - | Keep | Updates automatic time zone state accurately when traveling across regions. |
+| T146 | `TPM\Tpm-HASCertRetr` | `TpmTasks.dll` | - | Keep | Retrieves TPM Health Attestation certificates supporting device security and Windows Hello. |
+| T147 | `TPM\Tpm-Maintenance` | `TpmTasks.dll` | yes | Keep | Performs routine TPM initialization and health checks protecting BitLocker and Hello credentials. |
+| T148 | `TPM\Tpm-PreAttestationHealthCheck` | `TpmTasks.dll` | yes | Keep | Checks TPM attestation readiness prior to hardware-backed security operations. |
+| T149 | `UpdateOrchestrator\Report policies` | `usoclient.exe` | - | Keep | Windows Update task reporting active update policy compliance. |
+| T150 | `UpdateOrchestrator\Schedule Scan` | `usoclient.exe` | - | Keep | Windows Update Orchestrator task scheduling security and cumulative update scans. |
+| T151 | `UpdateOrchestrator\Schedule Scan Static Task` | `usoclient.exe` | - | Keep | Fallback task ensuring Windows Update scans still run if dynamic schedules reset. |
+| T152 | `UpdateOrchestrator\Schedule Work` | `usoclient.exe` | - | Keep | Windows Update Orchestrator task coordinating download and install stages. |
+| T153 | `UpdateOrchestrator\Start Oobe Expedite Work` | `usoclient.exe` | - | Keep | Servicing task applying critical security patches after OOBE. |
+| T154 | `UpdateOrchestrator\StartOobeAppsScanAfterUpdate` | `usoclient.exe` | - | Keep | Store and update servicing task updating inbox apps after feature upgrades. |
+| T155 | `UpdateOrchestrator\StartOobeAppsScan_LicenseAccepted` | `usoclient.exe` | - | Keep | Post-setup task scanning inbox apps for updates after license acceptance. |
+| T156 | `UpdateOrchestrator\UIEOrchestrator` | `UIEOrchestratorStub.exe` | - | Keep | Windows Update servicing orchestrator coordinating update install UX. |
+| T157 | `UpdateOrchestrator\USO_UxBroker` | `MusNotification.exe` | - | Keep | Update Session Orchestrator broker displaying restart and update notifications. |
+| T158 | `UpdateOrchestrator\UUS Failover Task` | `MLEngineStub.exe` | - | Keep | Unified Update Stack failover task ensuring Windows Update remains recoverable. |
+| T159 | `UPnP\UPnPHostConfig` | `sc.exe` | - | Keep | Configures UPnP Device Host network discovery settings when local media or device hosting is used. |
+| T160 | `UsageAndQualityInsights\UsageAndQualityInsights-MaintenanceTask` | `Microsoft.Data.UsageAndQualityInsights.MaintenanceTask.exe` | - | Off | Usage and Quality Insights maintenance. Requires LocalSystem. |
+| T161 | `USB\Usb-Notifications` | `UsbTask.dll` | - | Keep | Notifies the user about USB power, charging, or speed issues on USB-C and Thunderbolt ports. |
+| T162 | `WaaSMedic\PerformRemediation` | `{72566E27-1ABB-4EB3-B4F0-EB431CB1CB32}` | - | Keep | Windows Update Medic task repairing broken update components automatically. |
+| T163 | `WCM\WiFiTask` | `WiFiTask.exe` | - | Keep | Manages Wi-Fi connection switching and Windows Connection Manager wireless state. |
+| T164 | `WDI\ResolutionHost` | `wdi.dll` | - | Keep | Hosts Windows Diagnostic Infrastructure local fault resolution for disk and system issues. |
+| T165 | `Windows Defender\Windows Defender Cache Maintenance` | `MpCmdRun.exe` | - | Keep | Defender task maintaining malware scan and signature caches. |
+| T166 | `Windows Defender\Windows Defender Cleanup` | `MpCmdRun.exe` | - | Keep | Defender task removing expired threat quarantine and scan artifacts. |
+| T167 | `Windows Defender\Windows Defender Scheduled Scan` | `MpCmdRun.exe` | - | Keep | Defender task performing scheduled background antimalware scans. |
+| T168 | `Windows Defender\Windows Defender Verification` | `MpCmdRun.exe` | - | Keep | Defender task verifying security engine and definition integrity. |
+| T169 | `Windows Filtering Platform\BfeOnServiceStartTypeChange` | `rundll32.exe` | - | Keep | Restores Windows Firewall and WFP filter state if Base Filtering Engine start type changes. |
+| T170 | `WindowsAI\ClickToDo\ModelCachingIdle` | `ShellConfigTask.dll` | - | Off | Click to Do model caching on idle. Requires LocalSystem. |
+| T171 | `WindowsAI\ClickToDo\ModelCachingLimit` | `ShellConfigTask.dll` | - | Off | Click to Do model task triggered by registration. Requires LocalSystem. |
+| T172 | `WindowsAI\ClickToDo\ModelCachingUpdate` | `ShellConfigTask.dll` | - | Off | Click to Do model task triggered by a notification. Requires LocalSystem. |
+| T173 | `WindowsAI\Recall\PolicyConfiguration` | `ShellConfigTask.dll` | yes | Keep | Applies Recall policy configuration so user or Jettison disable policies are enforced cleanly. |
+| T174 | `WindowsAI\Settings\InitialConfiguration` | `SettingsConfigTask.dll` | - | Keep | Runs initial Windows AI settings configuration and honors configured policy restrictions. |
+| T175 | `WindowsColorSystem\Calibration Loader` | `mscms.dll` | yes | Keep | Loads ICC display color profiles and calibration curves at logon for accurate colors. |
+| T176 | `WindowsUpdate\Refresh Group Policy Cache` | `UpdatePolicy.dll` | - | Keep | Windows Update task refreshing configured Windows Update policy settings. |
+| T177 | `WindowsUpdate\Scheduled Start` | `sc.exe` | - | Keep | Windows Update task starting the update service for scheduled security patching. |
+| T178 | `Wininet\CacheTask` | `wininet.dll` | yes | Keep | Maintains WinINet HTTP cache hygiene for legacy Win32 apps and system web requests. |
+| T179 | `WlanSvc\CDSSync` | `WiFiCloudStore.dll` | - | Keep | Keep Wireless LAN synchronization. No wireless hardware was available for testing. |
+| T180 | `WlanSvc\MoProfileManagement` | `WlanMediaManager.dll` | - | Keep | Manages mobile operator Wi-Fi offload and Passpoint profiles for seamless connectivity. |
+| T181 | `WOF\WIM-Hash-Management` | `WofTasks.dll` | - | Keep | Servicing task maintaining Windows Overlay Filter WIMBoot and CompactOS hashes. |
+| T182 | `WOF\WIM-Hash-Validation` | `WofTasks.dll` | - | Keep | Servicing task validating CompactOS and WIM-backed system file integrity. |
+| T183 | `WwanSvc\NotificationTask` | `WiFiTask.exe` | - | Keep | Handles cellular WWAN modem status notifications on LTE and 5G tablets and laptops. |
+| T184 | `WwanSvc\OobeDiscovery` | `MBMediaManager.dll` | yes | Keep | Detects cellular WWAN hardware and SIM profiles during initial setup and hardware changes. |
+| T185 | `\SoftLanding\[user]\SoftLandingCreativeManagementTask` | `{F576B2F9-7850-4226-ADB0-E5993FED4F02}` | - | Keep | Disabling this user task did not prevent the separate sign-in COM activation. See the SoftLanding trace. |
+
+## Background COM traffic
+
+The [interface and process pairs](com-interfaces.csv) contain 550 rows grouped by IID, caller and server, counting each observed restart of a PID as a separate process. Of 190 distinct IIDs, 109 had names under `HKCR\Interface\{IID}` in the guest. The remaining 81 have blank names. An interface name alone cannot identify the implementing module.
+
+We used a guest boot ETW autologger with Microsoft-Windows-Kernel-Process (keyword 0x10) and Microsoft-Windows-COM-Perf, level 5. The trace stopped before the first inventory. [Measure-GuestCom.ps1](../tests/Measure-GuestCom.ps1) reads the ETL locally. Kernel process starts provided image names. Service names were joined by PID in the same boot. Multiple names denote a shared host, not proof that each service received a call. A COM destination may be a transient worker or a callback. There is no evidence here for disabling an entire broker.
+
+Client events 39/41 and server events 43/45 describe different sides of a call. Do not add the counts. We observed 4,267 client events and 4,222 receives with positive, distinct PIDs, across 52 destination processes. We excluded 3,250 records with missing or same-process endpoints. This does not enumerate in-process objects or unused COM registrations. IDs are local to this boot. All listed destinations were retained.
+
+| PID | Image | Hosted service or interpretation | Clients | IIDs | Client events | Receives |
+|---|---|---|---:|---:|---:|---:|
+| 2688 | `svchost.exe` | StateRepository | 11 | 53 | 2214 | 2409 |
+| 1580 | `svchost.exe` | netprofm | 14 | 7 | 306 | 344 |
+| 2132 | `svchost.exe` | UserManager | 9 | 8 | 220 | 307 |
+| 3708 | `sihost.exe` | Shell infrastructure | 10 | 24 | 220 | 263 |
+| 4348 | `explorer.exe` | Desktop and file manager | 7 | 25 | 107 | 143 |
+| 4832 | `RuntimeBroker.exe` | Packaged app broker | 4 | 26 | 136 | 138 |
+| 2528 | `svchost.exe` | TokenBroker | 6 | 8 | 99 | 121 |
+| 1764 | `svchost.exe` | EventSystem | 4 | 7 | 80 | 90 |
+| 4460 | `svchost.exe` | UdkUserSvc_* | 3 | 9 | 42 | 46 |
+| 3432 | `svchost.exe` | camsvc | 4 | 6 | 38 | 45 |
+| 3980 | `svchost.exe` | WpnUserService_* | 4 | 11 | 30 | 42 |
+| 2432 | `TiWorker.exe` | Windows servicing | 2 | 4 | 19 | 18 |
+| 2808 | `svchost.exe` | ShellHWDetection | 2 | 5 | 13 | 15 |
+| 3724 | `svchost.exe` | RmSvc | 3 | 5 | 12 | 14 |
+| 5912 | `dllhost.exe` | IWebPlatStorageBroker called by SearchHost and a surrogate | 3 | 3 | 8 | 12 |
+| 2660 | `SearchHost.exe` | Search UI, separate from the indexer | 4 | 4 | 10 | 11 |
+| 4104 | `StartMenuExperienceHost.exe` | Start menu | 3 | 5 | 10 | 11 |
+| 1008 | `svchost.exe` | webthreatdefsvc | 2 | 3 | 6 | 10 |
+| 5956 | `dllhost.exe` | WebPlatformStorageServer, IWebPlatStorageCom from SearchHost | 3 | 3 | 6 | 10 |
+| 1132 | `mscorsvw.exe` | Transient .NET optimization | 1 | 5 | 9 | 9 |
+| 3092 | `mscorsvw.exe` | Transient .NET optimization | 1 | 5 | 9 | 9 |
+| 3776 | `mscorsvw.exe` | Transient .NET optimization | 1 | 5 | 9 | 9 |
+| 3828 | `mscorsvw.exe` | Transient .NET optimization | 1 | 5 | 9 | 9 |
+| 3852 | `mscorsvw.exe` | Transient .NET optimization | 1 | 5 | 9 | 9 |
+| 3932 | `mscorsvw.exe` | Transient .NET optimization | 1 | 5 | 9 | 9 |
+| 3964 | `mscorsvw.exe` | Transient .NET optimization | 1 | 5 | 9 | 9 |
+| 4032 | `mscorsvw.exe` | Transient .NET optimization | 1 | 5 | 9 | 9 |
+| 4088 | `mscorsvw.exe` | Transient .NET optimization | 1 | 5 | 9 | 9 |
+| 2116 | `svchost.exe` | DispBrokerDesktopSvc | 2 | 5 | 8 | 9 |
+| 1160 | `LogonUI.exe` | Sign-in interface | 2 | 2 | 8 | 8 |
+| 556 | `svchost.exe` | BrokerInfrastructure, DcomLaunch, Power, SystemEventsBroker | 1 | 2 | 6 | 6 |
+| 4580 | `smartscreen.exe` | Windows reputation protection | 2 | 4 | 5 | 6 |
+| 4752 | `SppExtComObj.Exe` | Licensing broker | 2 | 4 | 5 | 6 |
+| 3048 | `svchost.exe` | WpnService | 2 | 4 | 4 | 6 |
+| 2452 | `svchost.exe` | iphlpsvc | 1 | 1 | 5 | 5 |
+| 4844 | `slui.exe` | Activation UI | 2 | 4 | 4 | 5 |
+| 1948 | `svchost.exe` | SENS | 1 | 1 | 4 | 4 |
+| 3904 | `svchost.exe` | webthreatdefusersvc_* | 1 | 1 | 4 | 4 |
+| 4228 | `dllhost.exe` | Explorer client, specific surrogate class unresolved | 2 | 2 | 2 | 4 |
+| 6044 | `mobsync.exe` | Sync Center, preserve offline files | 2 | 3 | 2 | 4 |
+| 3612 | `ngen.exe` | Native image generation | 3 | 1 | 3 | 3 |
+| 3620 | `ngen.exe` | Native image generation | 3 | 1 | 3 | 3 |
+| 3628 | `ngen.exe` | Native image generation | 3 | 1 | 3 | 3 |
+| 2288 | `svchost.exe` | Audiosrv | 2 | 3 | 2 | 3 |
+| 4912 | `svchost.exe` | LicenseManager | 2 | 3 | 2 | 3 |
+| 5276 | `SoftLandingTask.exe` | Shell refresh registration, see linked investigation | 2 | 3 | 2 | 3 |
+| 1236 | `svchost.exe` | DsmSvc | 1 | 1 | 2 | 2 |
+| 2772 | `svchost.exe` | Wcmsvc | 1 | 1 | 2 | 2 |
+| 1276 | `svchost.exe` | CryptSvc | 1 | 1 | 1 | 1 |
+| 1808 | `TrustedInstaller.exe` | TrustedInstaller | 1 | 1 | 1 | 1 |
+| 2868 | `svchost.exe` | BFE, mpssvc | 1 | 1 | 1 | 1 |
+| 884 | `svchost.exe` | RpcEptMapper, RpcSs | 38 | 1 | 531 | 0 |
+
+The two storage interfaces were identified by matching captured IIDs against the guest registry. The session for PID 4228 showed only COM infrastructure traffic. No application class was inferred. See [SoftLanding](all-profile-audit.md#boot-etw-activation-trace) for the separate shell activation analysis.
+
+### Separate 65-second idle trace
+
+No kernel provider was active in this short capture. We matched process names only where PID and nonzero start time agreed before and after. PID 5844 disappeared and was not attributed. In particular a PID seen earlier in the boot cannot safely identify a later process. No independent persistent optional server was established.
+
+| PID | Image | Service or limitation | Client events | Receives |
+|---|---|---|---:|---:|
+| 1580 | svchost | netprofm | 5 | 7 |
+| 2204 | svchost | winmgmt | 5 | 5 |
+| 5844 | unresolved | PID absent at end of sample | 4 | 4 |
+| 1296 | svchost | wscsvc (later service query) | 1 | 1 |
+| 884 | svchost | RpcEptMapper, RpcSs | 2 | 0 |
+
+## Sources and limits
+
+The guest task XML, service configuration, process events and traces are the primary evidence. Microsoft describes [SQM inventory](https://learn.microsoft.com/windows-server/remote/remote-desktop-services/remote-desktop-services-vdi-optimize-configuration), [power grid forecasts](https://learn.microsoft.com/uwp/api/windows.devices.power.powergridforecast) and [service responsibilities for IoT](https://learn.microsoft.com/windows/iot/iot-enterprise/optimize/services). VDI and IoT recommendations do not establish safety on a general-purpose Pro installation. Raw traces, account identifiers and command lines stay outside source control.
