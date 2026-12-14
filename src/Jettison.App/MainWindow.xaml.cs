@@ -267,12 +267,20 @@ public partial class MainWindow : Window
                 var apply = await _vm.ApplySelectedAsync(dlg.SelectedRunId, dlg.RestartExplorer);
                 int applied = apply.Items.Count(i => i.Status == "Applied");
                 int already = apply.Items.Count(i => i.Status == "AlreadyCompliant");
+                int skipped = apply.Items.Count(i => i.Status is "SkippedIneligible" or "SkippedMdmManaged");
+                var failedItems = apply.Items.Where(i => i.Status == "Failed").ToList();
+                var summary = $"Apply {(failedItems.Count > 0 ? "completed with errors" : "complete")} (RunId: {apply.RunId}).\nApplied: {applied}\nAlready compliant: {already}";
+                if (skipped > 0)
+                    summary += $"\nSkipped: {skipped}";
+                if (failedItems.Count > 0)
+                    summary += $"\nFailed: {failedItems.Count}\n" + string.Join("\n", failedItems.Select(f => $"  • {f.Id}: {f.Reason}"));
+                summary += $"\nSnapshot: {apply.SnapshotPath}";
                 MessageBox.Show(
                     this,
-                    $"Apply complete (RunId: {apply.RunId}).\nApplied: {applied}\nAlready compliant: {already}\nSnapshot: {apply.SnapshotPath}",
+                    summary,
                     "Jettison",
                     MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                    failedItems.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
             }
         }
         catch (Exception ex)
@@ -329,11 +337,12 @@ public partial class MainWindow : Window
         if (sender is not Button { Tag: RollbackItemVm item } || string.IsNullOrWhiteSpace(item.WinGetId)) return;
         try
         {
-            var (rc, output) = await _vm.ReinstallAppxAsync(item.WinGetId, item.Item.PackageName ?? item.Title);
+            var targetName = item.Item.PackageName ?? item.Title;
+            var (rc, output) = await _vm.ReinstallAppxAsync(item.WinGetId, targetName, item.Item.Kind);
             MessageBox.Show(
                 this,
                 rc == 0
-                    ? $"Successfully reinstalled {item.Item.PackageName}."
+                    ? $"Successfully reinstalled {targetName}."
                     : $"WinGet exited with code {rc}:\n\n{output}",
                 "Jettison Reinstall",
                 MessageBoxButton.OK,

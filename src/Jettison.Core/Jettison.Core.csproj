@@ -12,5 +12,6 @@
     <EmbeddedResource Include="..\..\debloat\profiles.json" LogicalName="Jettison.Core.profiles.json" />
     <EmbeddedResource Include="..\..\debloat\THIRD-PARTY-NOTICES.md" LogicalName="Jettison.Core.THIRD-PARTY-NOTICES.md" />
     <EmbeddedResource Include="..\..\debloat\start2.bin" LogicalName="Jettison.Core.start2.bin" />
+    <EmbeddedResource Include="..\..\debloat\onedrive-25.087.0506.0001.tsv" LogicalName="Jettison.Core.onedrive-25.087.0506.0001.tsv" />
   </ItemGroup>
 </Project>

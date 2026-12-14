@@ -79,6 +79,7 @@ public sealed class AppStrings : INotifyPropertyChanged
     public string FilterOptional => T("Optional", "Опционально");
     public string FilterXbox => T("Xbox", "Xbox");
     public string FilterMedia => T("Media", "Медиа");
+    public string FilterOneDrive => T("OneDrive", "OneDrive");
     public string SearchToolTip => T("Filter by title, item ID, registry path, or package name", "Поиск по названию, ID, пути реестра или пакету");
     public string ClearSearchToolTip => T("Clear search", "Очистить поиск");
 
@@ -100,6 +101,7 @@ public sealed class AppStrings : INotifyPropertyChanged
     public string RollbackStartPins => T("Reversible start2.bin backup", "Обратимый бэкап start2.bin");
     public string RollbackCapability => T("Reinstall via Windows Update", "Переустановка через WU");
     public string RollbackAppx => T("Reinstall via Store / WinGet", "Переустановка через Store / WinGet");
+    public string RollbackWinGet => T("Reinstall via WinGet", "Переустановка через WinGet");
     public string StatusApplied => T("Applied", "Применено");
     public string StatusPending => T("Pending", "Ожидает");
     public string StatusNeedsAdmin => T("Needs Admin", "Нужен Админ");
@@ -179,11 +181,11 @@ public sealed class AppStrings : INotifyPropertyChanged
         "Выберите сохранённый снимок слева, чтобы проверить статус отката и внешние изменения.");
 
     public string FormatRollbackBannerConflicts(int conflicts, int willRestore, int reinstall) => T(
-        $"{conflicts} conflict(s) detected (modified externally after Apply). Safe Rollback preserves conflicts; Force Rollback overwrites them. ({willRestore} clean to restore, {reinstall} Appx require reinstall.)",
+        $"{conflicts} conflict(s) detected (modified externally after Apply). Safe Rollback preserves conflicts; Force Rollback overwrites them. ({willRestore} clean to restore, {reinstall} item(s) require reinstall.)",
         $"Обнаружено конфликтов: {conflicts} (изменено извне после применения). Безопасный откат сохранит их; принудительный перезапишет. (Готово к откату: {willRestore}, требуют переустановки: {reinstall}.)");
 
     public string FormatRollbackBannerClean(int willRestore, int reinstall) => T(
-        $"Clean rollback ready: {willRestore} item(s) will be restored with 0 conflicts; {reinstall} Appx item(s) marked ReinstallRequired.",
+        $"Clean rollback ready: {willRestore} item(s) will be restored with 0 conflicts; {reinstall} item(s) marked ReinstallRequired.",
         $"Готово к чистому откату: будет восстановлено {willRestore} без конфликтов; требуют переустановки: {reinstall}.");
 
     public string FormatScanComplete(int applied, int total, int pending, int runs) => T(

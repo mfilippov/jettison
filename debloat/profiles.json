@@ -97,9 +97,9 @@
     },
     {
       "id": "all",
-      "title": "Everything (all 122 tweaks at once)",
-      "description": "Applies the entire 122-item catalog at once: Lean + DISM Optional Features + Windows Capabilities (keeping Hello.Face) + Hardening (incl. real start2.bin Start Menu pin cleanup & lmhosts) + Dev & Power tweaks + Xbox apps/services/task + Media/Notepad/Paint removal. Keeps Store, Windows Update, Hello.Face, and Defender intact.",
-      "categories": ["ui", "privacy", "edge", "tasks", "features", "capabilities", "hardening", "dev", "appx", "system", "appx-optional", "appx-xbox", "appx-media"]
+      "title": "Everything (all 123 tweaks at once)",
+      "description": "Applies the entire 123-item catalog at once: Lean + DISM Optional Features + Windows Capabilities (keeping Hello.Face) + Hardening (incl. real start2.bin Start Menu pin cleanup & lmhosts) + Dev & Power tweaks + Xbox apps/services/task + Media/Notepad/Paint removal + current-user OneDrive uninstall. Keeps Store, Windows Update, Hello.Face, and Defender intact.",
+      "categories": ["ui", "privacy", "edge", "tasks", "features", "capabilities", "hardening", "dev", "appx", "system", "appx-optional", "appx-xbox", "appx-media", "onedrive"]
     }
   ]
 }

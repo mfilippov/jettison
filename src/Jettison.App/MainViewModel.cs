@@ -61,7 +61,9 @@ public sealed class CatalogItemVm : ObservableObject
         "RestoreOptionalFeature" => AppStrings.Current.RollbackFeature,
         "RestoreStartPinsBackup" => AppStrings.Current.RollbackStartPins,
         "ReinstallCapability" => AppStrings.Current.RollbackCapability,
-        "ReinstallRequired" => AppStrings.Current.RollbackAppx,
+        "ReinstallRequired" => Scan.Kind == "onedrive-uninstall"
+            ? AppStrings.Current.RollbackWinGet
+            : AppStrings.Current.RollbackAppx,
         _ => Scan.RollbackMethod
     };
     public string RollbackNotes => Scan.RollbackNotes;
@@ -87,6 +89,7 @@ public sealed class CatalogItemVm : ObservableObject
         "appx-optional" => "\uE74C", // Package / Optional Apps
         "appx-xbox" => "\uE7FC",     // Game / Xbox
         "appx-media" => "\uE8B2",    // Photo/Video / Media Apps
+        "onedrive" => "\uE753",      // Cloud / OneDrive
         _ => "\uE946"
     };
 
@@ -105,6 +108,7 @@ public sealed class CatalogItemVm : ObservableObject
         "appx-optional" => new SolidColorBrush(Color.FromArgb(36, 157, 93, 0)),
         "appx-xbox" => new SolidColorBrush(Color.FromArgb(36, 16, 124, 16)),
         "appx-media" => new SolidColorBrush(Color.FromArgb(36, 194, 57, 179)),
+        "onedrive" => new SolidColorBrush(Color.FromArgb(36, 0, 120, 212)),
         _ => new SolidColorBrush(Color.FromArgb(32, 128, 128, 128))
     };
 
@@ -186,6 +190,15 @@ public sealed class CatalogItemVm : ObservableObject
                 lines.Add($"Start Menu Layout: {sp.UserStartBinPath} ({(sp.UserStartBinExists ? $"{sp.UserStartBinSize} bytes" : "Absent")})");
                 lines.Add($"Default Profile Layout: {(sp.DefaultStartBinExists ? "Present" : "Not set")} | ConfigureStartPins Policy: {(sp.PolicyConfigured ? "Configured" : "Not set")}");
             }
+            else if (Scan.OneDriveState is not null)
+            {
+                var od = Scan.OneDriveState;
+                lines.Add($"CurrentUser OneDrive: {(od.Installed ? "Installed" : od.SetupRunning ? "Setup in progress" : "Not installed")}");
+                lines.Add($"Current-session OneDriveSetup.exe: {(od.SetupRunning ? "Running" : "Not running")}");
+                lines.Add($"HKCU Uninstall Key: {(od.UninstallKeyPresent ? $"{od.UninstallKeyPath} (v{od.InstalledVersion ?? "unknown"})" : "Absent")}");
+                lines.Add($"OneDrive.exe: {(od.OneDriveExeExists ? $"Present ({od.OneDriveExePath})" : $"Absent ({od.OneDriveExePath})")}");
+                lines.Add($"Trusted Uninstaller: {od.SetupExePath} ({(od.SetupExeExists ? "Present" : "Not found")})");
+            }
             else if (Scan.AppxState is not null)
             {
                 var a = Scan.AppxState;
@@ -212,7 +225,7 @@ public sealed class RollbackItemVm
     public string Title => string.IsNullOrWhiteSpace(Item.Title) ? Item.Id : Item.Title;
     public string Category => Item.Category.ToUpperInvariant();
     public string Status => Item.Status;
-    public bool IsAppxReinstall => Item.Kind == "appx" && Item.Status == "ReinstallRequired" && !string.IsNullOrWhiteSpace(Item.WinGetId);
+    public bool IsAppxReinstall => Item.Kind is "appx" or "onedrive-uninstall" && Item.Status == "ReinstallRequired" && !string.IsNullOrWhiteSpace(Item.WinGetId);
     public string? WinGetId => Item.WinGetId;
     public string? ReinstallCommand => Item.ReinstallCommand;
 
@@ -232,6 +245,12 @@ public sealed class RollbackItemVm
             if (Item.Kind == "appx")
             {
                 return $"Package={Item.PackageName} | CurrentUserNow={Item.CurrentUserInstalledNow} | ProvisionedNow={Item.ProvisionedInstalledNow} | AppDataBefore={Item.AppDataExistedBefore} -> Now={Item.AppDataExistsNow}";
+            }
+            if (Item.Kind == "onedrive-uninstall")
+            {
+                return Item.Status == "ReinstallRequired" && !string.IsNullOrWhiteSpace(Item.ReinstallCommand)
+                    ? $"CurrentUserInstalledNow={Item.CurrentUserInstalledNow} | Reinstall: {Item.ReinstallCommand}"
+                    : Item.Note ?? $"CurrentUserInstalledNow={Item.CurrentUserInstalledNow}";
             }
             if (Item.Kind == "windows-capability")
             {
@@ -821,7 +840,9 @@ public sealed class MainViewModel : ObservableObject
                         StatusMessage = $"Applying ({cur}/{total}): {title}";
                     });
                 }));
-            StatusMessage = $"Apply finished (RunId={report.RunId}, Snapshot={report.SnapshotAction}).";
+            StatusMessage = report.HasFailures
+                ? $"Apply finished with {report.FailedCount} failure(s) (RunId={report.RunId}, Snapshot={report.SnapshotAction})."
+                : $"Apply finished (RunId={report.RunId}, Snapshot={report.SnapshotAction}).";
             return report;
         }
         finally
@@ -887,14 +908,19 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
-    public async Task<(int ExitCode, string Output)> ReinstallAppxAsync(string wingetId, string packageName)
+    public async Task<(int ExitCode, string Output)> ReinstallAppxAsync(string wingetId, string packageName, string kind = "appx")
     {
         IsBusy = true;
         ProgressIndeterminate = true;
-        StatusMessage = $"Reinstalling {packageName} ({wingetId}) via WinGet msstore...";
+        bool isOneDrive = kind.Equals("onedrive-uninstall", StringComparison.OrdinalIgnoreCase);
+        StatusMessage = isOneDrive
+            ? $"Reinstalling {packageName} ({wingetId}) via WinGet..."
+            : $"Reinstalling {packageName} ({wingetId}) via WinGet msstore...";
         try
         {
-            var res = await Task.Run(() => AppxEngine.ReinstallViaWinGet(wingetId));
+            var res = await Task.Run(() => isOneDrive
+                ? OneDriveEngine.ReinstallViaWinGet(wingetId)
+                : AppxEngine.ReinstallViaWinGet(wingetId));
             StatusMessage = res.ExitCode == 0
                 ? $"Reinstalled {packageName} cleanly."
                 : $"WinGet reinstall exited with code {res.ExitCode}.";

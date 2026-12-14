@@ -288,6 +288,51 @@ public sealed class AppliedStartPinsRecord
     public string? MarkerOriginalValue { get; set; }
 }
 
+public sealed class OneDriveState
+{
+    public bool UninstallKeyPresent { get; set; }
+    public string? UninstallKeyPath { get; set; }
+    public string? InstalledVersion { get; set; }
+    public string OneDriveExePath { get; set; } = "";
+    public bool OneDriveExeExists { get; set; }
+    public string SetupExePath { get; set; } = "";
+    public bool SetupExeExists { get; set; }
+    public bool SetupRunning { get; set; }
+    public bool ClientRunning { get; set; }
+    public bool MachineInstalled { get; set; }
+    public bool Installed { get; set; }
+    public string ResidueDirPath { get; set; } = "";
+    public bool ResidueDirExists { get; set; }
+    public int ResidueEligibleFileCount { get; set; }
+    public long ResidueEligibleBytes { get; set; }
+    public int ResiduePreservedMismatchCount { get; set; }
+    public string? ResidueBlockedReason { get; set; }
+    public string? ResidueError { get; set; }
+    public bool Compliant { get; set; }
+}
+
+public sealed class AppliedOneDriveRecord
+{
+    public bool Changed { get; set; }
+    public string Status { get; set; } = "";
+    public string? Reason { get; set; }
+    public bool Uninstalled { get; set; }
+    public bool ResidueCleaned { get; set; }
+    public string SetupExePath { get; set; } = "";
+    public int? SetupExitCode { get; set; }
+    public string ResidueDirPath { get; set; } = "";
+    public int ResidueRemovedFileCount { get; set; }
+    public long ResidueRemovedBytes { get; set; }
+    public int ResiduePreservedFileCount { get; set; }
+    public int ResidueFailedCount { get; set; }
+    public List<string>? ResidueErrors { get; set; }
+    public string? ResidueSkippedReason { get; set; }
+    public OneDriveState? Before { get; set; }
+    public OneDriveState? After { get; set; }
+    public string WinGetId { get; set; } = OneDriveEngine.DefaultWinGetId;
+    public string ReinstallCommand { get; set; } = OneDriveEngine.DefaultReinstallCommand;
+}
+
 public sealed class ItemScanResult
 {
     public string Id { get; set; } = "";
@@ -309,6 +354,7 @@ public sealed class ItemScanResult
     public List<OptionalFeatureScanResult>? FeatureOperations { get; set; }
     public List<WindowsCapabilityScanResult>? CapabilityOperations { get; set; }
     public StartPinsState? StartPinsState { get; set; }
+    public OneDriveState? OneDriveState { get; set; }
     public AppxItemState? AppxState { get; set; }
 }
 
@@ -336,6 +382,7 @@ public sealed class PlanItemResult
     public string Id { get; set; } = "";
     public string Title { get; set; } = "";
     public string Category { get; set; } = "";
+    public string Kind { get; set; } = "";
     public string Risk { get; set; } = "";
     public string Scope { get; set; } = "";
     public bool RequiresElevation { get; set; }
@@ -348,6 +395,10 @@ public sealed class PlanItemResult
     public string RollbackMethod { get; set; } = "";
     public string RollbackNotes { get; set; } = "";
     public SourceProvenance? Source { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? EligibleResidueFileCount { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? EligibleResidueBytes { get; set; }
     public List<PlanTarget> Targets { get; set; } = [];
 }
 
@@ -394,6 +445,7 @@ public sealed class AppliedItemRecord
     public List<AppliedFeatureOpRecord>? FeatureOperations { get; set; }
     public List<AppliedCapabilityOpRecord>? CapabilityOperations { get; set; }
     public AppliedStartPinsRecord? StartPinsRecord { get; set; }
+    public AppliedOneDriveRecord? OneDriveRecord { get; set; }
 
     // Appx-specific
     public string? PackageName { get; set; }
@@ -414,6 +466,8 @@ public sealed class ApplyReport
     public string Timestamp { get; set; } = "";
     public OsInfo OS { get; set; } = new();
     public bool AnyChanged { get; set; }
+    public bool HasFailures { get; set; }
+    public int FailedCount { get; set; }
     public string SnapshotPath { get; set; } = "";
     public string SnapshotAction { get; set; } = "";
     public List<AppliedItemRecord> Items { get; set; } = [];

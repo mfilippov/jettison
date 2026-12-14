@@ -26,20 +26,20 @@ public partial class PlanDialog : Window
 
         RunIdBox.Text = $"run-{DateTime.Now:yyyyMMdd-HHmmss}";
         int willChange = plan.WillChangeItems;
-        int appxChanges = plan.Items.Count(i => i.WillChange && i.RollbackMethod == "ReinstallRequired");
+        int appChanges = plan.Items.Count(i => i.WillChange && (i.Kind is "appx" or "onedrive-uninstall" || i.RollbackMethod == "ReinstallRequired"));
         int capChanges = plan.Items.Count(i => i.WillChange && i.RollbackMethod == "ReinstallCapability");
         int taskChanges = plan.Items.Count(i => i.WillChange && (i.RollbackMethod == "RestoreTaskState" || i.RollbackMethod == "RestoreScheduledTaskSnapshot"));
         int featChanges = plan.Items.Count(i => i.WillChange && i.RollbackMethod == "RestoreOptionalFeature");
-        int regChanges = willChange - appxChanges - capChanges - taskChanges - featChanges;
+        int regChanges = willChange - appChanges - capChanges - taskChanges - featChanges;
 
         var loc = AppStrings.Current;
         SummaryText.Text = loc.IsRussian
-            ? $"Выбрано {plan.TotalItems} элементов: изменится {willChange} (реестр: {regChanges}, задачи: {taskChanges}, компоненты: {featChanges}, возможности: {capChanges}, Appx: {appxChanges}), уже применено или неприменимо: {plan.TotalItems - willChange}."
-            : $"Selected {plan.TotalItems} item(s): {willChange} will change ({regChanges} registry, {taskChanges} tasks, {featChanges} features, {capChanges} capabilities, {appxChanges} Appx), {plan.TotalItems - willChange} already compliant or ineligible.";
+            ? $"Выбрано {plan.TotalItems} элементов: изменится {willChange} (реестр: {regChanges}, задачи: {taskChanges}, компоненты: {featChanges}, возможности: {capChanges}, приложения/Appx: {appChanges}), уже применено или неприменимо: {plan.TotalItems - willChange}."
+            : $"Selected {plan.TotalItems} item(s): {willChange} will change ({regChanges} registry, {taskChanges} tasks, {featChanges} features, {capChanges} capabilities, {appChanges} apps/Appx), {plan.TotalItems - willChange} already compliant or ineligible.";
 
         RollbackNotice.Text = loc.IsRussian
-            ? "Полный снимок состояния до изменений будет сохранён в C:\\ProgramData\\Jettison\\runs\\<RunId>\\snapshot.json. Реестр, задачи и компоненты DISM поддерживают безопасный откат; удалённые Appx можно вернуть через Store / WinGet."
-            : "A full pre-apply snapshot will be saved under C:\\ProgramData\\Jettison\\runs\\<RunId>\\snapshot.json. Registry, scheduled-task, and optional-feature tweaks support conflict-aware rollback; removed Appx packages can be reinstalled via Microsoft Store / WinGet.";
+            ? "Полный снимок состояния до изменений будет сохранён в C:\\ProgramData\\Jettison\\runs\\<RunId>\\snapshot.json. Реестр, задачи и компоненты DISM поддерживают безопасный откат; удалённые приложения и Appx можно вернуть через Store / WinGet."
+            : "A full pre-apply snapshot will be saved under C:\\ProgramData\\Jettison\\runs\\<RunId>\\snapshot.json. Registry, scheduled-task, and optional-feature tweaks support conflict-aware rollback; removed apps and Appx packages can be reinstalled via Microsoft Store / WinGet.";
 
         var rows = plan.Items.Select(p => new PlanDialogRow
         {
@@ -50,7 +50,7 @@ public partial class PlanDialog : Window
             BadgeBrush = !p.Eligible
                 ? new SolidColorBrush(Color.FromRgb(110, 110, 110))
                 : p.WillChange
-                    ? (p.RollbackMethod == "ReinstallRequired"
+                    ? (p.Kind is "appx" or "onedrive-uninstall" || p.RollbackMethod == "ReinstallRequired"
                         ? new SolidColorBrush(Color.FromRgb(157, 93, 0))
                         : new SolidColorBrush(Color.FromRgb(0, 103, 192)))
                     : new SolidColorBrush(Color.FromRgb(16, 124, 16))
@@ -64,7 +64,12 @@ public partial class PlanDialog : Window
     {
         if (string.IsNullOrWhiteSpace(RunIdBox.Text))
         {
-            MessageBox.Show(this, "Please specify a Run ID for the snapshot.", "Jettison", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(
+                this,
+                AppStrings.Current.IsRussian ? "Укажите ID снимка (Run ID)." : "Please specify a Run ID for the snapshot.",
+                "Jettison",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
             return;
         }
         DialogResult = true;

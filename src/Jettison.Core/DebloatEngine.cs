@@ -1,5 +1,7 @@
-﻿using System.Diagnostics;
+﻿using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security;
 using System.Security.Principal;
 using System.Text.Json;
 using Microsoft.Win32;
@@ -58,7 +60,8 @@ public sealed class DebloatEngine
     public ScanReport Scan(
         string? profileId = null,
         IReadOnlyCollection<string>? categories = null,
-        IReadOnlyCollection<string>? itemIds = null)
+        IReadOnlyCollection<string>? itemIds = null,
+        Func<OneDriveState>? oneDriveScanOverride = null)
     {
         var os = GetOsInfo();
         var items = ResolveItems(profileId, categories, itemIds);
@@ -66,7 +69,7 @@ public sealed class DebloatEngine
         var liveTasks = QueryScheduledTasksForItems(items);
         var (liveFeatures, featuresUnavailable) = QueryOptionalFeaturesForItems(items, os);
         var (liveCaps, capsUnavailable) = QueryCapabilitiesForItems(items, os);
-        var results = items.Select(it => ScanItem(it, os, appxStates, liveTasks, liveFeatures, featuresUnavailable, liveCaps, capsUnavailable)).ToList();
+        var results = items.Select(it => ScanItem(it, os, appxStates, liveTasks, liveFeatures, featuresUnavailable, liveCaps, capsUnavailable, oneDriveScanOverride)).ToList();
         int compliant = results.Count(r => r.Compliant);
 
         return new ScanReport
@@ -85,7 +88,8 @@ public sealed class DebloatEngine
     public PlanReport Plan(
         string? profileId = null,
         IReadOnlyCollection<string>? categories = null,
-        IReadOnlyCollection<string>? itemIds = null)
+        IReadOnlyCollection<string>? itemIds = null,
+        Func<OneDriveState>? oneDriveScanOverride = null)
     {
         var os = GetOsInfo();
         var items = ResolveItems(profileId, categories, itemIds);
@@ -97,7 +101,7 @@ public sealed class DebloatEngine
 
         foreach (var item in items)
         {
-            var scan = ScanItem(item, os, appxStates, liveTasks, liveFeatures, featuresUnavailable, liveCaps, capsUnavailable);
+            var scan = ScanItem(item, os, appxStates, liveTasks, liveFeatures, featuresUnavailable, liveCaps, capsUnavailable, oneDriveScanOverride);
             var targets = new List<PlanTarget>();
 
             if (item.Kind == "registry" && scan.Operations is not null)
@@ -180,6 +184,49 @@ public sealed class DebloatEngine
                         : "Back up existing start2.bin to run snapshot and replace with blank layout (plus Default profile & ConfigureStartPins policy)"
                 });
             }
+            else if (item.Kind == "onedrive-uninstall" && scan.OneDriveState is not null)
+            {
+                var od = scan.OneDriveState;
+                targets.Add(new PlanTarget
+                {
+                    ObjectType = "OneDrive (CurrentUser)",
+                    Target = od.UninstallKeyPath ?? od.OneDriveExePath,
+                    Action = od.SetupRunning && !od.Installed
+                        ? $"Wait for running OneDriveSetup.exe, then run {od.SetupExePath} /uninstall if installed (user data untouched)"
+                        : !od.Installed
+                            ? "NoOp (OneDrive is not installed for current user)"
+                            : !od.SetupExeExists
+                                ? $"Ineligible (trusted {od.SetupExePath} not found)"
+                                : od.SetupRunning
+                                    ? $"Wait for running OneDriveSetup.exe, then run {od.SetupExePath} /uninstall (user data untouched)"
+                                    : $"Run {od.SetupExePath} /uninstall (user data untouched)"
+                });
+
+                if (od.ResidueDirExists
+                    || od.ResidueEligibleFileCount > 0
+                    || !string.IsNullOrWhiteSpace(od.ResidueError)
+                    || !string.IsNullOrWhiteSpace(od.ResidueBlockedReason))
+                {
+                    string residueAction;
+                    if (!string.IsNullOrWhiteSpace(od.ResidueError))
+                        residueAction = $"Blocked ({od.ResidueError})";
+                    else if (!string.IsNullOrWhiteSpace(od.ResidueBlockedReason))
+                        residueAction = $"Blocked ({od.ResidueBlockedReason})";
+                    else if (od.Installed)
+                        residueAction = $"After verified uninstall, remove exact path/size/SHA-256 matched residual files in {OneDriveResidueEngine.ResidueVersion} (nonmatching files & user data untouched)";
+                    else if (od.ResidueEligibleFileCount > 0)
+                        residueAction = $"Remove {od.ResidueEligibleFileCount} verified residual file(s) ({od.ResidueEligibleBytes} bytes); preserve nonmatching files & user data";
+                    else
+                        residueAction = "NoOp (0 eligible residual bytes; nonmatching files preserved)";
+
+                    targets.Add(new PlanTarget
+                    {
+                        ObjectType = $"OneDriveResidue ({OneDriveResidueEngine.ResidueVersion})",
+                        Target = od.ResidueDirPath,
+                        Action = residueAction
+                    });
+                }
+            }
             else if (item.Kind == "appx" && scan.AppxState is not null)
             {
                 var a = scan.AppxState;
@@ -208,6 +255,7 @@ public sealed class DebloatEngine
                 Id = item.Id,
                 Title = item.Title,
                 Category = item.Category,
+                Kind = item.Kind,
                 Risk = item.Risk,
                 Scope = item.Scope,
                 RequiresElevation = item.RequiresElevation,
@@ -220,6 +268,12 @@ public sealed class DebloatEngine
                 RollbackMethod = item.RollbackMethod,
                 RollbackNotes = item.RollbackNotes,
                 Source = item.Source,
+                EligibleResidueFileCount = item.Kind == "onedrive-uninstall" && scan.OneDriveState is not null
+                    ? scan.OneDriveState.ResidueEligibleFileCount
+                    : null,
+                EligibleResidueBytes = item.Kind == "onedrive-uninstall" && scan.OneDriveState is not null
+                    ? scan.OneDriveState.ResidueEligibleBytes
+                    : null,
                 Targets = targets
             });
         }
@@ -242,7 +296,8 @@ public sealed class DebloatEngine
         IReadOnlyCollection<string>? itemIds = null,
         string? runId = null,
         bool restartExplorer = false,
-        Action<string, int, int>? progress = null)
+        Action<string, int, int>? progress = null,
+        Func<AppliedOneDriveRecord>? oneDriveApplyOverride = null)
     {
         var os = GetOsInfo();
         var items = ResolveItems(profileId, categories, itemIds);
@@ -610,6 +665,57 @@ public sealed class DebloatEngine
                     StartPinsRecord = spRec
                 });
             }
+            else if (item.Kind == "onedrive-uninstall")
+            {
+                try
+                {
+                    var odRec = oneDriveApplyOverride is not null
+                        ? oneDriveApplyOverride()
+                        : OneDriveEngine.Apply();
+                    if (odRec.Changed) anyChanged = true;
+                    itemRecords.Add(new AppliedItemRecord
+                    {
+                        Id = item.Id,
+                        Title = item.Title,
+                        Category = item.Category,
+                        Kind = "onedrive-uninstall",
+                        Scope = item.Scope,
+                        Status = odRec.Status,
+                        Changed = odRec.Changed,
+                        Reason = odRec.Reason,
+                        WinGetId = item.WinGetId ?? OneDriveEngine.DefaultWinGetId,
+                        OneDriveRecord = odRec
+                    });
+                }
+                catch (Exception ex) when (ex is InvalidOperationException
+                                              or TimeoutException
+                                              or IOException
+                                              or Win32Exception
+                                              or UnauthorizedAccessException
+                                              or SecurityException)
+                {
+                    itemRecords.Add(new AppliedItemRecord
+                    {
+                        Id = item.Id,
+                        Title = item.Title,
+                        Category = item.Category,
+                        Kind = "onedrive-uninstall",
+                        Scope = item.Scope,
+                        Status = "Failed",
+                        Changed = false,
+                        Reason = ex.Message,
+                        WinGetId = item.WinGetId ?? OneDriveEngine.DefaultWinGetId,
+                        OneDriveRecord = new AppliedOneDriveRecord
+                        {
+                            Changed = false,
+                            Status = "Failed",
+                            Reason = ex.Message,
+                            WinGetId = item.WinGetId ?? OneDriveEngine.DefaultWinGetId,
+                            ReinstallCommand = OneDriveEngine.DefaultReinstallCommand
+                        }
+                    });
+                }
+            }
         }
 
         // Batch-verify all touched Appx items in ONE PowerShell/DISM call instead of N separate calls
@@ -665,6 +771,7 @@ public sealed class DebloatEngine
             }
         }
 
+        int failedCount = itemRecords.Count(r => r.Status == "Failed");
         var report = new ApplyReport
         {
             SchemaVersion = 1,
@@ -674,6 +781,8 @@ public sealed class DebloatEngine
             Timestamp = DateTimeOffset.Now.ToString("o"),
             OS = os,
             AnyChanged = anyChanged,
+            HasFailures = failedCount > 0,
+            FailedCount = failedCount,
             SnapshotPath = snapPath,
             SnapshotAction = existingSnap ? "PreservedExisting" : "Created",
             Items = itemRecords
@@ -696,7 +805,8 @@ public sealed class DebloatEngine
         bool dryRun = false,
         bool restartExplorer = false,
         IReadOnlyCollection<string>? itemIds = null,
-        IReadOnlyCollection<string>? categories = null)
+        IReadOnlyCollection<string>? categories = null,
+        Func<AppliedItemRecord, RollbackItemResult>? oneDriveRollbackOverride = null)
     {
         var os = GetOsInfo();
         var (resolvedRunId, snap) = LoadSnapshot(runId);
@@ -1126,6 +1236,12 @@ public sealed class DebloatEngine
                 if (spRb.Status == "Conflict") conflictCount++;
                 reversedResults.Add(spRb);
             }
+            else if (rec.Kind == "onedrive-uninstall")
+            {
+                reversedResults.Add(oneDriveRollbackOverride is not null
+                    ? oneDriveRollbackOverride(rec)
+                    : OneDriveEngine.Rollback(rec));
+            }
             else if (rec.Kind == "appx")
             {
                 if (!rec.Changed)
@@ -1364,7 +1480,8 @@ public sealed class DebloatEngine
         IReadOnlyList<OptionalFeatureLiveInfo> liveFeatures,
         bool featuresUnavailable,
         IReadOnlyList<WindowsCapabilityLiveInfo> liveCaps,
-        bool capsUnavailable)
+        bool capsUnavailable,
+        Func<OneDriveState>? oneDriveScanOverride = null)
     {
         var (eligible, reasons) = CheckEligibility(item, os);
 
@@ -1520,6 +1637,52 @@ public sealed class DebloatEngine
                 RollbackNotes = item.RollbackNotes,
                 Source = item.Source,
                 StartPinsState = sp
+            };
+        }
+
+        if (item.Kind == "onedrive-uninstall")
+        {
+            var od = oneDriveScanOverride is not null ? oneDriveScanOverride() : OneDriveEngine.Scan();
+            if (od.Installed && !od.SetupExeExists)
+            {
+                eligible = false;
+                reasons.Add($"Trusted Windows System32 OneDriveSetup.exe not found at {od.SetupExePath}");
+            }
+            else if (!od.Installed && od.ResidueDirExists && od.MachineInstalled)
+            {
+                eligible = false;
+                reasons.Add(od.ResidueBlockedReason ?? "Per-machine Microsoft OneDrive installation detected; skipping current-user residual cleanup");
+            }
+            else if (od.SetupRunning)
+            {
+                reasons.Add("Current-session OneDriveSetup.exe is running; OneDrive state is pending until setup completes");
+            }
+            else if (!od.Installed && od.ResidueDirExists && od.ClientRunning)
+            {
+                reasons.Add(od.ResidueBlockedReason ?? "Microsoft OneDrive client process is running; residual cleanup is pending until it exits");
+            }
+            else if (!string.IsNullOrWhiteSpace(od.ResidueError))
+            {
+                reasons.Add(od.ResidueError);
+            }
+
+            return new ItemScanResult
+            {
+                Id = item.Id,
+                Title = item.Title,
+                Category = item.Category,
+                Kind = item.Kind,
+                Risk = item.Risk,
+                Scope = item.Scope,
+                RequiresElevation = item.RequiresElevation,
+                Eligible = eligible,
+                EligibilityNotes = reasons,
+                Compliant = od.Compliant,
+                RebootRequirement = item.RebootRequirement,
+                RollbackMethod = item.RollbackMethod,
+                RollbackNotes = item.RollbackNotes,
+                Source = item.Source,
+                OneDriveState = od
             };
         }
 

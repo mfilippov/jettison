@@ -308,6 +308,7 @@
                             <RadioButton GroupName="CatFilter" Style="{StaticResource FilterPillRadioButton}" Content="{Binding Loc.FilterOptional}" Tag="appx-optional" Checked="CategoryFilter_Checked" />
                             <RadioButton GroupName="CatFilter" Style="{StaticResource FilterPillRadioButton}" Content="{Binding Loc.FilterXbox}" Tag="appx-xbox" Checked="CategoryFilter_Checked" />
                             <RadioButton GroupName="CatFilter" Style="{StaticResource FilterPillRadioButton}" Content="{Binding Loc.FilterMedia}" Tag="appx-media" Checked="CategoryFilter_Checked" />
+                            <RadioButton GroupName="CatFilter" Style="{StaticResource FilterPillRadioButton}" Content="{Binding Loc.FilterOneDrive}" Tag="onedrive" Checked="CategoryFilter_Checked" />
                         </WrapPanel>
                     </DockPanel>
 

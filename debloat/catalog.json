@@ -4133,6 +4133,28 @@
       "taskOperations": [
         { "taskPath": "\\Microsoft\\XblGameSave\\", "taskName": "XblGameSaveTask", "desiredState": "Disabled" }
       ]
+    },
+    {
+      "id": "onedrive.uninstall-onedrive",
+      "title": "Uninstall Microsoft OneDrive for current user & clean verified residual 25.087.0506.0001 binaries (opt-in; keeps local user files untouched)",
+      "category": "onedrive",
+      "kind": "onedrive-uninstall",
+      "risk": "medium",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": ["All"],
+      "architectures": ["Arm64", "X64"],
+      "minBuild": 22000,
+      "rebootRequirement": "SignOutOrReboot",
+      "rollbackMethod": "ReinstallRequired",
+      "rollbackNotes": "Uninstalls current-user Microsoft OneDrive via trusted Windows System32 OneDriveSetup.exe /uninstall, then removes only exact path/size/SHA-256 matched orphaned binaries under LocalApplicationData\\Microsoft\\OneDrive\\25.087.0506.0001 (never touches user data, nonmatching files, or reparse points). Uninstall rollback requires WinGet reinstall (winget install --id Microsoft.OneDrive -e); orphan-only residual cache cleanup is irreversible and does not require OneDrive reinstall.",
+      "source": {
+        "repo": "ChrisTitusTech/winutil",
+        "commit": "70c23c80641d7370532af2f619b2842658600842",
+        "path": "config/tweaks.json",
+        "license": "MIT"
+      },
+      "wingetId": "Microsoft.OneDrive"
     }
   ]
 }

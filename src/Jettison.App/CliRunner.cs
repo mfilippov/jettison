@@ -187,7 +187,7 @@ public static class CliRunner
                     Console.WriteLine($"OS: {report.OS.EditionId} ({report.OS.DisplayVersion}) | Arch: {report.OS.Architecture} | Build: {report.OS.BuildString} | User: {report.OS.User} (Elevated={report.OS.IsElevated})");
                     foreach (var r in report.Items)
                     {
-                        var tag = r.Compliant ? "COMPLIANT" : "PENDING";
+                        var tag = !r.Eligible ? "INELIGIBLE" : r.Compliant ? "COMPLIANT" : "PENDING";
                         Console.WriteLine($"[{tag,-9}] [{r.Category,-7}] {r.Id} ({r.Kind}, scope={r.Scope})");
                         if (r.Operations is not null)
                         {
@@ -216,6 +216,15 @@ public static class CliRunner
                         {
                             var sp = r.StartPinsState;
                             Console.WriteLine($"    start2.bin={sp.UserStartBinPath} (Exists={sp.UserStartBinExists}, Size={sp.UserStartBinSize}B) | Policy={sp.PolicyConfigured} | Marker={sp.ClearedMarkerSet}");
+                        }
+                        else if (r.OneDriveState is not null)
+                        {
+                            var od = r.OneDriveState;
+                            Console.WriteLine($"    OneDrive Installed={od.Installed} | SetupRunning={od.SetupRunning} | UninstallKey={od.UninstallKeyPresent} ({od.InstalledVersion ?? "n/a"}) | OneDriveExe={od.OneDriveExeExists} | SetupExe={od.SetupExePath} (Exists={od.SetupExeExists}) | Residue={od.ResidueEligibleFileCount} files ({od.ResidueEligibleBytes}B)");
+                            if (!string.IsNullOrWhiteSpace(od.ResidueBlockedReason))
+                                Console.WriteLine($"    ResidueBlocked: {od.ResidueBlockedReason}");
+                            if (!string.IsNullOrWhiteSpace(od.ResidueError))
+                                Console.WriteLine($"    ResidueError: {od.ResidueError}");
                         }
                         else if (r.AppxState is not null)
                         {
@@ -246,9 +255,20 @@ public static class CliRunner
                 {
                     var report = engine.Apply(profile, catList, idList, runId, restartExplorer);
                     WriteJsonIfRequested(jsonOut, DebloatEngine.SerializeJson(report));
-                    Console.WriteLine($"=== Jettison APPLY (RunId={report.RunId}, Snapshot={report.SnapshotAction}) ===");
+                    Console.WriteLine($"=== Jettison APPLY (RunId={report.RunId}, Snapshot={report.SnapshotAction}, Failed={report.FailedCount}) ===");
                     foreach (var r in report.Items)
+                    {
                         Console.WriteLine($"  [{r.Category,-7}] {r.Id,-42} => {r.Status}");
+                        if (r.OneDriveRecord is { } odRec && (odRec.ResidueRemovedFileCount > 0 || odRec.ResidueFailedCount > 0))
+                            Console.WriteLine($"    OneDrive residue: removed {odRec.ResidueRemovedFileCount} file(s) ({odRec.ResidueRemovedBytes}B), preserved={odRec.ResiduePreservedFileCount}, failed={odRec.ResidueFailedCount}");
+                        if (r.Status == "Failed" && !string.IsNullOrWhiteSpace(r.Reason))
+                            Console.Error.WriteLine($"    ERROR ({r.Id}): {r.Reason}");
+                    }
+                    if (report.HasFailures)
+                    {
+                        Console.Error.WriteLine($"ERROR: Apply completed with {report.FailedCount} failed item(s). Snapshot: {report.SnapshotPath}");
+                        return 1;
+                    }
                     return 0;
                 }
 
@@ -267,10 +287,14 @@ public static class CliRunner
                         }
                         else if (r.Status == "ReinstallRequired")
                         {
-                            if (r.Kind == "windows-capability")
+                            if (r.Kind is "windows-capability" or "onedrive-uninstall")
                                 Console.WriteLine($"    Reinstall: {r.ReinstallCommand}");
                             else
                                 Console.WriteLine($"    Reinstall: {r.ReinstallCommand} | AppDataBefore={r.AppDataExistedBefore} AppDataNow={r.AppDataExistsNow}");
+                        }
+                        else if (r.Status == "NotReversible" && !string.IsNullOrWhiteSpace(r.Note))
+                        {
+                            Console.WriteLine($"    Note: {r.Note}");
                         }
                     }
                     return report.ConflictCount > 0 ? 2 : 0;

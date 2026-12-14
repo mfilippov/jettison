@@ -13,7 +13,7 @@ public sealed class CatalogTests
         var notices = CatalogLoader.LoadThirdPartyNotices();
 
         Assert.Equal(1, cat.SchemaVersion);
-        Assert.Equal(122, cat.Items.Count);
+        Assert.Equal(123, cat.Items.Count);
         Assert.Equal(16, profs.Profiles.Count);
         Assert.Contains("Win11Debloat", notices);
         Assert.Contains("Sophia Script", notices);
@@ -30,8 +30,8 @@ public sealed class CatalogTests
         {
             Assert.True(seenIds.Add(item.Id), $"Duplicate item id: {item.Id}");
             Assert.False(string.IsNullOrWhiteSpace(item.Title));
-            Assert.Contains(item.Category, new[] { "ui", "privacy", "edge", "tasks", "features", "capabilities", "hardening", "dev", "system", "appx", "appx-optional", "appx-xbox", "appx-media" });
-            Assert.Contains(item.Kind, new[] { "registry", "scheduled-task", "optional-feature", "windows-capability", "start-pins", "appx" });
+            Assert.Contains(item.Category, new[] { "ui", "privacy", "edge", "tasks", "features", "capabilities", "hardening", "dev", "system", "appx", "appx-optional", "appx-xbox", "appx-media", "onedrive" });
+            Assert.Contains(item.Kind, new[] { "registry", "scheduled-task", "optional-feature", "windows-capability", "start-pins", "onedrive-uninstall", "appx" });
             Assert.False(string.IsNullOrWhiteSpace(item.Scope));
             Assert.False(string.IsNullOrWhiteSpace(item.RollbackMethod));
             if (item.Source is not null)
@@ -105,6 +105,14 @@ public sealed class CatalogTests
                 Assert.Equal("RestoreStartPinsBackup", item.RollbackMethod);
                 Assert.True(item.RequiresElevation, $"Start pins item {item.Id} must require elevation");
             }
+            else if (item.Kind == "onedrive-uninstall")
+            {
+                Assert.Equal("ReinstallRequired", item.RollbackMethod);
+                Assert.Equal("onedrive", item.Category);
+                Assert.Equal("CurrentUser", item.Scope);
+                Assert.False(item.RequiresElevation);
+                Assert.Equal("Microsoft.OneDrive", item.WinGetId);
+            }
             else
             {
                 Assert.Equal("ReinstallRequired", item.RollbackMethod);
@@ -131,7 +139,7 @@ public sealed class CatalogTests
     [InlineData("no-media-apps", 5)]
     [InlineData("recommended", 46)]
     [InlineData("lean", 70)]
-    [InlineData("all", 122)]
+    [InlineData("all", 123)]
     public void Profiles_ResolveToExpectedItemCounts(string profileId, int expectedCount)
     {
         var engine = new DebloatEngine();
@@ -443,7 +451,7 @@ public sealed class CatalogTests
     }
 
     [Fact]
-    public void XboxGameSaveTask_HasExpectedCatalogAndProfilePlacement()
+    public void XboxGameSaveTask_And_OneDriveUninstall_HaveExpectedCatalogAndProfilePlacement()
     {
         var engine = new DebloatEngine();
         var byId = engine.Catalog.Items.ToDictionary(i => i.Id, StringComparer.OrdinalIgnoreCase);
@@ -467,6 +475,517 @@ public sealed class CatalogTests
         Assert.Contains("xbox.disable-gamesave-task", allIds);
         Assert.DoesNotContain("xbox.disable-gamesave-task", leanIds);
         Assert.DoesNotContain("xbox.disable-gamesave-task", recIds);
+
+        var oneDrive = byId["onedrive.uninstall-onedrive"];
+        Assert.Equal("onedrive-uninstall", oneDrive.Kind);
+        Assert.Equal("onedrive", oneDrive.Category);
+        Assert.Equal("ReinstallRequired", oneDrive.RollbackMethod);
+        Assert.Equal("Microsoft.OneDrive", oneDrive.WinGetId);
+        Assert.NotNull(oneDrive.Source);
+        Assert.Equal("ChrisTitusTech/winutil", oneDrive.Source!.Repo);
+        Assert.Equal("70c23c80641d7370532af2f619b2842658600842", oneDrive.Source.Commit);
+        Assert.Equal("config/tweaks.json", oneDrive.Source.Path);
+        Assert.Equal("MIT", oneDrive.Source.License);
+
+        // Opt-in exclusively in 'all' via dedicated category
+        foreach (var profile in engine.Profiles.Profiles)
+        {
+            var ids = engine.ResolveItems(profile.Id).Select(i => i.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (profile.Id.Equals("all", StringComparison.OrdinalIgnoreCase))
+                Assert.Contains("onedrive.uninstall-onedrive", ids);
+            else
+                Assert.DoesNotContain("onedrive.uninstall-onedrive", ids);
+        }
+
+        // Existing lean OneDrive sync policy stays intact and reversible
+        var leanPolicy = byId["system.disable-onedrive-sync-policy"];
+        Assert.Equal("registry", leanPolicy.Kind);
+        Assert.Equal("RestoreRegistrySnapshot", leanPolicy.RollbackMethod);
+        Assert.Contains("system.disable-onedrive-sync-policy", leanIds);
+    }
+
+    [Fact]
+    public void OneDriveEngine_TrustedSystem32PathValidation_RejectsUserDirectories()
+    {
+        var fakeSys32 = Path.Combine(Path.GetTempPath(), $"jettison-sys32-{Guid.NewGuid():N}");
+        var trusted = Path.Combine(fakeSys32, "OneDriveSetup.exe");
+        var userDirExe = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Microsoft", "OneDrive", "OneDriveSetup.exe");
+        var traversal = Path.Combine(fakeSys32, "..", "OneDriveSetup.exe");
+        var nested = Path.Combine(fakeSys32, "sub", "OneDriveSetup.exe");
+
+        Assert.True(OneDriveEngine.IsTrustedSystem32SetupPath(trusted, fakeSys32));
+        Assert.False(OneDriveEngine.IsTrustedSystem32SetupPath(userDirExe, fakeSys32));
+        Assert.False(OneDriveEngine.IsTrustedSystem32SetupPath(traversal, fakeSys32));
+        Assert.False(OneDriveEngine.IsTrustedSystem32SetupPath(nested, fakeSys32));
+        Assert.False(OneDriveEngine.IsTrustedSystem32SetupPath(Path.Combine(fakeSys32, "cmd.exe"), fakeSys32));
+        Assert.False(OneDriveEngine.IsTrustedSystem32SetupPath("", fakeSys32));
+    }
+
+    [Fact]
+    public void OneDriveEngine_ScanApplyVerifyAndRollback_WorksWithoutTouchingUserData()
+    {
+        var root = Directory.CreateTempSubdirectory("jettison-onedrive-");
+        var testUninstallBase = $@"Software\JettisonTest\{Guid.NewGuid():N}\Uninstall";
+        try
+        {
+            var fakeSys32 = Path.Combine(root.FullName, "System32");
+            var fakeLocalAppData = Path.Combine(root.FullName, "LocalAppData");
+            var userDataDir = Path.Combine(root.FullName, "UserProfile", "OneDrive");
+            Directory.CreateDirectory(fakeSys32);
+            Directory.CreateDirectory(Path.Combine(fakeLocalAppData, "Microsoft", "OneDrive"));
+            Directory.CreateDirectory(userDataDir);
+
+            var fakeSetupExe = Path.Combine(fakeSys32, "OneDriveSetup.exe");
+            var fakeOneDriveExe = Path.Combine(fakeLocalAppData, "Microsoft", "OneDrive", "OneDrive.exe");
+            var userDoc = Path.Combine(userDataDir, "important.txt");
+            File.WriteAllText(userDoc, "keep-my-data");
+
+            // 1. Absent state -> AlreadyCompliant and does not execute setup (even when System32 OneDriveSetup.exe is absent)
+            var absent = OneDriveEngine.Scan(fakeOneDriveExe, fakeSys32, uninstallSubKeyOverride: testUninstallBase, isSetupRunningOverride: () => false);
+            Assert.False(absent.Installed);
+            Assert.False(absent.SetupRunning);
+            Assert.True(absent.Compliant);
+
+            bool setupCalled = false;
+            var noOp = OneDriveEngine.Apply(
+                oneDriveExePathOverride: fakeOneDriveExe,
+                systemDirectoryOverride: fakeSys32,
+                uninstallSubKeyOverride: testUninstallBase,
+                runSetupOverride: (_, _) => { setupCalled = true; return 0; },
+                isSetupRunningOverride: () => false,
+                verifyTimeoutMs: 500,
+                pollIntervalMs: 10);
+            Assert.False(noOp.Changed);
+            Assert.Equal("AlreadyCompliant", noOp.Status);
+            Assert.False(setupCalled);
+
+            // 2. Installed via HKCU uninstall key + OneDrive.exe, missing System32 OneDriveSetup.exe -> SkippedIneligible without executing user-dir setup
+            using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey($@"{testUninstallBase}\OneDriveSetup.exe", writable: true)!)
+            {
+                k.SetValue("DisplayName", "Microsoft OneDrive", Microsoft.Win32.RegistryValueKind.String);
+                k.SetValue("DisplayVersion", "24.200.0.1", Microsoft.Win32.RegistryValueKind.String);
+                k.SetValue("UninstallString", $@"""{fakeLocalAppData}\Microsoft\OneDrive\24.200.0.1\OneDriveSetup.exe"" /uninstall", Microsoft.Win32.RegistryValueKind.String);
+            }
+            File.WriteAllText(fakeOneDriveExe, "stub");
+
+            var detected = OneDriveEngine.Scan(fakeOneDriveExe, fakeSys32, uninstallSubKeyOverride: testUninstallBase, isSetupRunningOverride: () => false);
+            Assert.True(detected.Installed);
+            Assert.False(detected.SetupRunning);
+            Assert.False(detected.Compliant);
+            Assert.True(detected.UninstallKeyPresent);
+            Assert.True(detected.OneDriveExeExists);
+            Assert.Equal("24.200.0.1", detected.InstalledVersion);
+            Assert.False(detected.SetupExeExists);
+
+            bool ineligibleSetupCalled = false;
+            var ineligible = OneDriveEngine.Apply(
+                oneDriveExePathOverride: fakeOneDriveExe,
+                systemDirectoryOverride: fakeSys32,
+                uninstallSubKeyOverride: testUninstallBase,
+                runSetupOverride: (_, _) => { ineligibleSetupCalled = true; return 0; },
+                isSetupRunningOverride: () => false,
+                verifyTimeoutMs: 500,
+                pollIntervalMs: 10);
+            Assert.False(ineligible.Changed);
+            Assert.Equal("SkippedIneligible", ineligible.Status);
+            Assert.False(ineligibleSetupCalled);
+            Assert.Contains("OneDriveSetup.exe", ineligible.Reason ?? "");
+
+            // 3. Present System32 OneDriveSetup.exe, but uninstall does not remove state -> verification throws
+            File.WriteAllText(fakeSetupExe, "trusted-stub");
+            Assert.Throws<InvalidOperationException>(() => OneDriveEngine.Apply(
+                oneDriveExePathOverride: fakeOneDriveExe,
+                systemDirectoryOverride: fakeSys32,
+                uninstallSubKeyOverride: testUninstallBase,
+                runSetupOverride: (_, _) => 0,
+                isSetupRunningOverride: () => false,
+                verifyTimeoutMs: 100,
+                pollIntervalMs: 10));
+
+            // 4. Successful uninstall via trusted System32 OneDriveSetup.exe /uninstall with async wait + verification
+            string? invokedExe = null;
+            string? invokedArg = null;
+            bool uninstallInvoked = false;
+            int postUninstallRunningChecks = 0;
+            var applied = OneDriveEngine.Apply(
+                oneDriveExePathOverride: fakeOneDriveExe,
+                systemDirectoryOverride: fakeSys32,
+                uninstallSubKeyOverride: testUninstallBase,
+                runSetupOverride: (exe, arg) =>
+                {
+                    invokedExe = exe;
+                    invokedArg = arg;
+                    uninstallInvoked = true;
+                    return 0;
+                },
+                isSetupRunningOverride: () =>
+                {
+                    if (!uninstallInvoked)
+                        return false;
+                    postUninstallRunningChecks++;
+                    if (postUninstallRunningChecks == 1)
+                        return true; // Simulate async child OneDriveSetup still finishing
+                    using var u = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(testUninstallBase, writable: true);
+                    u?.DeleteSubKeyTree("OneDriveSetup.exe", throwOnMissingSubKey: false);
+                    if (File.Exists(fakeOneDriveExe)) File.Delete(fakeOneDriveExe);
+                    return false;
+                },
+                verifyTimeoutMs: 2000,
+                pollIntervalMs: 10);
+
+            Assert.True(applied.Changed);
+            Assert.Equal("Applied", applied.Status);
+            Assert.Equal(Path.GetFullPath(fakeSetupExe), invokedExe);
+            Assert.Equal("/uninstall", invokedArg);
+            Assert.True(postUninstallRunningChecks >= 2);
+            Assert.NotNull(applied.After);
+            Assert.False(applied.After!.Installed);
+            Assert.False(applied.After.SetupRunning);
+            Assert.True(applied.After.Compliant);
+            Assert.Equal("winget install --id Microsoft.OneDrive -e", applied.ReinstallCommand);
+            Assert.Equal("keep-my-data", File.ReadAllText(userDoc)); // User data untouched
+
+            // 5. Rollback reporting: ReinstallRequired when absent, Reinstalled when present again, SkippedUnchanged when !Changed
+            var rec = new AppliedItemRecord
+            {
+                Id = "onedrive.uninstall-onedrive",
+                Title = "Uninstall Microsoft OneDrive",
+                Category = "onedrive",
+                Kind = "onedrive-uninstall",
+                Scope = "CurrentUser",
+                Status = "Applied",
+                Changed = true,
+                WinGetId = "Microsoft.OneDrive",
+                OneDriveRecord = applied
+            };
+
+            var rbMissing = OneDriveEngine.Rollback(rec, fakeOneDriveExe, fakeSys32, uninstallSubKeyOverride: testUninstallBase, isSetupRunningOverride: () => false);
+            Assert.Equal("ReinstallRequired", rbMissing.Status);
+            Assert.Equal("ReinstallRequired", rbMissing.RollbackMethod);
+            Assert.Equal("Microsoft.OneDrive", rbMissing.WinGetId);
+            Assert.Equal("winget install --id Microsoft.OneDrive -e", rbMissing.ReinstallCommand);
+            Assert.False(rbMissing.CurrentUserInstalledNow);
+
+            // Re-present via OneDrive.exe alone -> detected as Reinstalled
+            File.WriteAllText(fakeOneDriveExe, "reinstalled");
+            var rbBack = OneDriveEngine.Rollback(rec, fakeOneDriveExe, fakeSys32, uninstallSubKeyOverride: testUninstallBase, isSetupRunningOverride: () => false);
+            Assert.Equal("Reinstalled", rbBack.Status);
+            Assert.True(rbBack.CurrentUserInstalledNow);
+
+            var unchangedRec = new AppliedItemRecord
+            {
+                Id = "onedrive.uninstall-onedrive",
+                Title = "Uninstall Microsoft OneDrive",
+                Category = "onedrive",
+                Kind = "onedrive-uninstall",
+                Status = "AlreadyCompliant",
+                Changed = false
+            };
+            var rbSkip = OneDriveEngine.Rollback(unchangedRec, fakeOneDriveExe, fakeSys32, uninstallSubKeyOverride: testUninstallBase, isSetupRunningOverride: () => false);
+            Assert.Equal("SkippedUnchanged", rbSkip.Status);
+        }
+        finally
+        {
+            using var rootKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\JettisonTest", writable: true);
+            var guidSegment = testUninstallBase.Split('\\')[2];
+            try { rootKey?.DeleteSubKeyTree(guidSegment, throwOnMissingSubKey: false); } catch { }
+            if (root.Exists) root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void OneDriveEngine_FirstSignInSetupRunning_NeverReportsCompliantAndWaitsBeforeUninstall()
+    {
+        var root = Directory.CreateTempSubdirectory("jettison-onedrive-signin-");
+        var testUninstallBase = $@"Software\JettisonTest\{Guid.NewGuid():N}\Uninstall";
+        try
+        {
+            var fakeSys32 = Path.Combine(root.FullName, "System32");
+            var fakeLocalAppData = Path.Combine(root.FullName, "LocalAppData");
+            Directory.CreateDirectory(fakeSys32);
+            Directory.CreateDirectory(Path.Combine(fakeLocalAppData, "Microsoft", "OneDrive"));
+
+            var fakeSetupExe = Path.Combine(fakeSys32, "OneDriveSetup.exe");
+            var fakeOneDriveExe = Path.Combine(fakeLocalAppData, "Microsoft", "OneDrive", "OneDrive.exe");
+
+            // A. First sign-in: OneDriveSetup is running while HKCU key and OneDrive.exe are absent -> NOT compliant
+            var runningScan = OneDriveEngine.Scan(
+                fakeOneDriveExe,
+                fakeSys32,
+                uninstallSubKeyOverride: testUninstallBase,
+                isSetupRunningOverride: () => true);
+            Assert.False(runningScan.Installed);
+            Assert.True(runningScan.SetupRunning);
+            Assert.False(runningScan.Compliant);
+
+            // B. Apply waits for running setup; if setup finishes without installing -> AlreadyCompliant
+            int waitChecksNoInstall = 0;
+            bool calledNoInstall = false;
+            var resNoInstall = OneDriveEngine.Apply(
+                oneDriveExePathOverride: fakeOneDriveExe,
+                systemDirectoryOverride: fakeSys32,
+                uninstallSubKeyOverride: testUninstallBase,
+                runSetupOverride: (_, _) => { calledNoInstall = true; return 0; },
+                isSetupRunningOverride: () => ++waitChecksNoInstall == 1,
+                verifyTimeoutMs: 500,
+                pollIntervalMs: 10);
+            Assert.Equal("AlreadyCompliant", resNoInstall.Status);
+            Assert.False(resNoInstall.Changed);
+            Assert.False(calledNoInstall);
+            Assert.True(waitChecksNoInstall >= 2);
+
+            // C. Apply throws TimeoutException if pre-existing setup never finishes within timeout
+            Assert.Throws<TimeoutException>(() => OneDriveEngine.Apply(
+                oneDriveExePathOverride: fakeOneDriveExe,
+                systemDirectoryOverride: fakeSys32,
+                uninstallSubKeyOverride: testUninstallBase,
+                runSetupOverride: (_, _) => 0,
+                isSetupRunningOverride: () => true,
+                verifyTimeoutMs: 500,
+                pollIntervalMs: 10,
+                setupWaitTimeoutMs: 50));
+
+            // D. Setup finishes installing OneDrive, but System32 OneDriveSetup.exe is unavailable -> SkippedIneligible
+            int waitChecksIneligible = 0;
+            bool calledIneligible = false;
+            var resIneligible = OneDriveEngine.Apply(
+                oneDriveExePathOverride: fakeOneDriveExe,
+                systemDirectoryOverride: fakeSys32,
+                uninstallSubKeyOverride: testUninstallBase,
+                runSetupOverride: (_, _) => { calledIneligible = true; return 0; },
+                isSetupRunningOverride: () =>
+                {
+                    waitChecksIneligible++;
+                    if (waitChecksIneligible == 1)
+                        return true;
+                    File.WriteAllText(fakeOneDriveExe, "installed-by-first-signin");
+                    return false;
+                },
+                verifyTimeoutMs: 500,
+                pollIntervalMs: 10);
+            Assert.Equal("SkippedIneligible", resIneligible.Status);
+            Assert.False(resIneligible.Changed);
+            Assert.False(calledIneligible);
+            Assert.True(resIneligible.Before?.Installed);
+
+            // E. Setup finishes installing OneDrive and System32 OneDriveSetup.exe IS present -> waits, re-scans, uninstalls
+            File.Delete(fakeOneDriveExe);
+            File.WriteAllText(fakeSetupExe, "trusted-stub");
+            int preChecks = 0;
+            bool uninstallRan = false;
+            var resInstalled = OneDriveEngine.Apply(
+                oneDriveExePathOverride: fakeOneDriveExe,
+                systemDirectoryOverride: fakeSys32,
+                uninstallSubKeyOverride: testUninstallBase,
+                runSetupOverride: (_, arg) =>
+                {
+                    Assert.Equal("/uninstall", arg);
+                    uninstallRan = true;
+                    if (File.Exists(fakeOneDriveExe)) File.Delete(fakeOneDriveExe);
+                    return 0;
+                },
+                isSetupRunningOverride: () =>
+                {
+                    if (uninstallRan)
+                        return false;
+                    preChecks++;
+                    if (preChecks == 1)
+                        return true;
+                    File.WriteAllText(fakeOneDriveExe, "installed-by-first-signin");
+                    return false;
+                },
+                verifyTimeoutMs: 500,
+                pollIntervalMs: 10);
+            Assert.True(uninstallRan);
+            Assert.True(resInstalled.Changed);
+            Assert.Equal("Applied", resInstalled.Status);
+            Assert.True(resInstalled.After?.Compliant);
+
+            // F. Post-uninstall verification never reports compliant while setup process stays running
+            File.WriteAllText(fakeOneDriveExe, "installed");
+            bool startedUninstall = false;
+            Assert.Throws<InvalidOperationException>(() => OneDriveEngine.Apply(
+                oneDriveExePathOverride: fakeOneDriveExe,
+                systemDirectoryOverride: fakeSys32,
+                uninstallSubKeyOverride: testUninstallBase,
+                runSetupOverride: (_, _) =>
+                {
+                    startedUninstall = true;
+                    if (File.Exists(fakeOneDriveExe)) File.Delete(fakeOneDriveExe);
+                    return 0;
+                },
+                isSetupRunningOverride: () => startedUninstall,
+                verifyTimeoutMs: 60,
+                pollIntervalMs: 10));
+        }
+        finally
+        {
+            using var rootKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\JettisonTest", writable: true);
+            var guidSegment = testUninstallBase.Split('\\')[2];
+            try { rootKey?.DeleteSubKeyTree(guidSegment, throwOnMissingSubKey: false); } catch { }
+            if (root.Exists) root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void DebloatEngine_OneDriveEligibilityAndApplyFailure_PreservesPriorSnapshot()
+    {
+        var engine = new DebloatEngine();
+
+        // 1. Installed + missing System32 OneDriveSetup.exe -> Ineligible in Scan & Plan
+        var installedNoSetup = new OneDriveState
+        {
+            Installed = true,
+            OneDriveExeExists = true,
+            OneDriveExePath = @"C:\Users\Test\AppData\Local\Microsoft\OneDrive\OneDrive.exe",
+            SetupExePath = @"C:\Windows\System32\OneDriveSetup.exe",
+            SetupExeExists = false,
+            SetupRunning = false,
+            Compliant = false
+        };
+        var scanIneligible = engine.Scan(itemIds: ["onedrive.uninstall-onedrive"], oneDriveScanOverride: () => installedNoSetup);
+        var scanItemIneligible = Assert.Single(scanIneligible.Items);
+        Assert.False(scanItemIneligible.Eligible);
+        Assert.False(scanItemIneligible.Compliant);
+        Assert.NotEmpty(scanItemIneligible.EligibilityNotes);
+
+        var planIneligible = engine.Plan(itemIds: ["onedrive.uninstall-onedrive"], oneDriveScanOverride: () => installedNoSetup);
+        var planItemIneligible = Assert.Single(planIneligible.Items);
+        Assert.Equal("onedrive-uninstall", planItemIneligible.Kind);
+        Assert.False(planItemIneligible.Eligible);
+        Assert.False(planItemIneligible.WillChange);
+        Assert.Equal(0, planIneligible.WillChangeItems);
+
+        // 2. Absent + missing System32 OneDriveSetup.exe -> still Eligible & Compliant (ineligible only if installed)
+        var absentNoSetup = new OneDriveState
+        {
+            Installed = false,
+            SetupExePath = @"C:\Windows\System32\OneDriveSetup.exe",
+            SetupExeExists = false,
+            SetupRunning = false,
+            Compliant = true
+        };
+        var scanAbsent = engine.Scan(itemIds: ["onedrive.uninstall-onedrive"], oneDriveScanOverride: () => absentNoSetup);
+        var scanItemAbsent = Assert.Single(scanAbsent.Items);
+        Assert.True(scanItemAbsent.Eligible);
+        Assert.True(scanItemAbsent.Compliant);
+
+        var planAbsent = engine.Plan(itemIds: ["onedrive.uninstall-onedrive"], oneDriveScanOverride: () => absentNoSetup);
+        var planItemAbsent = Assert.Single(planAbsent.Items);
+        Assert.True(planItemAbsent.Eligible);
+        Assert.False(planItemAbsent.WillChange);
+
+        // 3. First sign-in running setup while absent -> NOT compliant, WillChange in Plan
+        var firstSignIn = new OneDriveState
+        {
+            Installed = false,
+            SetupExePath = @"C:\Windows\System32\OneDriveSetup.exe",
+            SetupExeExists = true,
+            SetupRunning = true,
+            Compliant = false
+        };
+        var scanRunning = engine.Scan(itemIds: ["onedrive.uninstall-onedrive"], oneDriveScanOverride: () => firstSignIn);
+        var scanItemRunning = Assert.Single(scanRunning.Items);
+        Assert.True(scanItemRunning.Eligible);
+        Assert.False(scanItemRunning.Compliant);
+
+        var planRunning = engine.Plan(itemIds: ["onedrive.uninstall-onedrive"], oneDriveScanOverride: () => firstSignIn);
+        var planItemRunning = Assert.Single(planRunning.Items);
+        Assert.True(planItemRunning.Eligible);
+        Assert.True(planItemRunning.WillChange);
+        Assert.Equal("onedrive-uninstall", planItemRunning.Kind);
+        Assert.Equal("ReinstallRequired", planItemRunning.RollbackMethod);
+
+        // 4. Failure in OneDrive apply at end of run must preserve prior snapshot & report failure cleanly
+        var root = Directory.CreateTempSubdirectory("jettison-od-fail-");
+        var regGuid = Guid.NewGuid().ToString("N");
+        var regSubKey = $@"Software\JettisonTest\{regGuid}";
+        var regSubKeyJson = regSubKey.Replace("\\", "\\\\");
+        try
+        {
+            var stateDir = Path.Combine(root.FullName, "runs");
+            var catalogPath = Path.Combine(root.FullName, "catalog.json");
+            var catalogJson = $$"""
+            {
+              "schemaVersion": 1,
+              "items": [
+                {
+                  "id": "test.hkcu-value",
+                  "title": "Test HKCU value",
+                  "category": "ui",
+                  "kind": "registry",
+                  "risk": "low",
+                  "scope": "CurrentUser",
+                  "requiresElevation": false,
+                  "supportedEditions": ["All"],
+                  "architectures": ["Arm64", "X64"],
+                  "minBuild": 22000,
+                  "rebootRequirement": "None",
+                  "rollbackMethod": "RestoreRegistrySnapshot",
+                  "rollbackNotes": "Test",
+                  "operations": [
+                    {
+                      "hive": "HKCU",
+                      "subKey": "{{regSubKeyJson}}",
+                      "valueName": "Marker",
+                      "valueKind": "DWord",
+                      "desiredValue": 1
+                    }
+                  ]
+                },
+                {
+                  "id": "onedrive.uninstall-onedrive",
+                  "title": "Uninstall Microsoft OneDrive",
+                  "category": "onedrive",
+                  "kind": "onedrive-uninstall",
+                  "risk": "medium",
+                  "scope": "CurrentUser",
+                  "requiresElevation": false,
+                  "supportedEditions": ["All"],
+                  "architectures": ["Arm64", "X64"],
+                  "minBuild": 22000,
+                  "rebootRequirement": "SignOutOrReboot",
+                  "rollbackMethod": "ReinstallRequired",
+                  "rollbackNotes": "Test",
+                  "wingetId": "Microsoft.OneDrive"
+                }
+              ]
+            }
+            """;
+            File.WriteAllText(catalogPath, catalogJson);
+
+            var testEngine = new DebloatEngine(stateDir: stateDir, catalogPath: catalogPath);
+            var report = testEngine.Apply(
+                runId: "od-fail-run",
+                oneDriveApplyOverride: () => throw new TimeoutException("simulated setup timeout"));
+
+            Assert.True(report.HasFailures);
+            Assert.Equal(1, report.FailedCount);
+            Assert.True(report.AnyChanged);
+            Assert.Equal("Created", report.SnapshotAction);
+            Assert.True(File.Exists(report.SnapshotPath));
+            Assert.Equal(2, report.Items.Count);
+            Assert.Equal("Applied", report.Items[0].Status);
+            Assert.True(report.Items[0].Changed);
+            Assert.Equal("Failed", report.Items[1].Status);
+            Assert.False(report.Items[1].Changed);
+            Assert.Equal("simulated setup timeout", report.Items[1].Reason);
+
+            // Prior registry change is fully rollbackable from the preserved snapshot
+            var rb = testEngine.Rollback(runId: "od-fail-run");
+            Assert.Equal(0, rb.ConflictCount);
+            Assert.Equal("Restored", rb.Items[0].Status);
+            Assert.Equal("SkippedUnchanged", rb.Items[1].Status);
+            Assert.False(RegistryEngine.ReadState("HKCU", regSubKey, "Marker").KeyExists);
+        }
+        finally
+        {
+            using var rootKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\JettisonTest", writable: true);
+            try { rootKey?.DeleteSubKeyTree(regGuid, throwOnMissingSubKey: false); } catch { }
+            if (root.Exists) root.Delete(recursive: true);
+        }
     }
 
     [Fact]
