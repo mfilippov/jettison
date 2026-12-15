@@ -293,6 +293,8 @@ public sealed class AppliedStartPinsRecord
 
 internal sealed class OneDriveScanBreakdown
 {
+    internal HashSet<string> EligiblePaths { get; init; } = [];
+    internal Dictionary<string, long> EligibleLogs { get; init; } = [];
     public bool VersionDirExists { get; init; }
     public int VersionEligibleFileCount { get; init; }
     public long VersionEligibleBytes { get; init; }
@@ -479,6 +481,7 @@ public sealed class PlanItemResult
 {
     // Runtime authorization from this preview. Never infer it from localized target text.
     [JsonIgnore] internal AppxRemoval AppxRemoval { get; set; }
+    [JsonIgnore] internal ItemScanResult? Preview { get; init; }
     public string Id { get; set; } = "";
     public string Title { get; set; } = "";
     public string Category { get; set; } = "";

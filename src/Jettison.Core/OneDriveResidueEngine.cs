@@ -14,6 +14,7 @@ public sealed record OneDriveResidueManifestEntry(string Sha256, long Size, stri
 
 public sealed class OneDriveResidueScanResult
 {
+    internal HashSet<string> EligiblePaths { get; } = new(StringComparer.OrdinalIgnoreCase);
     public string VersionDirPath { get; set; } = "";
     public bool VersionDirExists { get; set; }
     public int EligibleFileCount { get; set; }
@@ -36,6 +37,7 @@ public sealed class OneDriveResidueCleanResult
 
 public sealed class OneDriveSetupLogsScanResult
 {
+    internal Dictionary<string, long> EligibleLogs { get; } = new(StringComparer.OrdinalIgnoreCase);
     public string LogsDirPath { get; set; } = "";
     public bool LogsDirExists { get; set; }
     public int EligibleFileCount { get; set; }
@@ -394,13 +396,15 @@ public static class OneDriveResidueEngine
             }
 
             result.EligibleFileCount++;
+            result.EligibleLogs[fileName] = stdInfo.EndOfFile;
             result.EligibleBytes += stdInfo.EndOfFile;
         }
 
         return result;
     }
 
-    public static OneDriveSetupLogsCleanResult CleanSetupLogs(string setupLogsDirPath)
+    public static OneDriveSetupLogsCleanResult CleanSetupLogs(string setupLogsDirPath,
+        IReadOnlyDictionary<string, long>? approvedLogs = null)
     {
         var result = new OneDriveSetupLogsCleanResult { LogsDirPath = setupLogsDirPath };
 
@@ -518,6 +522,12 @@ public static class OneDriveResidueEngine
                 continue;
             }
 
+            if (approvedLogs != null && (!approvedLogs.TryGetValue(fileName, out var size) || size != stdInfo.EndOfFile))
+            {
+                result.FailedCount++;
+                result.Errors.Add($"Setup log {fileName} changed after preview. Review a new plan.");
+                continue;
+            }
             if ((basicInfo.FileAttributes & FILE_ATTRIBUTE_READONLY) != 0
                 && !TryClearReadOnlyAttribute(fileHandle, basicInfo.FileAttributes, out int roErr))
             {
@@ -677,6 +687,7 @@ public static class OneDriveResidueEngine
             }
 
             result.EligibleFileCount++;
+            result.EligiblePaths.Add(entry.RelativePath);
             result.EligibleBytes += entry.Size;
         }
 
@@ -685,7 +696,8 @@ public static class OneDriveResidueEngine
 
     public static OneDriveResidueCleanResult Clean(
         string versionDirPath,
-        IReadOnlyList<OneDriveResidueManifestEntry>? manifestOverride = null)
+        IReadOnlyList<OneDriveResidueManifestEntry>? manifestOverride = null,
+        IReadOnlySet<string>? approvedPaths = null)
     {
         var result = new OneDriveResidueCleanResult { VersionDirPath = versionDirPath };
         var manifest = ValidateManifest(manifestOverride ?? LoadEmbeddedManifest());
@@ -715,6 +727,7 @@ public static class OneDriveResidueEngine
         {
             foreach (var entry in manifest)
             {
+                if (approvedPaths != null && !approvedPaths.Contains(entry.RelativePath)) continue;
                 var parts = entry.RelativePath.Split('/');
                 var subCheck = VerifyIntermediateSubdirectories(canonicalVersionDir, parts, entry.RelativePath);
                 if (subCheck.NotFound)

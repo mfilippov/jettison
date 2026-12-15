@@ -18,6 +18,11 @@ public sealed class DebloatEngine
     public bool IncludeSystemTasks { get; init; }
     internal string? SystemFolderPathOverride { get; init; }
     internal bool? IsElevatedOverride { get; init; }
+    internal Func<List<ScheduledTaskLiveInfo>> QueryTasks { get; init; } = ScheduledTaskEngine.QueryAll;
+    internal Func<List<OptionalFeatureLiveInfo>> QueryFeatures { get; init; } = OptionalFeatureEngine.QueryAll;
+    internal Func<List<WindowsCapabilityLiveInfo>> QueryCapabilities { get; init; } = WindowsCapabilityEngine.QueryAll;
+    internal Action<IEnumerable<string>> RemoveCapabilities { get; init; } = WindowsCapabilityEngine.RemoveCapabilitiesBatch;
+    internal Action<IEnumerable<(string TaskPath, string TaskName, bool Enable)>> SetTasks { get; init; } = ScheduledTaskEngine.SetTaskStatesBatch;
     internal Func<IEnumerable<string>, IReadOnlyDictionary<string, string?>?, Dictionary<string, AppxItemState>> QueryPackages { get; init; } = AppxEngine.QueryBatch;
     internal Action<string, bool, bool> RemovePackage { get; init; } = AppxEngine.RemovePackage;
     internal Func<SystemFolderState>? SystemFolderScanOverride { get; init; }
@@ -239,7 +244,7 @@ public sealed class DebloatEngine
 
                 if (od.ScanBreakdown is { } bd)
                 {
-                    if (bd.VersionDirExists
+                    if (od.Installed || od.SetupRunning || bd.VersionDirExists
                         || bd.VersionEligibleFileCount > 0
                         || !string.IsNullOrWhiteSpace(bd.VersionError))
                     {
@@ -248,7 +253,7 @@ public sealed class DebloatEngine
                             residueAction = $"Blocked ({bd.VersionError})";
                         else if (!string.IsNullOrWhiteSpace(od.ResidueBlockedReason))
                             residueAction = $"Blocked ({od.ResidueBlockedReason})";
-                        else if (od.Installed)
+                        else if (od.Installed || od.SetupRunning)
                             residueAction = $"After verified uninstall, irreversibly remove exact path/size/SHA-256 matched residual files in {OneDriveResidueEngine.ResidueVersion} (nonmatching files & user data untouched)";
                         else if (bd.VersionEligibleFileCount > 0)
                             residueAction = $"Irreversibly remove {bd.VersionEligibleFileCount} verified residual file(s) ({bd.VersionEligibleBytes} bytes); preserve nonmatching files & user data";
@@ -266,14 +271,14 @@ public sealed class DebloatEngine
                     if (bd.SetupLogsDirExists
                         || bd.SetupLogsEligibleFileCount > 0
                         || !string.IsNullOrWhiteSpace(bd.SetupLogsError)
-                        || od.Installed)
+                        || od.Installed || od.SetupRunning)
                     {
                         string logsAction;
                         if (!string.IsNullOrWhiteSpace(bd.SetupLogsError))
                             logsAction = $"Blocked ({bd.SetupLogsError})";
                         else if (!string.IsNullOrWhiteSpace(od.ResidueBlockedReason))
                             logsAction = $"Blocked ({od.ResidueBlockedReason})";
-                        else if (od.Installed)
+                        else if (od.Installed || od.SetupRunning)
                             logsAction = @"After verified uninstall, irreversibly remove matching Windows Install/Uninstall/Update setup log files directly under setup\logs (nonmatching files, log directory & user data untouched)";
                         else if (bd.SetupLogsEligibleFileCount > 0)
                             logsAction = $"Irreversibly remove {bd.SetupLogsEligibleFileCount} OneDrive setup log file(s) ({bd.SetupLogsEligibleBytes} bytes); preserve nonmatching files, log directory & user data";
@@ -406,9 +411,10 @@ public sealed class DebloatEngine
                 Eligible = scan.Eligible,
                 EligibilityNotes = scan.EligibilityNotes,
                 WillChange = willChange,
+                Preview = scan,
                 AppxRemoval = willChange ? AppxRemoval.Needed(item, scan.AppxState) : default,
                 RebootRequirement = item.RebootRequirement,
-                RollbackMethod = item.RollbackMethod,
+                RollbackMethod = scan.RollbackMethod,
                 RollbackNotes = item.RollbackNotes,
                 Source = item.Source,
                 EligibleResidueFileCount = item.Kind == "onedrive-uninstall" && scan.OneDriveState is not null
@@ -479,11 +485,15 @@ public sealed class DebloatEngine
         }
 
         var appxBeforeAll = QueryAppxForItems(items);
-        if (confirmedPlan is not null)
+        var approved = confirmedPlan?.Items.ToDictionary(x => x.Id, StringComparer.OrdinalIgnoreCase);
+        if (approved is not null)
         {
-            var approved = confirmedPlan.Items.ToDictionary(x => x.Id, StringComparer.OrdinalIgnoreCase);
+            foreach (var item in items)
+                if (!approved.TryGetValue(item.Id, out var planRow) || planRow.Preview?.Kind != item.Kind)
+                    throw new InvalidOperationException($"Missing preview for {item.Id}. Review a new plan before applying.");
             foreach (var item in items.Where(i => i.Kind == "appx" && !string.IsNullOrWhiteSpace(i.PackageName)))
             {
+                if (!approved[item.Id].Eligible) continue;
                 if (!appxBeforeAll.TryGetValue(item.PackageName!, out var live) ||
                     !approved.TryGetValue(item.Id, out var row) ||
                     !row.AppxRemoval.Covers(AppxRemoval.Needed(item, live)))
@@ -493,6 +503,36 @@ public sealed class DebloatEngine
         var tasksBeforeAll = QueryScheduledTasksForItems(items);
         var (featuresBeforeAll, _) = QueryOptionalFeaturesForItems(items, os);
         var (capsBeforeAll, _) = QueryCapabilitiesForItems(items, os);
+        // Validate all batch inventories before the first write, including wildcard expansion.
+        foreach (var item in items)
+        {
+            if (!CheckEligibility(item, os, IncludeSystemTasks).Eligible || approved?[item.Id].Eligible == false)
+                continue;
+            var preview = approved?[item.Id].Preview;
+            if (item.Kind == "scheduled-task")
+            {
+                foreach (var task in ScheduledTaskEngine.EvaluateOperations(item.TaskOperations ?? [], tasksBeforeAll))
+                {
+                    if (!task.Exists) continue;
+                    if (!ScheduledTaskEngine.HasKnownState(task.CurrentState))
+                        throw new InvalidOperationException($"Cannot save unknown task state for {task.FullPath}.");
+                    if (!task.Compliant && preview is not null &&
+                        !preview.TaskOperations!.Any(t => t.Exists && !t.Compliant && SameTarget(t.FullPath, task.FullPath)))
+                        throw PlanChanged(item);
+                }
+            }
+            if (preview is null) continue;
+            if (item.Kind == "optional-feature")
+                foreach (var feature in OptionalFeatureEngine.EvaluateOperations(item.FeatureOperations ?? [], featuresBeforeAll))
+                    if (feature.Exists && !feature.Compliant &&
+                        !preview.FeatureOperations!.Any(f => f.Exists && !f.Compliant && SameTarget(f.FeatureName, feature.FeatureName)))
+                        throw PlanChanged(item);
+            if (item.Kind == "windows-capability")
+                foreach (var cap in WindowsCapabilityEngine.EvaluateOperations(item.CapabilityOperations ?? [], capsBeforeAll))
+                    if (cap.Exists && !cap.Compliant &&
+                        !preview.CapabilityOperations!.Any(c => c.Exists && !c.Compliant && SameTarget(c.FullName, cap.FullName)))
+                        throw PlanChanged(item);
+        }
         var itemRecords = new List<AppliedItemRecord>(items.Count);
         bool anyChanged = false;
 
@@ -507,6 +547,8 @@ public sealed class DebloatEngine
                 Scope = item.Scope, Changed = true, Status = "PendingVerification"
             };
             fill(pending);
+            if (approved is not null)
+                CheckConfirmedWrite(item, approved[item.Id].Preview!, pending);
             journal.Save(new ApplyReport
             {
                 Profile = profileId, RunId = runId, Timestamp = DateTimeOffset.Now.ToString("o"),
@@ -533,6 +575,18 @@ public sealed class DebloatEngine
             var item = items[idx];
             lastPending = null;
             progress?.Invoke(item.Title, idx + 1, items.Count);
+
+            if (approved is not null && !approved[item.Id].WillChange)
+            {
+                var row = approved[item.Id];
+                itemRecords.Add(new AppliedItemRecord
+                {
+                    Id = item.Id, Title = item.Title, Category = item.Category, Kind = item.Kind, Scope = item.Scope,
+                    Status = row.Eligible ? "SkippedByPlan" : "SkippedIneligible",
+                    Reason = row.Eligible ? "No changes were approved for this item." : string.Join("; ", row.EligibilityNotes)
+                });
+                continue;
+            }
 
             var (eligible, reasons) = CheckSelection(item, os, capsBeforeAll);
             if (!eligible)
@@ -828,7 +882,7 @@ public sealed class DebloatEngine
                 if (toRemove.Count > 0)
                 {
                     Checkpoint(item, r => r.CapabilityOperations = capRecords);
-                    WindowsCapabilityEngine.RemoveCapabilitiesBatch(toRemove);
+                    RemoveCapabilities(toRemove);
                 }
 
                 itemRecords.Add(new AppliedItemRecord
@@ -908,7 +962,8 @@ public sealed class DebloatEngine
                 {
                     var odRec = oneDriveApplyOverride is not null
                         ? oneDriveApplyOverride()
-                        : OneDriveEngine.Apply(beforeChange: od => Checkpoint(item, r => r.OneDriveRecord = od));
+                        : OneDriveEngine.Apply(beforeChange: od => Checkpoint(item, r => r.OneDriveRecord = od),
+                            confirmedPreview: approved?[item.Id].Preview?.OneDriveState);
                     if (odRec.Changed) anyChanged = true;
                     itemRecords.Add(new AppliedItemRecord
                     {
@@ -1066,7 +1121,7 @@ public sealed class DebloatEngine
 
         // Batch-verify all touched Appx items in ONE PowerShell/DISM call instead of N separate calls
         var appxRecords = itemRecords
-            .Where(r => r.Kind == "appx" && !string.IsNullOrWhiteSpace(r.PackageName) && r.Status != "SkippedIneligible")
+            .Where(r => r.Kind == "appx" && !string.IsNullOrWhiteSpace(r.PackageName) && r.Status is not ("SkippedIneligible" or "SkippedByPlan"))
             .ToList();
         if (appxRecords.Count > 0)
         {
@@ -1201,6 +1256,8 @@ public sealed class DebloatEngine
             selected = selected.Where(i => catSet.Contains(i.Category));
         }
         var snapItems = selected.ToList();
+        if (snapItems.Count == 0 && (itemIds is { Count: > 0 } || categories is { Count: > 0 }))
+            throw new InvalidOperationException("The rollback filters matched no items in this snapshot.");
         EnsureSnapshotOwner(snap, snapItems, os);
         if (!dryRun && !os.IsLocalSystem && !IncludeSystemTasks &&
             snapItems.Any(r => r.Kind == "scheduled-task" && r.Scope == "LocalSystem" && r.Changed))
@@ -1247,21 +1304,23 @@ public sealed class DebloatEngine
         }
 
         bool hasTaskItems = snapItems.Any(r => r.Kind == "scheduled-task" && (r.TaskOperations?.Any(t => t.Changed) ?? false));
-        var liveTasks = hasTaskItems ? ScheduledTaskEngine.QueryAll() : [];
+        var liveTasks = hasTaskItems ? QueryTasks() : [];
         var liveTaskLookup = liveTasks.ToDictionary(
             t => ScheduledTaskEngine.NormalizeTaskPath(t.TaskPath) + t.TaskName,
             t => t,
             StringComparer.OrdinalIgnoreCase);
 
         bool hasFeatureItems = snapItems.Any(r => r.Kind == "optional-feature" && (r.FeatureOperations?.Any(f => f.Changed) ?? false));
-        var liveFeatures = (hasFeatureItems && os.IsElevated) ? OptionalFeatureEngine.QueryAll() : [];
+        bool hasCapItems = snapItems.Any(r => r.Kind == "windows-capability" && (r.CapabilityOperations?.Any(c => c.Changed) ?? false));
+        if (!os.IsElevated && (hasFeatureItems || hasCapItems))
+            throw new UnauthorizedAccessException("Run as administrator to inspect Windows features and capabilities before rollback.");
+        var liveFeatures = (hasFeatureItems && os.IsElevated) ? QueryFeatures() : [];
         var liveFeatureLookup = liveFeatures.ToDictionary(
             f => f.FeatureName,
             f => f,
             StringComparer.OrdinalIgnoreCase);
 
-        bool hasCapItems = snapItems.Any(r => r.Kind == "windows-capability" && (r.CapabilityOperations?.Any(c => c.Changed) ?? false));
-        var liveCaps = (hasCapItems && os.IsElevated) ? WindowsCapabilityEngine.QueryAll() : [];
+        var liveCaps = (hasCapItems && os.IsElevated) ? QueryCapabilities() : [];
         var liveCapLookup = liveCaps.ToDictionary(
             c => c.Name,
             c => c,
@@ -2070,6 +2129,45 @@ public sealed class DebloatEngine
         };
     }
 
+    private static bool SameTarget(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    private static InvalidOperationException PlanChanged(CatalogItem item) =>
+        new($"Targets changed for {item.Id}. Review a new plan before applying.");
+
+    // These engines re-read live state immediately before writing. The checkpoint
+    // callback is the last place to reject a newly discovered operation.
+    internal static void CheckConfirmedWrite(CatalogItem item, ItemScanResult preview, AppliedItemRecord pending)
+    {
+        if (pending.SystemFolderRecord is { } folder &&
+            (preview.SystemFolderState is not { Status: "ReadyToHide", FileId: not null, VolumeSerialNumber: not null,
+                CreationTimeUtcTicks: not null } expected || folder.FileId != expected.FileId ||
+             folder.VolumeSerialNumber != expected.VolumeSerialNumber || folder.CreationTimeUtcTicks != expected.CreationTimeUtcTicks))
+            throw PlanChanged(item);
+        foreach (var op in pending.Operations ?? [])
+            if (op.Changed && !preview.Operations!.Any(o => !o.ManagedByMdm && !o.Compliant && SameTarget(o.Path, op.FullPath)))
+                throw PlanChanged(item);
+        foreach (var file in pending.AccessibilityShortcutsRecord?.Files ?? [])
+            if (file.Modified && !preview.AccessibilityShortcutsState!.Files.Any(f =>
+                f.Status == "ReadyToHide" && SameTarget(f.FileName, file.FileName) && f.Sha256 == file.Sha256))
+                throw PlanChanged(item);
+        if (pending.OneDriveRecord?.Before is { } live)
+        {
+            var prior = preview.OneDriveState!;
+            if (!live.Installed && (!string.IsNullOrWhiteSpace(live.ResidueError) ||
+                !string.IsNullOrWhiteSpace(live.ResidueBlockedReason)))
+                throw PlanChanged(item);
+            if (live.Installed && !prior.Installed && !prior.SetupRunning)
+                throw PlanChanged(item);
+            if (!live.Installed && live.ScanBreakdown is { } current && prior.ScanBreakdown is { } seen &&
+                (!current.EligiblePaths.IsSubsetOf(seen.EligiblePaths) ||
+                 current.EligibleLogs.Any(log => !seen.EligibleLogs.TryGetValue(log.Key, out var bytes) || bytes != log.Value)))
+                throw PlanChanged(item);
+            if (!prior.Installed && !prior.SetupRunning &&
+                (live.ResidueEligibleFileCount > prior.ResidueEligibleFileCount || live.ResidueEligibleBytes > prior.ResidueEligibleBytes))
+                throw PlanChanged(item);
+        }
+    }
+
     private static void EnsureSnapshotOwner(ApplyReport snapshot, IEnumerable<AppliedItemRecord> selected, OsInfo current)
     {
         if (!selected.Any(r => r.Changed && (r.Scope.StartsWith("CurrentUser", StringComparison.OrdinalIgnoreCase)
@@ -2166,6 +2264,7 @@ public sealed class DebloatEngine
 
     public PresetDocument SavePreset(string filePath, string name, IReadOnlyCollection<string> itemIds, string? description = null)
     {
+        CliCommandParser.ValidateOutputPathSafety(filePath, "preset", StateDir);
         var known = Catalog.Items.Select(i => i.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var uniqueValid = itemIds
             .Where(id => !string.IsNullOrWhiteSpace(id) && known.Contains(id))
@@ -2222,27 +2321,27 @@ public sealed class DebloatEngine
         return pkgs.Count == 0 ? new Dictionary<string, AppxItemState>(StringComparer.OrdinalIgnoreCase) : QueryPackages(pkgs, null);
     }
 
-    private static List<ScheduledTaskLiveInfo> QueryScheduledTasksForItems(IEnumerable<CatalogItem> items)
+    private List<ScheduledTaskLiveInfo> QueryScheduledTasksForItems(IEnumerable<CatalogItem> items)
     {
-        return items.Any(i => i.Kind == "scheduled-task") ? ScheduledTaskEngine.QueryAll() : [];
+        return items.Any(i => i.Kind == "scheduled-task") ? QueryTasks() : [];
     }
 
-    private static (List<OptionalFeatureLiveInfo> Features, bool Unavailable) QueryOptionalFeaturesForItems(IEnumerable<CatalogItem> items, OsInfo os)
+    private (List<OptionalFeatureLiveInfo> Features, bool Unavailable) QueryOptionalFeaturesForItems(IEnumerable<CatalogItem> items, OsInfo os)
     {
         if (!items.Any(i => i.Kind == "optional-feature"))
             return ([], false);
         if (!os.IsElevated)
             return ([], true);
-        return (OptionalFeatureEngine.QueryAll(), false);
+        return (QueryFeatures(), false);
     }
 
-    private static (List<WindowsCapabilityLiveInfo> Capabilities, bool Unavailable) QueryCapabilitiesForItems(IEnumerable<CatalogItem> items, OsInfo os)
+    private (List<WindowsCapabilityLiveInfo> Capabilities, bool Unavailable) QueryCapabilitiesForItems(IEnumerable<CatalogItem> items, OsInfo os)
     {
         if (!items.Any(i => i.Kind == "windows-capability"))
             return ([], false);
         if (!os.IsElevated)
             return ([], true);
-        return (WindowsCapabilityEngine.QueryAll(), false);
+        return (QueryCapabilities(), false);
     }
 
     public static (bool Eligible, List<string> Reasons) CheckEligibility(CatalogItem item, OsInfo os, bool includeSystemTasks = false)
@@ -2473,11 +2572,13 @@ public sealed class DebloatEngine
             }
             else if (!od.Installed && od.ResidueDirExists && od.ClientRunning)
             {
+                eligible = false;
                 reasons.Add(od.ResidueBlockedReason ?? "Microsoft OneDrive client process is running; residual cleanup is pending until it exits");
             }
 
             if (!od.Installed && !string.IsNullOrWhiteSpace(od.ResidueError))
             {
+                eligible = false;
                 reasons.Add(od.ResidueError);
             }
 
@@ -2494,7 +2595,8 @@ public sealed class DebloatEngine
                 EligibilityNotes = reasons,
                 Compliant = od.Compliant,
                 RebootRequirement = item.RebootRequirement,
-                RollbackMethod = item.RollbackMethod,
+                RollbackMethod = !od.Installed && !od.SetupRunning && !od.Compliant
+                    ? OneDriveEngine.IrreversibleCacheRollbackMethod : item.RollbackMethod,
                 RollbackNotes = item.RollbackNotes,
                 Source = item.Source,
                 OneDriveState = od
@@ -2526,6 +2628,7 @@ public sealed class DebloatEngine
                 };
             }
 
+            if (st.Status == "Error") eligible = false;
             if (st.Status != "ReadyToHide" && !string.IsNullOrWhiteSpace(st.Note))
                 reasons.Add(st.Note);
 

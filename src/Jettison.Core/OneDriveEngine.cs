@@ -144,6 +144,8 @@ public static class OneDriveEngine
         bool clientRunning = false;
         bool machineInstalled = false;
         bool versionDirExists = versionProbe.Exists;
+        HashSet<string> eligiblePaths = [];
+        Dictionary<string, long> eligibleLogs = [];
         int versionEligibleFileCount = 0;
         long versionEligibleBytes = 0;
         int versionPreservedCount = 0;
@@ -208,6 +210,7 @@ public static class OneDriveEngine
                     if (hasSafeVersionDir)
                     {
                         var resScan = OneDriveResidueEngine.Scan(residueDirPath, residueManifestOverride);
+                        eligiblePaths = resScan.EligiblePaths;
                         versionDirExists = resScan.VersionDirExists;
                         versionEligibleFileCount = resScan.EligibleFileCount;
                         versionEligibleBytes = resScan.EligibleBytes;
@@ -219,6 +222,7 @@ public static class OneDriveEngine
                     if (hasSafeLogsDir)
                     {
                         var logsScan = OneDriveResidueEngine.ScanSetupLogs(setupLogsDirPath);
+                        eligibleLogs = logsScan.EligibleLogs;
                         logsDirExists = logsScan.LogsDirExists;
                         logsEligibleFileCount = logsScan.EligibleFileCount;
                         logsEligibleBytes = logsScan.EligibleBytes;
@@ -260,6 +264,8 @@ public static class OneDriveEngine
             Compliant = compliant,
             ScanBreakdown = new OneDriveScanBreakdown
             {
+                EligiblePaths = eligiblePaths,
+                EligibleLogs = eligibleLogs,
                 VersionDirExists = versionDirExists,
                 VersionEligibleFileCount = versionEligibleFileCount,
                 VersionEligibleBytes = versionEligibleBytes,
@@ -287,7 +293,8 @@ public static class OneDriveEngine
         Func<bool>? isClientRunningOverride = null,
         Func<bool>? isMachineInstalledOverride = null,
         IReadOnlyList<OneDriveResidueManifestEntry>? residueManifestOverride = null,
-        Action<AppliedOneDriveRecord>? beforeChange = null)
+        Action<AppliedOneDriveRecord>? beforeChange = null,
+        OneDriveState? confirmedPreview = null)
     {
         var checkSetupRunning = isSetupRunningOverride ?? IsOneDriveSetupRunningInCurrentSession;
         var checkClientRunning = isClientRunningOverride ?? IsOneDriveClientRunningInCurrentSession;
@@ -375,7 +382,19 @@ public static class OneDriveEngine
                 }
             }
 
-            beforeChange?.Invoke(new AppliedOneDriveRecord { Changed = true, Before = before, Status = "PendingVerification" });
+            if (confirmedPreview is not null && before.ClientRunning)
+                before = Scan(oneDriveExePathOverride, systemDirectoryOverride, hkcuRootOverride, uninstallSubKeyOverride,
+                    checkSetupRunning, localAppDataOverride, checkClientRunning, checkMachineInstalled, residueManifestOverride);
+            var cleanupDirPath = before.ScanBreakdown is { VersionDirExists: false, VersionError: null, SetupLogsDirExists: true }
+                ? before.ScanBreakdown.SetupLogsDirPath
+                : before.ResidueDirPath;
+            beforeChange?.Invoke(new AppliedOneDriveRecord
+            {
+                Changed = true,
+                Before = before,
+                Status = "PendingVerification",
+                ResidueDirPath = cleanupDirPath
+            });
             return ExecuteVerifiedResidualCleanup(
                 before,
                 didUninstall: false,
@@ -390,7 +409,9 @@ public static class OneDriveEngine
                 localAppDataOverride,
                 isClientRunningOverride,
                 isMachineInstalledOverride,
-                residueManifestOverride);
+                residueManifestOverride,
+                confirmedPreview is not null
+                    ? confirmedPreview.ScanBreakdown ?? new OneDriveScanBreakdown() : null);
         }
 
         if (!IsTrustedSystem32SetupPath(before.SetupExePath, systemDirectoryOverride))
@@ -665,7 +686,8 @@ public static class OneDriveEngine
         string? localAppDataOverride,
         Func<bool>? isClientRunningOverride,
         Func<bool>? isMachineInstalledOverride,
-        IReadOnlyList<OneDriveResidueManifestEntry>? residueManifestOverride)
+        IReadOnlyList<OneDriveResidueManifestEntry>? residueManifestOverride,
+        OneDriveScanBreakdown? approvedCleanup = null)
     {
         OneDriveState Rescan() => Scan(
             oneDriveExePathOverride,
@@ -731,8 +753,8 @@ public static class OneDriveEngine
             return BuildResidualFailureRecord(before, Rescan(), didUninstall, setupExitCode, msg, logsOnlyBefore, logsOnlyBefore ? setupLogsDirPath : null);
         }
 
-        var clean = OneDriveResidueEngine.Clean(before.ResidueDirPath, residueManifestOverride);
-        var logsClean = OneDriveResidueEngine.CleanSetupLogs(setupLogsDirPath);
+        var clean = OneDriveResidueEngine.Clean(before.ResidueDirPath, residueManifestOverride, approvedCleanup?.EligiblePaths);
+        var logsClean = OneDriveResidueEngine.CleanSetupLogs(setupLogsDirPath, approvedCleanup?.EligibleLogs);
         var after = Rescan();
 
         var combinedErrors = new List<string>(clean.Errors.Count + logsClean.Errors.Count);
