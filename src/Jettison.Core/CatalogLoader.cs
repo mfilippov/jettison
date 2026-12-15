@@ -28,6 +28,12 @@ public static class CatalogLoader
     public static string LoadThirdPartyNotices()
         => ReadEmbeddedText("Jettison.Core.THIRD-PARTY-NOTICES.md");
 
+    /// <summary>
+    /// Resolves catalog items from optional selection filters.
+    /// Omitted (null) filters do not restrict the result; explicitly provided empty collections are rejected.
+    /// Combining different filters (profileId, categories, itemIds) intersects them.
+    /// Repeated itemIds and categories are deduplicated case-insensitively in stable order.
+    /// </summary>
     public static List<CatalogItem> ResolveItems(
         IReadOnlyList<CatalogItem> allItems,
         IReadOnlyList<ProfileDefinition> profiles,
@@ -36,6 +42,7 @@ public static class CatalogLoader
         IReadOnlyCollection<string>? itemIds = null)
     {
         IEnumerable<CatalogItem> selected = allItems;
+        bool hasPriorFilter = false;
 
         if (!string.IsNullOrWhiteSpace(profileId))
         {
@@ -57,24 +64,54 @@ public static class CatalogLoader
                     idsInProfile.Add(id);
             }
             selected = allItems.Where(i => idsInProfile.Contains(i.Id));
+            hasPriorFilter = true;
         }
 
-        if (categories is { Count: > 0 })
+        if (categories is not null)
         {
-            var catSet = new HashSet<string>(categories, StringComparer.OrdinalIgnoreCase);
-            selected = selected.Where(i => catSet.Contains(i.Category));
-        }
+            if (categories.Count == 0)
+                throw new ArgumentException("Category filter cannot be empty when explicitly specified.", nameof(categories));
 
-        if (itemIds is { Count: > 0 })
-        {
-            var map = allItems.ToDictionary(i => i.Id, StringComparer.OrdinalIgnoreCase);
-            var ordered = new List<CatalogItem>(itemIds.Count);
-            foreach (var id in itemIds)
+            var catSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var rawCategory in categories)
             {
-                if (!map.TryGetValue(id, out var found))
-                    throw new ArgumentException($"Unknown catalog item id: '{id}'.");
-                ordered.Add(found);
+                if (string.IsNullOrWhiteSpace(rawCategory))
+                    throw new ArgumentException("Category filter cannot contain empty values.", nameof(categories));
+                catSet.Add(rawCategory.Trim());
             }
+
+            selected = selected.Where(i => catSet.Contains(i.Category));
+            hasPriorFilter = true;
+        }
+
+        if (itemIds is not null)
+        {
+            if (itemIds.Count == 0)
+                throw new ArgumentException("Item ID selection cannot be empty when explicitly specified.", nameof(itemIds));
+
+            var allMap = allItems.ToDictionary(i => i.Id, StringComparer.OrdinalIgnoreCase);
+            HashSet<string>? allowedIds = hasPriorFilter
+                ? selected.Select(i => i.Id).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                : null;
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var ordered = new List<CatalogItem>(itemIds.Count);
+            foreach (var rawId in itemIds)
+            {
+                if (string.IsNullOrWhiteSpace(rawId))
+                    throw new ArgumentException("Catalog item id cannot be empty.", nameof(itemIds));
+
+                var id = rawId.Trim();
+                if (!allMap.TryGetValue(id, out var found))
+                    throw new ArgumentException($"Unknown catalog item id: '{id}'.");
+
+                if (!seen.Add(found.Id))
+                    continue;
+
+                if (allowedIds is null || allowedIds.Contains(found.Id))
+                    ordered.Add(found);
+            }
+
             return ordered;
         }
 

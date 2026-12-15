@@ -631,6 +631,8 @@ public sealed class RollbackReport
 
 public sealed class RunSummary
 {
+    public bool Incomplete { get; set; }
+    public string DisplayId => Incomplete ? $"{RunId} (incomplete)" : RunId;
     public string RunId { get; set; } = "";
     public string Timestamp { get; set; } = "";
     public string? Profile { get; set; }
