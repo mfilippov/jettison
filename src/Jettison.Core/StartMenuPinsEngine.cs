@@ -45,15 +45,32 @@ public static class StartMenuPinsEngine
     public static string? ComputeFileSha256(string path)
         => File.Exists(path) ? ComputeSha256(File.ReadAllBytes(path)) : null;
 
+    internal sealed class TestHooks
+    {
+        public Func<string, string, string, RegistryValueSnapshot>? ReadRegistry { get; init; }
+        public Action<string, string, string, string, string?>? WriteRegistry { get; init; }
+        public Action<string, string, string, bool, string?>? RemoveRegistry { get; init; }
+        public Func<string, bool>? IsCurrentLayoutEmpty { get; init; }
+        public Action<string>? AfterStep { get; init; }
+    }
+
     public static StartPinsState Scan(
         string? userBinOverride = null,
         string? defaultBinOverride = null,
         bool skipRegistry = false)
+        => ScanInternal(userBinOverride, defaultBinOverride, skipRegistry, hooks: null);
+
+    internal static StartPinsState ScanInternal(
+        string? userBinOverride = null,
+        string? defaultBinOverride = null,
+        bool skipRegistry = false,
+        TestHooks? hooks = null)
     {
         var userPath = userBinOverride ?? GetCurrentUserStartBinPath();
         var defaultPath = defaultBinOverride ?? GetDefaultProfileStartBinPath();
-        var marker = skipRegistry ? null : RegistryEngine.ReadState(MarkerHive, MarkerSubKey, MarkerValueName);
-        var policy = skipRegistry ? null : RegistryEngine.ReadState(PolicyHive, PolicySubKey, PolicyValueName);
+        var readRegistry = hooks?.ReadRegistry ?? RegistryEngine.ReadState;
+        var marker = skipRegistry ? null : readRegistry(MarkerHive, MarkerSubKey, MarkerValueName);
+        var policy = skipRegistry ? null : readRegistry(PolicyHive, PolicySubKey, PolicyValueName);
 
         bool userExists = File.Exists(userPath);
         long userSize = userExists ? new FileInfo(userPath).Length : 0;
@@ -86,11 +103,25 @@ public static class StartMenuPinsEngine
         bool skipProcessRestart = false,
         bool skipRegistry = false,
         Action<AppliedStartPinsRecord>? beforeChange = null)
+        => ApplyInternal(runDir, isElevated, userBinOverride, defaultBinOverride, skipProcessRestart, skipRegistry, beforeChange, hooks: null);
+
+    internal static AppliedStartPinsRecord ApplyInternal(
+        string runDir,
+        bool isElevated,
+        string? userBinOverride = null,
+        string? defaultBinOverride = null,
+        bool skipProcessRestart = false,
+        bool skipRegistry = false,
+        Action<AppliedStartPinsRecord>? beforeChange = null,
+        TestHooks? hooks = null)
     {
         if (!isElevated && userBinOverride is null)
             throw new UnauthorizedAccessException("Clearing Start Menu pins for current & new users requires Administrator elevation.");
 
-        var before = Scan(userBinOverride, defaultBinOverride, skipRegistry);
+        var readRegistry = hooks?.ReadRegistry ?? RegistryEngine.ReadState;
+        var writeRegistry = hooks?.WriteRegistry ?? RegistryEngine.WriteValue;
+
+        var before = ScanInternal(userBinOverride, defaultBinOverride, skipRegistry, hooks);
         if (before.Compliant)
         {
             return new AppliedStartPinsRecord
@@ -128,8 +159,8 @@ public static class StartMenuPinsEngine
                 throw new IOException("Start layout changed during backup. Retry with a new run ID.");
         }
 
-        var policySnap = skipRegistry ? new RegistryValueSnapshot() : RegistryEngine.ReadState(PolicyHive, PolicySubKey, PolicyValueName);
-        var markerSnap = skipRegistry ? new RegistryValueSnapshot() : RegistryEngine.ReadState(MarkerHive, MarkerSubKey, MarkerValueName);
+        var policySnap = skipRegistry ? new RegistryValueSnapshot() : readRegistry(PolicyHive, PolicySubKey, PolicyValueName);
+        var markerSnap = skipRegistry ? new RegistryValueSnapshot() : readRegistry(MarkerHive, MarkerSubKey, MarkerValueName);
 
         AppliedStartPinsRecord CreateRecord(string status) => new()
         {
@@ -173,7 +204,9 @@ public static class StartMenuPinsEngine
                 ComputeFileSha256(before.UserStartBinPath) != before.UserStartBinSha256)
                 throw new IOException("Start layout changed during Apply. Retry with a new run ID.");
             beforeChange?.Invoke(CreateRecord("PendingVerification"));
+            hooks?.AfterStep?.Invoke("apply-checkpoint");
             File.Move(defaultTemp, before.DefaultStartBinPath, overwrite: before.DefaultStartBinExists);
+            hooks?.AfterStep?.Invoke("apply-default");
             try
             {
                 File.Move(userTemp, before.UserStartBinPath, overwrite: before.UserStartBinExists);
@@ -184,6 +217,7 @@ public static class StartMenuPinsEngine
                 else File.Delete(before.DefaultStartBinPath);
                 throw;
             }
+            hooks?.AfterStep?.Invoke("apply-user");
         }
         finally
         {
@@ -191,10 +225,12 @@ public static class StartMenuPinsEngine
             File.Delete(defaultTemp);
         }
 
-        if (!skipRegistry && userBinOverride is null)
+        if (!skipRegistry && (userBinOverride is null || hooks?.WriteRegistry is not null))
         {
-            RegistryEngine.WriteValue(PolicyHive, PolicySubKey, PolicyValueName, "String", PolicyDesiredValue);
-            RegistryEngine.WriteValue(MarkerHive, MarkerSubKey, MarkerValueName, "DWord", "1");
+            writeRegistry(PolicyHive, PolicySubKey, PolicyValueName, "String", PolicyDesiredValue);
+            hooks?.AfterStep?.Invoke("apply-policy");
+            writeRegistry(MarkerHive, MarkerSubKey, MarkerValueName, "DWord", "1");
+            hooks?.AfterStep?.Invoke("apply-marker");
         }
 
         return CreateRecord("Applied");
@@ -206,6 +242,15 @@ public static class StartMenuPinsEngine
         bool skipRegistry = false,
         bool skipProcessRestart = false,
         bool force = false)
+        => RollbackInternal(rec, dryRun, skipRegistry, skipProcessRestart, force, hooks: null);
+
+    internal static RollbackItemResult RollbackInternal(
+        AppliedItemRecord rec,
+        bool dryRun,
+        bool skipRegistry = false,
+        bool skipProcessRestart = false,
+        bool force = false,
+        TestHooks? hooks = null)
     {
         var sp = rec.StartPinsRecord;
         if (sp is null || !sp.Changed)
@@ -225,92 +270,191 @@ public static class StartMenuPinsEngine
             !string.IsNullOrEmpty(path) && !string.IsNullOrEmpty(sha) &&
             string.Equals(ComputeFileSha256(path), sha, StringComparison.OrdinalIgnoreCase);
 
-        string? conflict = null;
         if (sp.UserBinExistedBefore && !ValidBackup(sp.BackupFilePath, sp.OriginalUserBinSha256))
-            conflict = "Missing or damaged user start2.bin backup.";
-        else if (sp.DefaultBinWritten && sp.DefaultBinExistedBefore &&
-                 !ValidBackup(sp.DefaultBackupFilePath, sp.OriginalDefaultBinSha256))
-            conflict = "Missing or damaged Default profile backup. Older snapshots may lack this file.";
-        else if (!force)
+            return MakeRollbackResult(rec, "Conflict", "Missing or damaged user start2.bin backup.");
+        if (sp.DefaultBinWritten && sp.DefaultBinExistedBefore &&
+            !ValidBackup(sp.DefaultBackupFilePath, sp.OriginalDefaultBinSha256))
+            return MakeRollbackResult(rec, "Conflict", "Missing or damaged Default profile backup. Older snapshots may lack this file.");
+
+        var readRegistry = hooks?.ReadRegistry ?? RegistryEngine.ReadState;
+        var writeRegistry = hooks?.WriteRegistry ?? RegistryEngine.WriteValue;
+        Action<string, string, string, bool, string?> removeRegistry = hooks?.RemoveRegistry
+            ?? ((h, s, v, p, a) => RegistryEngine.RemoveValueAndPruneEmptyKeys(h, s, v, p, a));
+        var isCurrentLayoutEmpty = hooks?.IsCurrentLayoutEmpty ?? CurrentLayoutIsEmpty;
+
+        var blank = ComputeSha256(LoadBlankTemplateBytes());
+
+        bool userExists = File.Exists(sp.UserStartBinPath);
+        string? userSha = userExists ? ComputeFileSha256(sp.UserStartBinPath) : null;
+        bool userMatchesOriginal = sp.UserBinExistedBefore
+            ? userExists && !string.IsNullOrEmpty(sp.OriginalUserBinSha256) &&
+              string.Equals(userSha, sp.OriginalUserBinSha256, StringComparison.OrdinalIgnoreCase)
+            : !userExists;
+        bool userMatchesBlank = userExists && string.Equals(userSha, blank, StringComparison.OrdinalIgnoreCase);
+        bool userNeedsRestore = !userMatchesOriginal;
+
+        bool defaultMatchesOriginal = true;
+        bool defaultMatchesApplied = true;
+        if (sp.DefaultBinWritten)
         {
-            var live = Scan(sp.UserStartBinPath, sp.DefaultStartBinPath, skipRegistry);
-            var blank = ComputeSha256(LoadBlankTemplateBytes());
-            if (!skipRegistry && (!live.PolicyConfigured || !live.ClearedMarkerSet))
-                conflict = "ConfigureStartPins or StartPinsCleared changed after Apply.";
-            else if (sp.DefaultBinWritten && ComputeFileSha256(sp.DefaultStartBinPath) != blank)
-                conflict = "Default profile layout changed after Apply.";
-            else if (live.UserStartBinSha256 != blank &&
-                     (skipRegistry || !live.UserStartBinExists || !CurrentLayoutIsEmpty(sp.UserStartBinPath)))
-                conflict = "Start layout changed after Apply or could not be verified.";
+            bool defaultExists = File.Exists(sp.DefaultStartBinPath);
+            string? defaultSha = defaultExists ? ComputeFileSha256(sp.DefaultStartBinPath) : null;
+            defaultMatchesOriginal = sp.DefaultBinExistedBefore
+                ? defaultExists && !string.IsNullOrEmpty(sp.OriginalDefaultBinSha256) &&
+                  string.Equals(defaultSha, sp.OriginalDefaultBinSha256, StringComparison.OrdinalIgnoreCase)
+                : !defaultExists;
+            defaultMatchesApplied = defaultExists && string.Equals(defaultSha, blank, StringComparison.OrdinalIgnoreCase);
+        }
+        bool defaultNeedsRestore = sp.DefaultBinWritten && !defaultMatchesOriginal;
+        bool defaultConflict = !force && defaultNeedsRestore && !defaultMatchesApplied;
+
+        bool policyNeedsRestore = false;
+        bool policyConflict = false;
+        bool policyNeedsPrune = false;
+        bool markerNeedsRestore = false;
+        bool markerConflict = false;
+        bool markerNeedsPrune = false;
+        if (!skipRegistry)
+        {
+            var livePolicy = readRegistry(PolicyHive, PolicySubKey, PolicyValueName);
+            bool policyMatchesOriginal = RegistryEngine.ValuesEqual(
+                livePolicy.ValueExists, livePolicy.Kind, livePolicy.ValueSerialized,
+                sp.PolicyValueExistedBefore, sp.PolicyOriginalKind, sp.PolicyOriginalValue);
+            bool policyMatchesApplied = RegistryEngine.ValuesEqual(
+                livePolicy.ValueExists, livePolicy.Kind, livePolicy.ValueSerialized,
+                true, "String", PolicyDesiredValue);
+            policyNeedsRestore = !policyMatchesOriginal;
+            policyConflict = !force && policyNeedsRestore && !policyMatchesApplied;
+            policyNeedsPrune = !policyNeedsRestore && !sp.PolicyValueExistedBefore && !sp.PolicyKeyExistedBefore && livePolicy.KeyExists;
+
+            var liveMarker = readRegistry(MarkerHive, MarkerSubKey, MarkerValueName);
+            bool markerMatchesOriginal = RegistryEngine.ValuesEqual(
+                liveMarker.ValueExists, liveMarker.Kind, liveMarker.ValueSerialized,
+                sp.MarkerValueExistedBefore, sp.MarkerOriginalKind, sp.MarkerOriginalValue);
+            bool markerMatchesApplied = RegistryEngine.ValuesEqual(
+                liveMarker.ValueExists, liveMarker.Kind, liveMarker.ValueSerialized,
+                true, "DWord", "1");
+            markerNeedsRestore = !markerMatchesOriginal;
+            markerConflict = !force && markerNeedsRestore && !markerMatchesApplied;
+            markerNeedsPrune = !markerNeedsRestore && !sp.MarkerValueExistedBefore && !sp.MarkerKeyExistedBefore && liveMarker.KeyExists;
         }
 
-        if (dryRun || conflict != null)
+        string? conflict = null;
+        if (policyConflict)
+            conflict = "ConfigureStartPins changed after Apply.";
+        else if (markerConflict)
+            conflict = "StartPinsCleared changed after Apply.";
+        else if (defaultConflict)
+            conflict = "Default profile layout changed after Apply.";
+        else if (!force && userNeedsRestore && !userMatchesBlank &&
+                 (skipRegistry || !userExists || !isCurrentLayoutEmpty(sp.UserStartBinPath)))
+            conflict = "Start layout changed after Apply or could not be verified.";
+
+        if (conflict != null)
+            return MakeRollbackResult(rec, "Conflict", conflict);
+
+        bool anyNeedsRestore = userNeedsRestore || defaultNeedsRestore || policyNeedsRestore || markerNeedsRestore;
+        if (!anyNeedsRestore)
         {
-            return new RollbackItemResult
+            if (!dryRun)
             {
-                Id = rec.Id,
-                Title = rec.Title,
-                Category = rec.Category,
-                Kind = "start-pins",
-                Status = conflict == null ? "WillRestore" : "Conflict",
-                Note = conflict ?? "Will restore Start layouts and revert ConfigureStartPins policy."
-            };
+                if (policyNeedsPrune)
+                    removeRegistry(PolicyHive, PolicySubKey, PolicyValueName, true, sp.PolicyExistingAncestor);
+                if (markerNeedsPrune)
+                    removeRegistry(MarkerHive, MarkerSubKey, MarkerValueName, true, sp.MarkerExistingAncestor);
+            }
+            return MakeRollbackResult(rec, "AlreadyRestored", "Start layouts and ConfigureStartPins policy already match the pre-apply snapshot.");
         }
 
-        if (!skipProcessRestart)
+        if (dryRun)
+            return MakeRollbackResult(rec, "WillRestore", "Will restore Start layouts and revert ConfigureStartPins policy.");
+
+        if (!skipProcessRestart && userNeedsRestore)
             StopStartMenuHost();
 
-        if (sp.UserBinExistedBefore)
+        if (userNeedsRestore)
         {
-            if (string.IsNullOrEmpty(sp.BackupFilePath) || !File.Exists(sp.BackupFilePath))
-                throw new FileNotFoundException($"Start Menu pins backup not found: {sp.BackupFilePath}");
+            if (sp.UserBinExistedBefore)
+            {
+                if (string.IsNullOrEmpty(sp.BackupFilePath) || !File.Exists(sp.BackupFilePath))
+                    throw new FileNotFoundException($"Start Menu pins backup not found: {sp.BackupFilePath}");
 
-            var userDir = Path.GetDirectoryName(sp.UserStartBinPath);
-            if (!string.IsNullOrEmpty(userDir)) Directory.CreateDirectory(userDir);
-            File.Copy(sp.BackupFilePath, sp.UserStartBinPath, overwrite: true);
+                var userDir = Path.GetDirectoryName(sp.UserStartBinPath);
+                if (!string.IsNullOrEmpty(userDir)) Directory.CreateDirectory(userDir);
+                File.Copy(sp.BackupFilePath, sp.UserStartBinPath, overwrite: true);
 
-            var restoredSha = ComputeFileSha256(sp.UserStartBinPath);
-            if (!string.IsNullOrEmpty(sp.OriginalUserBinSha256) && !string.Equals(restoredSha, sp.OriginalUserBinSha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException($"Restored start2.bin SHA-256 mismatch (expected {sp.OriginalUserBinSha256}, got {restoredSha}).");
+                var restoredSha = ComputeFileSha256(sp.UserStartBinPath);
+                if (!string.IsNullOrEmpty(sp.OriginalUserBinSha256) && !string.Equals(restoredSha, sp.OriginalUserBinSha256, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Restored start2.bin SHA-256 mismatch (expected {sp.OriginalUserBinSha256}, got {restoredSha}).");
+            }
+            else if (File.Exists(sp.UserStartBinPath))
+            {
+                File.Delete(sp.UserStartBinPath);
+            }
+            hooks?.AfterStep?.Invoke("rollback-user");
         }
-        else if (File.Exists(sp.UserStartBinPath))
+
+        if (defaultNeedsRestore)
         {
-            File.Delete(sp.UserStartBinPath);
+            if (sp.DefaultBinExistedBefore)
+            {
+                var defDir = Path.GetDirectoryName(sp.DefaultStartBinPath);
+                if (!string.IsNullOrEmpty(defDir)) Directory.CreateDirectory(defDir);
+                File.Copy(sp.DefaultBackupFilePath!, sp.DefaultStartBinPath, overwrite: true);
+                if (!ValidBackup(sp.DefaultStartBinPath, sp.OriginalDefaultBinSha256))
+                    throw new IOException("Restored Default start2.bin SHA-256 mismatch.");
+            }
+            else if (File.Exists(sp.DefaultStartBinPath))
+            {
+                File.Delete(sp.DefaultStartBinPath);
+            }
+            hooks?.AfterStep?.Invoke("rollback-default");
         }
-
-        if (sp.DefaultBinWritten && sp.DefaultBinExistedBefore)
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(sp.DefaultStartBinPath)!);
-            File.Copy(sp.DefaultBackupFilePath!, sp.DefaultStartBinPath, overwrite: true);
-            if (!ValidBackup(sp.DefaultStartBinPath, sp.OriginalDefaultBinSha256))
-                throw new IOException("Restored Default start2.bin SHA-256 mismatch.");
-        }
-        else if (sp.DefaultBinWritten)
-            File.Delete(sp.DefaultStartBinPath);
 
         if (!skipRegistry)
         {
-            if (sp.PolicyValueExistedBefore)
-                RegistryEngine.WriteValue(PolicyHive, PolicySubKey, PolicyValueName, sp.PolicyOriginalKind, sp.PolicyOriginalValue);
-            else
-                RegistryEngine.RemoveValueAndPruneEmptyKeys(PolicyHive, PolicySubKey, PolicyValueName, !sp.PolicyKeyExistedBefore, sp.PolicyExistingAncestor);
+            if (policyNeedsRestore)
+            {
+                if (sp.PolicyValueExistedBefore)
+                    writeRegistry(PolicyHive, PolicySubKey, PolicyValueName, sp.PolicyOriginalKind, sp.PolicyOriginalValue);
+                else
+                    removeRegistry(PolicyHive, PolicySubKey, PolicyValueName, !sp.PolicyKeyExistedBefore, sp.PolicyExistingAncestor);
+                hooks?.AfterStep?.Invoke("rollback-policy");
+            }
+            else if (policyNeedsPrune)
+            {
+                removeRegistry(PolicyHive, PolicySubKey, PolicyValueName, true, sp.PolicyExistingAncestor);
+            }
 
-            if (sp.MarkerValueExistedBefore)
-                RegistryEngine.WriteValue(MarkerHive, MarkerSubKey, MarkerValueName, sp.MarkerOriginalKind, sp.MarkerOriginalValue);
-            else
-                RegistryEngine.RemoveValueAndPruneEmptyKeys(MarkerHive, MarkerSubKey, MarkerValueName, !sp.MarkerKeyExistedBefore, sp.MarkerExistingAncestor);
+            if (markerNeedsRestore)
+            {
+                if (sp.MarkerValueExistedBefore)
+                    writeRegistry(MarkerHive, MarkerSubKey, MarkerValueName, sp.MarkerOriginalKind, sp.MarkerOriginalValue);
+                else
+                    removeRegistry(MarkerHive, MarkerSubKey, MarkerValueName, !sp.MarkerKeyExistedBefore, sp.MarkerExistingAncestor);
+                hooks?.AfterStep?.Invoke("rollback-marker");
+            }
+            else if (markerNeedsPrune)
+            {
+                removeRegistry(MarkerHive, MarkerSubKey, MarkerValueName, true, sp.MarkerExistingAncestor);
+            }
         }
 
-        return new RollbackItemResult
-        {
-            Id = rec.Id,
-            Title = rec.Title,
-            Category = rec.Category,
-            Kind = "start-pins",
-            Status = "Restored",
-            Note = $"Restored original start2.bin ({sp.OriginalUserBinSize} bytes, SHA-256 verified) and reverted ConfigureStartPins policy."
-        };
+        var note = userNeedsRestore && sp.UserBinExistedBefore
+            ? $"Restored original start2.bin ({sp.OriginalUserBinSize} bytes, SHA-256 verified) and reverted ConfigureStartPins policy."
+            : "Restored modified Start layout and policy state to match the pre-apply snapshot.";
+        return MakeRollbackResult(rec, "Restored", note);
     }
+
+    private static RollbackItemResult MakeRollbackResult(AppliedItemRecord rec, string status, string note) => new()
+    {
+        Id = rec.Id,
+        Title = rec.Title,
+        Category = rec.Category,
+        Kind = "start-pins",
+        Status = status,
+        Note = note
+    };
 
     // Windows rewrites the blank template at sign-in. Check the actual pins after normalization.
     private static bool CurrentLayoutIsEmpty(string path)
