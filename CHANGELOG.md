@@ -2,12 +2,15 @@
 
 ## Unreleased
 
+- Added five options to `local-only` and `all`. Remote Desktop Connection can be disabled and restored offline. Removing HEIF, RAW, WebP or Application Compatibility Enhancements requires a Store reinstall to undo. Image previews and compatibility fixes for older apps may be lost.
+- The OneDrive action also removes recognized setup logs after uninstall. Log deletion is irreversible.
+- The `all` profile can hide the five built-in Accessibility shortcuts and restore their original attributes. The tools and their keyboard shortcuts remain available.
 - Left-align Start and unpin Microsoft Store in `dev-tweaks` and `all`. Restoring the policy allows manual repinning.
 - Preserve Explorer’s hidden-item preference. Hide only existing empty inetpub and PerfLogs folders with identity-checked rollback.
 - Remove the Legacy Media Player payload in `all` with a reinstallation warning. Keep `features-clean` reversible.
 
-- Added the opt-in `local-only` profile for five cloud sync tasks, six media extensions and the inbox OpenSSH client. A separate ssh-agent registration blocks client removal.
-- Expanded `all` to 144 items. Administrators can include both protected task groups in the same run through the GUI or CLI (`--include-system`). Use the same flag for rollback.
+- The 14-item `local-only` profile also includes five cloud sync tasks, six media extensions and the inbox OpenSSH client. A separate ssh-agent registration blocks client removal.
+- Expanded `all` to 150 items. Administrators can include both protected task groups in the same run through the GUI or CLI (`--include-system`). Use the same flag for rollback.
 
 ## v0.8.0 — 2026-12-13
 
