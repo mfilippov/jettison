@@ -255,6 +255,8 @@ public static class CliRunner
                         Console.WriteLine($"    Scope: {p.Scope} | Eligible: {p.Eligible} | WillChange: {p.WillChange} | Reboot: {p.RebootRequirement} | Rollback: {p.RollbackMethod}");
                         foreach (var note in p.EligibilityNotes)
                             Console.WriteLine($"    {note}");
+                        if (p.WillChange && p.Id == "dev.unpin-store")
+                            Console.WriteLine($"    {p.RollbackNotes}");
                         foreach (var t in p.Targets)
                             Console.WriteLine($"    Target [{t.ObjectType}] {t.Target} => {t.Action}");
                     }
@@ -263,6 +265,9 @@ public static class CliRunner
 
                 case "apply":
                 {
+                    foreach (var item in engine.ResolveItems(profile, catList, idList))
+                        if (item.Id == "dev.unpin-store")
+                            Console.WriteLine($"    {item.Title}: {item.RollbackNotes}");
                     var report = engine.Apply(profile, catList, idList, runId, restartExplorer);
                     WriteJsonIfRequested(jsonOut, DebloatEngine.SerializeJson(report));
                     Console.WriteLine($"=== Jettison APPLY (RunId={report.RunId}, Snapshot={report.SnapshotAction}, Failed={report.FailedCount}) ===");

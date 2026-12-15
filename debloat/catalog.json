@@ -2977,6 +2977,64 @@
       "rollbackNotes": "Only toggles Hidden on the original empty folder. Skips links and non-empty folders. Explorer still shows hidden items if you enabled that option."
     },
     {
+      "id": "dev.align-taskbar-left",
+      "title": "Align Start and taskbar icons to the left",
+      "category": "dev",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": [
+        "All"
+      ],
+      "architectures": [
+        "Arm64",
+        "X64"
+      ],
+      "minBuild": 22000,
+      "rebootRequirement": "ExplorerRestart",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores the original taskbar alignment preference.",
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+          "valueName": "TaskbarAl",
+          "valueKind": "DWord",
+          "desiredValue": 0
+        }
+      ]
+    },
+    {
+      "id": "dev.unpin-store",
+      "title": "Unpin Microsoft Store and prevent repinning while the policy is active",
+      "category": "dev",
+      "kind": "registry",
+      "risk": "low",
+      "scope": "CurrentUser",
+      "requiresElevation": false,
+      "supportedEditions": [
+        "All"
+      ],
+      "architectures": [
+        "Arm64",
+        "X64"
+      ],
+      "minBuild": 22000,
+      "rebootRequirement": "ExplorerRestart",
+      "rollbackMethod": "RestoreRegistrySnapshot",
+      "rollbackNotes": "Restores the policy. Windows may require you to pin Store again manually. Does not remove Store or affect updates.",
+      "operations": [
+        {
+          "hive": "HKCU",
+          "subKey": "Software\\Policies\\Microsoft\\Windows\\Explorer",
+          "valueName": "NoPinningStoreToTaskbar",
+          "valueKind": "DWord",
+          "desiredValue": 1
+        }
+      ]
+    },
+    {
       "id": "dev.show-seconds-in-clock",
       "title": "Show seconds in the Windows 11 taskbar system clock",
       "category": "dev",

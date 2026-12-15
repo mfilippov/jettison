@@ -46,6 +46,10 @@ public partial class PlanDialog : Window
             SummaryText.Text += loc.IsRussian
                 ? $"\nСкрытых папок добавится {folderChanges}. Они останутся видны, если включён показ скрытых файлов."
                 : $"\nFolders marked Hidden: {folderChanges}. Explorer still displays them when Show hidden items is on.";
+        if (plan.Items.Any(p => p.WillChange && p.Id == "dev.unpin-store"))
+            SummaryText.Text += loc.IsRussian
+                ? "\nПосле отката Microsoft Store придётся закрепить заново вручную."
+                : "\nAfter rollback, pin Microsoft Store again manually.";
         if (plan.Items.Any(p => p.WillChange && p.Scope == "LocalSystem"))
             SummaryText.Text += loc.IsRussian
                 ? "\nЗащищённые задания будут изменены через временное задание LocalSystem. Остальные изменения выполняются от вашего имени."
