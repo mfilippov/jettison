@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Apply uses the selection confirmed in the plan. Rollback previews stay paired with the selected run, even when switching runs quickly.
+- The CLI now rejects bare `--apply`, conflicting actions and `--apply --dry-run`. Preview changes with `--plan`. Filters intersect and duplicate IDs run once.
+- Save recovery data before changes and flag interrupted runs in history. Reusing a completed run ID is limited to a read-only check of the same selection.
+- Preserve managed settings during rollback, distinguish failures from external edits, and report missing Appx provisioning separately from current-user installation.
+- Retired the PowerShell prototype and its VM runner. Added release hash verification and version checks for historical Waves 4–7 VM tests.
 - Added five options to `local-only` and `all`. Remote Desktop Connection can be disabled and restored offline. Removing HEIF, RAW, WebP or Application Compatibility Enhancements requires a Store reinstall to undo. Image previews and compatibility fixes for older apps may be lost.
 - The OneDrive action also removes recognized setup logs after uninstall. Log deletion is irreversible.
 - The `all` profile can hide the five built-in Accessibility shortcuts and restore their original attributes. The tools and their keyboard shortcuts remain available.
