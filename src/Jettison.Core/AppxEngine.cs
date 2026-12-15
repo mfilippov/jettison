@@ -777,21 +777,100 @@ public static class AppxEngine
     }
 
     public static (int ExitCode, string Output) ReinstallViaWinGet(string wingetId)
+        => RunCombinedOutputProcess(BuildWinGetReinstallStartInfo(wingetId), 240_000, "WinGet Appx reinstall");
+
+    internal static ProcessStartInfo BuildWinGetReinstallStartInfo(string wingetId)
     {
+        if (string.IsNullOrWhiteSpace(wingetId))
+            throw new ArgumentException("WinGet ID is required.", nameof(wingetId));
+
         var psi = new ProcessStartInfo
         {
             FileName = "winget.exe",
-            Arguments = $"install --id {wingetId} --source msstore --accept-package-agreements --accept-source-agreements --silent",
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             CreateNoWindow = true
         };
-        using var proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start winget.exe.");
-        var stdout = proc.StandardOutput.ReadToEnd();
-        var stderr = proc.StandardError.ReadToEnd();
-        proc.WaitForExit(240_000);
-        return (proc.ExitCode, (stdout + "\n" + stderr).Trim());
+        psi.ArgumentList.Add("install");
+        psi.ArgumentList.Add("--id");
+        psi.ArgumentList.Add(wingetId.Trim());
+        psi.ArgumentList.Add("--source");
+        psi.ArgumentList.Add("msstore");
+        psi.ArgumentList.Add("--accept-package-agreements");
+        psi.ArgumentList.Add("--accept-source-agreements");
+        psi.ArgumentList.Add("--silent");
+        return psi;
+    }
+
+    internal static (int ExitCode, string Output) RunCombinedOutputProcess(
+        ProcessStartInfo psi,
+        int timeoutMs,
+        string contextLabel)
+    {
+        var (exitCode, stdout, stderr) = RunProcess(psi, timeoutMs, contextLabel);
+        return (exitCode, (stdout + "\n" + stderr).Trim());
+    }
+
+    internal static (int ExitCode, string StdOut, string StdErr) RunProcess(
+        ProcessStartInfo psi,
+        int timeoutMs,
+        string contextLabel)
+    {
+        ArgumentNullException.ThrowIfNull(psi);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(timeoutMs);
+
+        var sw = Stopwatch.StartNew();
+        using var proc = Process.Start(psi)
+            ?? throw new InvalidOperationException($"Failed to start {psi.FileName}.");
+        using var cts = new CancellationTokenSource();
+
+        var outTask = psi.RedirectStandardOutput
+            ? proc.StandardOutput.ReadToEndAsync(cts.Token)
+            : Task.FromResult(string.Empty);
+        var errTask = psi.RedirectStandardError
+            ? proc.StandardError.ReadToEndAsync(cts.Token)
+            : Task.FromResult(string.Empty);
+        var streamsTask = Task.WhenAll(outTask, errTask);
+
+        if (!proc.WaitForExit(timeoutMs))
+        {
+            cts.Cancel();
+            try { proc.Kill(entireProcessTree: true); } catch { }
+            try { proc.WaitForExit(1_000); } catch { }
+            ObserveStreamCleanup(streamsTask);
+            try { streamsTask.Wait(250); } catch { }
+            throw new TimeoutException(FormatTimeoutMessage(contextLabel, timeoutMs));
+        }
+
+        long remainingMs = Math.Max(0L, timeoutMs - sw.ElapsedMilliseconds);
+        int waitMs = (int)Math.Min(remainingMs, int.MaxValue);
+        if (!streamsTask.Wait(waitMs))
+        {
+            cts.Cancel();
+            try { proc.Kill(entireProcessTree: true); } catch { }
+            ObserveStreamCleanup(streamsTask);
+            throw new TimeoutException(FormatTimeoutMessage(contextLabel, timeoutMs));
+        }
+
+        return (proc.ExitCode, outTask.Result, errTask.Result);
+    }
+
+    private static void ObserveStreamCleanup(Task streamsTask)
+    {
+        _ = streamsTask.ContinueWith(
+            static t => _ = t.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    private static string FormatTimeoutMessage(string contextLabel, int timeoutMs)
+    {
+        var duration = timeoutMs >= 1_000 && timeoutMs % 1_000 == 0
+            ? $"{timeoutMs / 1_000}s"
+            : $"{timeoutMs}ms";
+        return $"{contextLabel} timed out after {duration}.";
     }
 
     private static (int ExitCode, string StdOut, string StdErr) RunPowerShell(string script, int timeoutMs, string contextLabel = "Appx helper")
@@ -809,16 +888,7 @@ public static class AppxEngine
             CreateNoWindow = true
         };
 
-        using var proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start powershell.exe.");
-        var outTask = proc.StandardOutput.ReadToEndAsync();
-        var errTask = proc.StandardError.ReadToEndAsync();
-        if (!proc.WaitForExit(timeoutMs))
-        {
-            try { proc.Kill(entireProcessTree: true); } catch { }
-            throw new TimeoutException($"{contextLabel} timed out after {timeoutMs / 1000}s.");
-        }
-        Task.WaitAll(outTask, errTask);
-        return (proc.ExitCode, outTask.Result, errTask.Result);
+        return RunProcess(psi, timeoutMs, contextLabel);
     }
 
     private static string EscapePs(string s) => s.Replace("'", "''");

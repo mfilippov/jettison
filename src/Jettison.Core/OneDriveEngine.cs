@@ -561,11 +561,24 @@ public static class OneDriveEngine
         bool residueCleaned = od?.ResidueCleaned == true || (od?.ResidueRemovedFileCount ?? 0) > 0;
         bool logsOnly = IsSetupLogsDirPath(od?.ResidueDirPath);
 
-        if (!wasUninstalled && residueCleaned)
+        if (!wasUninstalled && od is not null && (residueCleaned || od.Before is { Installed: false }))
         {
-            var cleanupSummary = logsOnly
-                ? $"OneDrive setup log cleanup ({od!.ResidueRemovedFileCount} file(s), {od.ResidueRemovedBytes} bytes)"
-                : $"Orphaned OneDrive {OneDriveResidueEngine.ResidueVersion} binary cache / setup log cleanup ({od!.ResidueRemovedFileCount} file(s), {od.ResidueRemovedBytes} bytes)";
+            string note;
+            if (residueCleaned)
+            {
+                var cleanupSummary = logsOnly
+                    ? $"OneDrive setup log cleanup ({od.ResidueRemovedFileCount} file(s), {od.ResidueRemovedBytes} bytes)"
+                    : $"Orphaned OneDrive {OneDriveResidueEngine.ResidueVersion} binary cache / setup log cleanup ({od.ResidueRemovedFileCount} file(s), {od.ResidueRemovedBytes} bytes)";
+                note = $"{cleanupSummary} is irreversible; Microsoft OneDrive was already uninstalled before Apply, so OneDrive reinstall is not required (local user data was never touched).";
+            }
+            else
+            {
+                var cleanupTarget = logsOnly
+                    ? "OneDrive setup log cleanup"
+                    : $"Orphaned OneDrive {OneDriveResidueEngine.ResidueVersion} binary cache / setup log cleanup";
+                note = $"{cleanupTarget} was interrupted before completion, so cleanup progress is unknown and any completed deletions are irreversible; Microsoft OneDrive was already uninstalled before Apply, so OneDrive reinstall is not required (local user data was never touched).";
+            }
+
             return new RollbackItemResult
             {
                 Id = rec.Id,
@@ -579,7 +592,7 @@ public static class OneDriveEngine
                 CurrentUserInstalledNow = live.Installed,
                 WinGetId = null,
                 ReinstallCommand = null,
-                Note = $"{cleanupSummary} is irreversible; Microsoft OneDrive was already uninstalled before Apply, so OneDrive reinstall is not required (local user data was never touched)."
+                Note = note
             };
         }
 
@@ -635,16 +648,7 @@ public static class OneDriveEngine
         psi.ArgumentList.Add("--accept-package-agreements");
         psi.ArgumentList.Add("--accept-source-agreements");
 
-        using var proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start winget.exe.");
-        var outTask = proc.StandardOutput.ReadToEndAsync();
-        var errTask = proc.StandardError.ReadToEndAsync();
-        if (!proc.WaitForExit(240_000))
-        {
-            try { proc.Kill(entireProcessTree: true); } catch { }
-            throw new TimeoutException("WinGet OneDrive reinstall timed out after 240s.");
-        }
-        Task.WaitAll(outTask, errTask);
-        return (proc.ExitCode, (outTask.Result + "\n" + errTask.Result).Trim());
+        return AppxEngine.RunCombinedOutputProcess(psi, 240_000, "WinGet OneDrive reinstall");
     }
 
     private static AppliedOneDriveRecord ExecuteVerifiedResidualCleanup(
