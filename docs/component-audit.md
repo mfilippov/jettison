@@ -1,5 +1,64 @@
 # Service, scheduled task and COM audit
 
+## Follow-up on the 150-item catalog
+
+On 2026-12-15 a separate offline Windows 11 Pro ARM64 26300.9457 overlay started with the Remote Desktop Connection client enabled and all four packages below registered for the user and provisioned for new accounts. The five new items belong to `local-only` and `all`. The default `recommended` profile keeps these components.
+
+Jettison applied the five items with no errors. After reboot the scan reported 5/5 compliant. There were zero matching user registrations and zero provisioned entries. Store status was OK and Defender was running. Restore for the packages requires reinstallation. The Microsoft Store package manifests matched each package family and the following product IDs. The VM did not test online reinstallation or third-party app compatibility.
+
+| Package | Store product | Possible impact |
+|---|---|---|
+| Microsoft.HEIFImageExtension | [9PMMSR1CGPWG](https://apps.microsoft.com/detail/9pmmsr1cgpwg) | HEIF and HEIC previews |
+| Microsoft.RawImageExtension | [9NCTDW2W1BH8](https://apps.microsoft.com/detail/9nctdw2w1bh8) | Camera RAW previews |
+| Microsoft.WebpImageExtension | [9PG2DK419DRG](https://apps.microsoft.com/detail/9pg2dk419drg) | WebP viewing in Windows apps |
+| Microsoft.ApplicationCompatibilityEnhancements | [9PCSD6N03BKV](https://apps.microsoft.com/detail/9pcsd6n03bkv) | Older applications may lose automatic compatibility fixes |
+
+Disabling `Microsoft-RemoteDesktopConnection` removed the Start entry and mstsc.exe. The 16,431,616-byte mstscax.dll stayed installed. TermService remained manual and stopped. Jettison rollback restored the enabled state and mstsc.exe offline. A separate DISM test with LimitAccess also restored the Start entry. Do not count the retained library as recovered disk space.
+
+The [Edge hard-link check](edge-removal.md) found two paths shared with WebView2 and a separate PWA helper. The cleanup leaves these in place.
+
+The OneDrive uninstall test preserved a deliberately unrelated log in the setup directory. A follow-up pass recognized six additional Uninstall-PerMachine and Update logs (97,163 bytes) on the guest with OneDrive already removed. It left the unrelated file in place, reported 6/6 compliant across the five new items and OneDrive, and marked log cleanup irreversible in rollback preview.
+
+On the open 145-item demo we applied just those six items with run ID `demo-150`. The ARM64 build SHA-256 was `F753440254F3CA3DD1A210A96C0478054CF705D2A23030BA04BBDDA0C8EE671D`. It removed 22 recognized setup logs (914,315 bytes), disabled the Remote Desktop client and removed the four package registrations for the user and provisioning. The live `all` scan with `--include-system` reported 150 compliant and zero pending. WebView2 and its update services remained present. The reboot test above used the separate guest. The inventory below predates this change.
+
+## Review of the 145-item demo
+
+On 2026-12-15 the offline Windows 11 Pro ARM64 26300.9457 demo reported **145 compliant, 0 pending** with `--scan --profile all --include-system`. The original 144-item run and separate Edge uninstall preceded the reboot. The Accessibility shortcut change was applied later as a separate run. This was a live review of the open desktop, about 3 hours 22 minutes after boot. Neither Microsoft account restriction was present.
+
+The [inventory by name](inventory-145.csv) uses [Measure-GuestInventory.ps1](../tests/Measure-GuestInventory.ps1), Get-StartApps and a subsequent Get-ScheduledTaskInfo pass. The ARM64 executable SHA-256 was `18364A5EE1807907E558AD69CC81662F128E557C771CDC43174E4FC9ACF9C64E`. Per-user task and service suffixes are normalized. Process memory is private bytes expressed in MiB.
+
+| Area | Observation | Decision |
+|---|---|---|
+| Processes | 83 including QEMU guest agent and collection processes. A later sample also saw a COM host for MetadataPackageSource. | A point sample cannot rule out short-lived launches. No new persistent removal target identified. |
+| Services | 63 running of 258, including the guest agent. 37 disabled. | Keep the security, Store, update and hardware services. Defender real-time protection was on. WSearch, PcaSvc, DiagTrack, SysMain, Spooler and the four Xbox services were disabled. |
+| Tasks | 158 ready, 3 running and 80 disabled after excluding the temporary guest command task. | The running tasks were SystemSoundsService, Wininet CacheTask and Edge Update Core. Keep them. Protected Click to Do caching tasks, four backup tasks and XblGameSaveTask were disabled. |
+| Apps | 67 distinct Appx names across users, including 12 provisioned names. Two uninstall display names, Edge Update and WebView2. | No non-OK Appx status observed. Keep Store, App Installer, runtimes, Windows Security, Hello.Face and XtaCache. |
+| Start | 36 enumerated entries, including administrative tools. | Get Started, Windows Backup, Windows Security and Click to Do were enumerated. Enumeration alone does not establish visibility or launchability. DisableClickToDo was 1, Recall was disabled with payload removed. |
+| Windows components | 8 enabled optional features and 8 installed capabilities. | The search component remains installed with indexing disabled. MediaPlayback remains without Legacy Player. The inbox OpenSSH client was absent. |
+
+### Residue and trade-offs
+
+After normalizing account-specific names, 159 enabled tasks matched the historical task table. The other two were the shared Edge Update Core and UA tasks. Of 63 running services, 56 matched the earlier running set. The additional seven were BITS, DsSvc, InstallService, SecurityHealthService, StorSvc, UsoSvc and wscsvc. This is a difference in running state between snapshots, not evidence of seven new installations.
+
+A later 90-second sample compared CPU time for 84 matching non-idle process names and PIDs at both endpoints. The largest increase was System at 0.422 CPU seconds. MicrosoftEdgeUpdate, taskhostw and the MetadataPackageSource COM host had no measurable increase. This excludes processes that started or exited within the interval and says nothing about online update work.
+
+- OneDrive had no user Run entry, executable in the user's installation directory or scheduled task. Only 22 setup logs (914,315 bytes) remained in the user's local OneDrive directory. Both the demo and clean control had OneDriveSetup Run entries for Local Service and Network Service. Keep the Windows installer and service profiles intact. The only Xbox package was the non-removable XboxGameCallableUI.
+- Edge browser and its profile remained absent. The two pwahelper paths and manifest totalled 3,089,266 logical bytes. The Stable registration contained five files totalling 58,186 bytes. The shared updater used 6.54 MiB private memory and under one second of CPU time since sign-in. Preserve the [WebView2 servicing path](edge-removal.md).
+- SecurityHealth remained registered with startup disabled. No tray process was observed. Both system-drive folders were hidden and Explorer retained its default hidden-file preference. The test VM's Tools folder included a 38,305,554-byte backup of the previous build. This is test material, outside the product catalog.
+- The four opaque MicrosoftWindows.618… package names mapped to Voice Access, Live Captions, speech synthesis and input extensions in the application manifests. Windows marked all four non-removable. The Accessibility change only hides the five shortcuts. ClickToDoApp is still registered under the non-removable MicrosoftWindows.Client.CoreAI package.
+- The remaining HEIF, RAW and WebP image extensions totalled about 26.2 MiB in their package directories. VLC video tests do not cover Explorer image previews. Application Compatibility Enhancements occupied about 3 MiB. Keep these by default. Remote Desktop Connection is a separate optional feature worth testing only for users who do not use the client. Directory lengths are not a forecast of recoverable disk space.
+
+### Health checks
+
+58 enabled tasks had a last-run timestamp since boot. Of those, 49 reported zero, three were running and six had other results. There was no complete process or task event history. Last-run metadata cannot count every launch.
+
+- USO_UxBroker returned `0x80070002` and referenced a missing MusNotification.exe on both the demo and a newly booted, unmodified overlay. Both also logged TPM-WMI 1040 and Security-SPP 8198. These observations are insufficient to attribute the errors to Jettison.
+- Secure-Boot-Update returned `0x800706D9` on the demo and `0x80070002` on the clean overlay. The TpmTasks.dll hashes matched. Secure Boot was enabled and the TPM reported ready on both. The differing results remain unexplained. Neither run verifies successful servicing.
+- During automatic maintenance the clean overlay reproduced the demo's StorageSense `0x80040154`, SilentCleanup and VerifiedPublisherCertStoreCheck `0x800710E0`, and BgTaskRegistrationMaintenanceTask `0x10000000`. SilentCleanup later ran again on the control. These are sampled task results, not proof of permanent failure.
+- The demo logged two BitLocker-Driver 24641 errors. Its volume reported fully encrypted with protection off. The clean control reported encryption in progress with protection off. A Defrag 264 retrim error on the virtual drive reported `0x80070017`. Read-only CHKDSK exited 0 with no file system problems or bad sectors reported. This does not validate the virtual discard path. No repair was run.
+
+## Historical coverage
+
 Windows 11 Pro ARM64 26300.9457, offline disposable VM, 2026-12-14. The [earlier audit](all-profile-audit.md) defined the original set at 31 seconds after boot. We joined by task path and service name, normalizing the per-user suffix. After the 126-item profile the sample at 32 seconds contained the same 63 running services and 179 of the 185 enabled tasks. The six absent tasks are marked Off. Task definitions and service metadata were checked again at 65 seconds.
 
 ## Decisions and verification
@@ -181,7 +240,9 @@ The two snapshots each had 140 records. They marked 111 and 82 as changed, with 
 
 An independent offline overlay accepted removal of `Language.Speech~~~en-US~0.0.1.0` and `Language.TextToSpeech~~~en-US~0.0.1.0`. After reboot both were NotPresent. Narrator, Magnifier, On-Screen Keyboard, Live captions and Voice access **still appeared in Start**. NarratorQuickStart was non-removable. The [language features](https://learn.microsoft.com/windows-hardware/manufacture/desktop/features-on-demand-language-fod?view=windows-11) provide shared speech functionality. Keep them out of cosmetic cleanup.
 
-Moving just `LiveCaptions.lnk`, `Magnify.lnk`, `Narrator.lnk`, `On-Screen Keyboard.lnk` and `VoiceAccess.lnk` out of the current user's Programs/Accessibility folder removed all five entries from Get-StartApps across reboot. Restoring the original links brought all five back and SHA-256 matched for each file. This could support a separate opt-in setting with per-user backups and collision detection. It does not disable the tools, their [keyboard shortcuts](https://support.microsoft.com/en-us/accessibility/windows/windows-keyboard-shortcuts-for-accessibility) or sign-in accessibility.
+On a clean ARM64 26300.9457 VM, setting the Hidden attribute on `LiveCaptions.lnk`, `Magnify.lnk`, `Narrator.lnk`, `On-Screen Keyboard.lnk` and `VoiceAccess.lnk` in the current user's Programs/Accessibility folder removed all five entries from Get-StartApps across reboot. The Accessibility category disappeared from Start in Category view. Clearing Hidden brought all five entries back with matching SHA-256 hashes.
+
+`ui.hide-accessibility-shortcuts` is included only in `all`. It checks the target and arguments before changing each shortcut and records its attributes and hash for rollback. Custom shortcuts may keep the category visible. The tools, their [keyboard shortcuts](https://support.microsoft.com/en-us/accessibility/windows/windows-keyboard-shortcuts-for-accessibility) and sign-in accessibility remain available.
 
 Get Started and Windows Backup persisted throughout. Their application IDs end in `!WebExperienceHost` and `!WindowsBackup` respectively, both in the non-removable MicrosoftWindows.Client.CBS package. There are no equivalent user shortcuts to move. Disabling the backup tasks leaves the launcher visible. Preserve the package. Microsoft describes [Windows Backup as a system component](https://support.microsoft.com/en-us/servicing/os/windows-11/2023/09/kb5032038-overview-of-windows-backup-as-installed-in-windows-10-and-windows-11).
 
@@ -191,7 +252,29 @@ The local tester on build 26300.9457 retained both Get Started and Windows Backu
 
 Windows Security remained a Start application registered by Microsoft.SecHealthUI. The tray process was absent in the demo guest and Defender was running. Settings still offered Open Windows Security in the test overlay. The tray setting does not remove the Start entry.
 
-Microsoft.ApplicationCompatibilityEnhancements 1.2511.9.0 ARM64 was removable and provisioned. The manifest specifies AppListEntry=none. The package held 140 files totalling 3,144,089 logical bytes, including two SDBs and compatibility DLLs. No process was observed running from its install directory. That observation cannot establish that other programs never use its files. Keep the package.
+#### Per-app Start visibility on Pro ARM64 26300.9457
+
+On a separate offline VM with a local account, the three app manifest entries had no explicit [AppListEntry](https://learn.microsoft.com/en-us/uwp/schemas/appxpackage/uapmanifestschema/element-uap-visualelements) override. The following shell experiments left all three original entries visible.
+
+- Added the three exact AppUserModelIDs as string value names under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FileAssociation\NoStartPageAppUserModelIDs`. All three values survived reboot. So did all three entries in Get-StartApps. This [pinning and frequent-list setting](https://learn.microsoft.com/en-us/windows/win32/shell/appids) did not filter All apps. Removed the test values and the newly created empty key.
+- Created three user shortcuts with the same explicit System.AppUserModel.ID values as the packaged apps. Validated target, arguments and IDs by reading the links back. Get-StartApps listed 74 entries instead of 71, including both sets. Marking the shortcuts Hidden restored the count to 71. The original three remained after reboot. Removed the test shortcuts after hash verification.
+- With only the device PolicyManager Experience value and provider flag set for DisableGetStarted, NamedPolicy reported managed with effective value 0. Adding `HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent\DisableGetStarted=1` (DWORD) yielded 1 after reboot. Start's Other category still showed Get Started. Clicking it did not open a window. Removing both settings restored launch. Repeated with the CloudContent value alone, which also changed NamedPolicy to 1 and prevented launch from Start. Clearing it restored 0 and the same icon opened the offline Get Started window without reboot. This build-specific behavior leaves an unresponsive entry, so omit it from the cleanup profile.
+
+#### Windows Backup visibility in Start's Category view
+
+On 2026-12-15 a second disposable offline Windows 11 Pro ARM64 26300.9457 guest with a local tester account showed a difference between app enumeration and the actual menu. After restarting StartMenuExperienceHost, a Microsoft-Windows-Kernel-Registry trace captured 48,062 read operations from the new process. It opened the MicrosoftAccount policy key and queried EnterpriseDeviceAuthOnly. The trace identifies the process, without establishing which DLL made the requests.
+
+We tested each machine policy separately, rebooted and inspected Start → All → Category → Other. Get-StartApps continued to report 71 entries including all three target IDs in each trial.
+
+| Test | Visible result |
+| --- | --- |
+| [DisableUserAuth](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-msapolicy) = 1 | [Windows Backup disappeared](screenshots/start-backup-hidden.png) from all four pages of Other. Get Started and Windows Security remained. |
+| Removed the test value and its previously absent empty key, then restarted StartMenuExperienceHost | [Windows Backup returned](screenshots/start-backup-restored.png), confirmed by its tooltip. |
+| [EnterpriseDeviceAuthOnly](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-accounts#restricttoenterprisedeviceauthenticationonly) = 1 alone | All three entries remained visible. Removed the value and verified both policies were absent. |
+
+Keep both policies out of cleanup profiles. DisableUserAuth blocks consumer Microsoft account authentication across apps and services. An offline Store package status of OK does not verify online account access. The trial covered Category view only. No package registration, manifest or StateRepository changes were made.
+
+Microsoft.ApplicationCompatibilityEnhancements 1.2511.9.0 ARM64 was removable and provisioned. The manifest specifies AppListEntry=none. The package held 140 files totalling 3,144,089 logical bytes, including two SDBs and compatibility DLLs. No process was observed running from its install directory. That observation cannot establish that other programs never use its files. Keep the package in the recommended profile.
 
 #### Taskbar
 
