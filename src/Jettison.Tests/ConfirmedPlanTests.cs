@@ -83,8 +83,10 @@ public sealed class ConfirmedPlanTests : IDisposable
         var engine = new DebloatEngine(root.FullName) { IsElevatedOverride = false };
         using (var journal = new ApplyJournal(root.FullName, "dism"))
             journal.Save(new ApplyReport { RunId = "dism", Timestamp = DateTimeOffset.UtcNow.ToString("o"),
-                Items = [new() { Id = "review", Changed = true, Kind = kind,
-                    FeatureOperations = [new() { Changed = true }], CapabilityOperations = [new() { Changed = true }] }] });
+                Items = [new() { Id = kind == "optional-feature" ? "features.disable-recall" : "capabilities.remove-legacy-player",
+                    Changed = true, Kind = kind, Scope = "Machine",
+                    FeatureOperations = kind == "optional-feature" ? [new() { FeatureName = "Recall", Changed = true, ExistedBefore = true, OriginalState = "Enabled", AppliedState = "Disabled" }] : null,
+                    CapabilityOperations = kind == "windows-capability" ? [new() { FullName = "Media.WindowsMediaPlayer~~~~0.0.12.0", Changed = true }] : null }] });
         Assert.Throws<UnauthorizedAccessException>(() => engine.Rollback("dism", dryRun: true));
     }
 

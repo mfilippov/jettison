@@ -223,10 +223,10 @@ public sealed class TaskRecoveryTests
             WriteSyntheticSnapshot(stateDir, runId,
             [
                 CreateTaskItemRecord(
-                    id: "tasks.missing-synthetic",
+                    id: "tasks.disable-telemetry-ceip",
                     title: "Synthetic missing scheduled task",
-                    taskPath: @"\Microsoft\Windows\JettisonMissing\",
-                    taskName: "NonExistentTask",
+                    taskPath: @"\Microsoft\Windows\Application Experience\",
+                    taskName: "Microsoft Compatibility Appraiser",
                     changed: true,
                     existedBefore: true,
                     originalState: "Ready",
@@ -251,7 +251,7 @@ public sealed class TaskRecoveryTests
             var item = Assert.Single(report.Items);
             Assert.Equal("Conflict", item.Status);
             var op = Assert.Single(item.Operations!);
-            Assert.Equal(@"\Microsoft\Windows\JettisonMissing\NonExistentTask", op.FullPath);
+            Assert.Equal(@"\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser", op.FullPath);
             Assert.Equal("Conflict", op.Status);
             Assert.False(op.ActualExists);
             Assert.False(op.ConflictOverridden);
@@ -278,9 +278,9 @@ public sealed class TaskRecoveryTests
             WriteSyntheticSnapshot(stateDir, runId,
             [
                 CreateFeatureItemRecord(
-                    id: "features.missing-synthetic",
+                    id: "features.disable-recall",
                     title: "Synthetic missing optional feature",
-                    featureName: "Jettison-NonExistent-Feature",
+                    featureName: "Recall",
                     changed: true,
                     existedBefore: true,
                     originalState: "Enabled",
@@ -302,7 +302,7 @@ public sealed class TaskRecoveryTests
             var item = Assert.Single(report.Items);
             Assert.Equal("Conflict", item.Status);
             var op = Assert.Single(item.Operations!);
-            Assert.Equal("Jettison-NonExistent-Feature", op.FullPath);
+            Assert.Equal("Recall", op.FullPath);
             Assert.Equal("Conflict", op.Status);
             Assert.False(op.ActualExists);
             Assert.False(op.ConflictOverridden);
@@ -327,18 +327,18 @@ public sealed class TaskRecoveryTests
             WriteSyntheticSnapshot(stateDir, runId,
             [
                 CreateTaskItemRecord(
-                    id: "tasks.missing-synthetic",
+                    id: "tasks.disable-telemetry-ceip",
                     title: "Synthetic missing scheduled task",
-                    taskPath: @"\Microsoft\Windows\JettisonMissing\",
-                    taskName: "NonExistentTask",
+                    taskPath: @"\Microsoft\Windows\Application Experience\",
+                    taskName: "Microsoft Compatibility Appraiser",
                     changed: true,
                     existedBefore: true,
                     originalState: "Ready",
                     appliedState: "Disabled"),
                 CreateFeatureItemRecord(
-                    id: "features.missing-synthetic",
+                    id: "features.disable-recall",
                     title: "Synthetic missing optional feature",
-                    featureName: "Jettison-NonExistent-Feature",
+                    featureName: "Recall",
                     changed: true,
                     existedBefore: true,
                     originalState: "Enabled",
@@ -388,18 +388,18 @@ public sealed class TaskRecoveryTests
             WriteSyntheticSnapshot(stateDir, runId,
             [
                 CreateTaskItemRecord(
-                    id: "tasks.missing-unchanged",
+                    id: "tasks.disable-telemetry-ceip",
                     title: "Already absent task",
-                    taskPath: @"\Microsoft\Windows\JettisonMissing\",
-                    taskName: "NeverExistedTask",
+                    taskPath: @"\Microsoft\Windows\Application Experience\",
+                    taskName: "Microsoft Compatibility Appraiser",
                     changed: false,
                     existedBefore: false,
                     originalState: "Missing",
                     appliedState: "Disabled"),
                 CreateFeatureItemRecord(
-                    id: "features.missing-unchanged",
+                    id: "features.disable-recall",
                     title: "Already absent optional feature",
-                    featureName: "Jettison-NeverExisted-Feature",
+                    featureName: "Recall",
                     changed: false,
                     existedBefore: false,
                     originalState: "NotPresent",
@@ -443,7 +443,7 @@ public sealed class TaskRecoveryTests
             WriteSyntheticSnapshot(stateDir, runId,
             [
                 CreateFeatureItemRecord(
-                    id: "features.disable-wmp-legacy",
+                    id: "features.disable-windows-media-player-legacy",
                     title: "Disable Windows Media Player Legacy",
                     featureName: "WindowsMediaPlayer",
                     changed: true,

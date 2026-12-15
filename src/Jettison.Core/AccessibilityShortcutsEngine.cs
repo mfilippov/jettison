@@ -386,7 +386,7 @@ public static class AccessibilityShortcutsEngine
             return MakeRollbackResult(rec, "Conflict", "Current-user Start Menu Accessibility directory no longer exists; refusing to recreate or modify even with --force.");
 
         var opResults = new List<RollbackOpResult>(validated.Count);
-        var toRestore = new List<(SafeFileHandle Handle, string CanonicalName, uint TargetAttrs, uint AppliedAttrs)>(modifiedInSnap);
+        var toRestore = new List<(SafeFileHandle Handle, string CanonicalName, uint TargetAttrs, uint AppliedAttrs, bool Forced, uint BeforeAttrs, RollbackOpResult OpResult)>(modifiedInSnap);
         bool hasHardConflict = false, hasOverridableConflict = false, anyForced = false;
 
         try
@@ -411,7 +411,7 @@ public static class AccessibilityShortcutsEngine
                     hasHardConflict = true;
                     opResults.Add(new RollbackOpResult
                     {
-                        FullPath = displayPath, Status = "Conflict", ExpectedKind = "FileSha256", ExpectedValue = entry.Sha256,
+                        FullPath = displayPath, Status = "Conflict", ForceBlocked = true, ExpectedKind = "FileSha256", ExpectedValue = entry.Sha256,
                         ActualExists = exists, ActualKind = exists ? raw.Status : null, ActualValue = exists ? raw.Status : null, Message = msg
                     });
                     continue;
@@ -424,7 +424,7 @@ public static class AccessibilityShortcutsEngine
                     hasHardConflict = true;
                     opResults.Add(new RollbackOpResult
                     {
-                        FullPath = displayPath, Status = "Conflict", ExpectedKind = "FileSha256", ExpectedValue = entry.Sha256,
+                        FullPath = displayPath, Status = "Conflict", ForceBlocked = true, ExpectedKind = "FileSha256", ExpectedValue = entry.Sha256,
                         ActualExists = true, ActualKind = "FileSha256", ActualValue = actualSha,
                         Message = "Shortcut file content changed externally after Apply (SHA-256 mismatch); refusing to modify even with --force."
                     });
@@ -463,28 +463,43 @@ public static class AccessibilityShortcutsEngine
                 bool forced = liveNorm != afterNorm && force;
                 if (forced) anyForced = true;
 
-                opResults.Add(new RollbackOpResult
+                // Defer final Restored/WillRestore status until group validation and verification succeed.
+                var pendingOp = new RollbackOpResult
                 {
                     FullPath = displayPath,
-                    Status = dryRun ? (forced ? "WillRestoreForced" : "WillRestore") : (forced ? "RestoredForced" : "Restored"),
-                    ConflictOverridden = forced,
-                    ActualExists = true, ActualKind = "FileAttributes", ActualValue = $"0x{raw.Attributes:X}",
-                    RestoredExisted = true, RestoredKind = "FileAttributes", RestoredValue = $"0x{entry.BeforeAttributes.Value:X}"
-                });
+                    Status = "Pending",
+                    ActualExists = true,
+                    ActualKind = "FileAttributes",
+                    ActualValue = $"0x{raw.Attributes:X}"
+                };
+                opResults.Add(pendingOp);
 
                 if (dryRun)
                 {
                     raw.Dispose();
-                    toRestore.Add((new SafeFileHandle(IntPtr.Zero, ownsHandle: false), canonicalName, beforeNorm, afterNorm));
+                    toRestore.Add((new SafeFileHandle(IntPtr.Zero, ownsHandle: false), canonicalName, beforeNorm, afterNorm, forced, entry.BeforeAttributes.Value, pendingOp));
                 }
                 else
                 {
-                    toRestore.Add((raw.DetachHandle(), canonicalName, beforeNorm, afterNorm));
+                    toRestore.Add((raw.DetachHandle(), canonicalName, beforeNorm, afterNorm, forced, entry.BeforeAttributes.Value, pendingOp));
                 }
             }
 
             if (hasHardConflict || hasOverridableConflict)
             {
+                var blockedMsg = hasHardConflict
+                    ? "Not restored because another Accessibility shortcut in this group has a blocking rollback conflict."
+                    : "Not restored because another Accessibility shortcut in this group has an attribute rollback conflict (re-run with --force to override).";
+                foreach (var (_, _, _, _, _, _, opResult) in toRestore)
+                {
+                    opResult.Status = "Blocked";
+                    opResult.ConflictOverridden = false;
+                    opResult.RestoredExisted = false;
+                    opResult.RestoredKind = null;
+                    opResult.RestoredValue = null;
+                    opResult.Message = blockedMsg;
+                }
+
                 var note = hasHardConflict
                     ? "One or more Accessibility shortcuts are missing, edited, or replaced by an unsafe entry; refusing to modify even with --force."
                     : "One or more Accessibility shortcut attributes changed externally after Apply; refusing to overwrite without --force.";
@@ -497,14 +512,25 @@ public static class AccessibilityShortcutsEngine
                 return MakeRollbackResult(rec, "AlreadyRestored", "All modified Accessibility shortcuts already match the pre-apply snapshot.", opResults);
 
             if (dryRun)
-                return MakeRollbackResult(rec, "WillRestore", anyForced
+            {
+                foreach (var (_, _, _, _, forced, beforeAttrs, opResult) in toRestore)
+                {
+                    opResult.Status = forced ? "WillRestoreForced" : "WillRestore";
+                    opResult.ConflictOverridden = forced;
+                    opResult.RestoredExisted = true;
+                    opResult.RestoredKind = "FileAttributes";
+                    opResult.RestoredValue = $"0x{beforeAttrs:X}";
+                }
+
+                return MakeRollbackResult(rec, anyForced ? "WillRestoreForced" : "WillRestore", anyForced
                     ? $"Will force-clear Hidden on {toRestore.Count} Accessibility shortcut(s)."
                     : $"Will clear Hidden on {toRestore.Count} Accessibility shortcut(s).", opResults);
+            }
 
             var restoredSoFar = new List<(SafeFileHandle Handle, uint AppliedAttrs)>(toRestore.Count);
             try
             {
-                foreach (var (handle, canonicalName, targetAttrs, appliedAttrs) in toRestore)
+                foreach (var (handle, canonicalName, targetAttrs, appliedAttrs, _, _, _) in toRestore)
                 {
                     if (!TrySetAttributes(handle, NormalizeForWrite(targetAttrs), out int setErr))
                         throw new Win32Exception(setErr, $"Failed to restore attributes on '{canonicalName}' (Win32 error {setErr}).");
@@ -515,6 +541,15 @@ public static class AccessibilityShortcutsEngine
                         throw new InvalidOperationException($"Rollback verification failed for '{canonicalName}' (expected 0x{targetAttrs:X}, actual 0x{verified.FileAttributes:X}).");
 
                     restoredSoFar.Add((handle, appliedAttrs));
+                }
+
+                foreach (var (_, _, _, _, forced, beforeAttrs, opResult) in toRestore)
+                {
+                    opResult.Status = forced ? "RestoredForced" : "Restored";
+                    opResult.ConflictOverridden = forced;
+                    opResult.RestoredExisted = true;
+                    opResult.RestoredKind = "FileAttributes";
+                    opResult.RestoredValue = $"0x{beforeAttrs:X}";
                 }
             }
             catch
@@ -528,7 +563,7 @@ public static class AccessibilityShortcutsEngine
         }
         finally
         {
-            foreach (var (handle, _, _, _) in toRestore) handle.Dispose();
+            foreach (var (handle, _, _, _, _, _, _) in toRestore) handle.Dispose();
         }
 
         return MakeRollbackResult(

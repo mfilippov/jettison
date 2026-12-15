@@ -105,6 +105,13 @@ public static class OptionalFeatureEngine
         || state.Equals("DisablePending", StringComparison.OrdinalIgnoreCase)
         || state.Equals("NotPresent", StringComparison.OrdinalIgnoreCase);
 
+    public static bool IsDisabledWithPayloadState(string state) =>
+        state.Equals("Disabled", StringComparison.OrdinalIgnoreCase)
+        || state.Equals("DisablePending", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsPayloadRemovedState(string state) =>
+        state.Equals("DisabledWithPayloadRemoved", StringComparison.OrdinalIgnoreCase);
+
     public static bool IsEnabledState(string state) =>
         state.Equals("Enabled", StringComparison.OrdinalIgnoreCase)
         || state.Equals("EnablePending", StringComparison.OrdinalIgnoreCase);
@@ -118,6 +125,19 @@ public static class OptionalFeatureEngine
         if (IsEnabledState(targetState))
             return IsEnabledState(liveState);
         return liveState.Equals(targetState, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool StatesMatchForRollback(string liveState, string expectedState)
+    {
+        if (liveState.Equals("RequiresAdmin", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (IsPayloadRemovedState(expectedState) || IsPayloadRemovedState(liveState))
+            return IsPayloadRemovedState(liveState) && IsPayloadRemovedState(expectedState);
+        if (IsDisabledWithPayloadState(expectedState))
+            return IsDisabledWithPayloadState(liveState);
+        if (IsEnabledState(expectedState))
+            return IsEnabledState(liveState);
+        return liveState.Equals(expectedState, StringComparison.OrdinalIgnoreCase);
     }
 
     private static (int ExitCode, string StdOut, string StdErr) RunPowerShell(string script, int timeoutMs, string contextLabel)

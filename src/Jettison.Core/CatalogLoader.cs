@@ -1,4 +1,4 @@
-﻿using System.Reflection;
+using System.Reflection;
 using System.Text.Json;
 
 namespace Jettison.Core;
@@ -32,7 +32,8 @@ public static class CatalogLoader
     /// Resolves catalog items from optional selection filters.
     /// Omitted (null) filters do not restrict the result; explicitly provided empty collections are rejected.
     /// Combining different filters (profileId, categories, itemIds) intersects them.
-    /// Repeated itemIds and categories are deduplicated case-insensitively in stable order.
+    /// Repeated itemIds and categories are deduplicated case-insensitively in stable order,
+    /// except that the legacy player feature must be disabled before removing its capability.
     /// </summary>
     public static List<CatalogItem> ResolveItems(
         IReadOnlyList<CatalogItem> allItems,
@@ -112,10 +113,23 @@ public static class CatalogLoader
                     ordered.Add(found);
             }
 
-            return ordered;
+            return OrderLegacyPlayer(ordered);
         }
 
-        return selected.ToList();
+        return OrderLegacyPlayer(selected.ToList());
+    }
+
+    private static List<CatalogItem> OrderLegacyPlayer(List<CatalogItem> items)
+    {
+        int capability = items.FindIndex(i => i.Id == "capabilities.remove-legacy-player");
+        int feature = items.FindIndex(i => i.Id == "features.disable-windows-media-player-legacy");
+        if (capability >= 0 && feature > capability)
+        {
+            var player = items[feature];
+            items.RemoveAt(feature);
+            items.Insert(capability, player);
+        }
+        return items;
     }
 
     private static string ReadEmbeddedText(string resourceName)

@@ -20,11 +20,14 @@ public sealed class DebloatEngine
     internal bool? IsElevatedOverride { get; init; }
     internal Func<List<ScheduledTaskLiveInfo>> QueryTasks { get; init; } = ScheduledTaskEngine.QueryAll;
     internal Func<List<OptionalFeatureLiveInfo>> QueryFeatures { get; init; } = OptionalFeatureEngine.QueryAll;
+    internal Action<IEnumerable<(string FeatureName, bool Enable)>> SetFeatures { get; init; } = OptionalFeatureEngine.SetFeatureStatesBatch;
     internal Func<List<WindowsCapabilityLiveInfo>> QueryCapabilities { get; init; } = WindowsCapabilityEngine.QueryAll;
     internal Action<IEnumerable<string>> RemoveCapabilities { get; init; } = WindowsCapabilityEngine.RemoveCapabilitiesBatch;
     internal Action<IEnumerable<(string TaskPath, string TaskName, bool Enable)>> SetTasks { get; init; } = ScheduledTaskEngine.SetTaskStatesBatch;
     internal Func<IEnumerable<string>, IReadOnlyDictionary<string, string?>?, Dictionary<string, AppxItemState>> QueryPackages { get; init; } = AppxEngine.QueryBatch;
     internal Action<string, bool, bool> RemovePackage { get; init; } = AppxEngine.RemovePackage;
+    internal Func<string, string, string, RegistryValueSnapshot> ReadRegistry { get; init; } = RegistryEngine.ReadState;
+    internal Action<string, string, string, string, string?> WriteRegistry { get; init; } = RegistryEngine.WriteValue;
     internal Func<SystemFolderState>? SystemFolderScanOverride { get; init; }
     internal Func<AppliedSystemFolderRecord>? SystemFolderApplyOverride { get; init; }
     internal Func<AppliedItemRecord, bool, bool, RollbackItemResult>? SystemFolderRollbackOverride { get; init; }
@@ -140,7 +143,7 @@ public sealed class DebloatEngine
                 {
                     string action = o.ManagedByMdm
                         ? $"Skipped (managed by MDM provider {o.MdmProvider})"
-                        : o.Compliant ? "NoOp (already compliant)" : $"Set {o.DesiredKind}={o.DesiredValue}";
+                        : o.Compliant ? GetRegistryNoOpAction(o) : $"Set {o.DesiredKind}={o.DesiredValue}";
                     if (scan.Eligible && !o.ManagedByMdm && !o.Compliant)
                     {
                         if (plannedWrites.TryGetValue(o.Path, out var previous) &&
@@ -614,7 +617,7 @@ public sealed class DebloatEngine
                 {
                     var subKey = RegistryEngine.ResolveSubKey(op.SubKey);
                     var fullPath = $"{op.Hive}:\\{subKey}\\{op.ValueName}";
-                    var before = RegistryEngine.ReadState(op.Hive, subKey, op.ValueName);
+                    var before = ReadRegistry(op.Hive, subKey, op.ValueName);
                     var desiredSer = RegistryEngine.SerializeDesiredValue(op);
 
                     if (RegistryEngine.TryGetMdmPolicyManagerProvider(op.Hive, subKey, op.ValueName, out var mdmProvider))
@@ -639,7 +642,11 @@ public sealed class DebloatEngine
                         continue;
                     }
 
-                    bool already = RegistryEngine.ValuesEqual(before.ValueExists, before.Kind, before.ValueSerialized, true, op.ValueKind, desiredSer);
+                    bool serviceSkip = TryGetServiceStartSkipReason(
+                        op.Hive, subKey, op.ValueName, op.ValueKind, desiredSer,
+                        before.KeyExists, before.ValueExists, before.Kind, before.ValueSerialized,
+                        out var serviceSkipStatus, out _);
+                    bool already = serviceSkip || RegistryEngine.ValuesEqual(before.ValueExists, before.Kind, before.ValueSerialized, true, op.ValueKind, desiredSer);
 
                     if (already)
                     {
@@ -649,7 +656,7 @@ public sealed class DebloatEngine
                             SubKey = subKey,
                             FullPath = fullPath,
                             ValueName = op.ValueName,
-                            Status = "AlreadyCompliant",
+                            Status = serviceSkip ? serviceSkipStatus : "AlreadyCompliant",
                             Changed = false,
                             KeyExistedBefore = before.KeyExists,
                             ExistingAncestorSubKey = before.ExistingAncestorSubKey,
@@ -678,10 +685,10 @@ public sealed class DebloatEngine
                         if (pca)
                             PcaService.Configure("4");
                         else
-                            RegistryEngine.WriteValue(op.Hive, subKey, op.ValueName, op.ValueKind, desiredSer);
+                            WriteRegistry(op.Hive, subKey, op.ValueName, op.ValueKind, desiredSer);
 
                         bool? pcaServiceStopped = pca ? pending.PcaWasRunning == true && PcaService.TryStopIfRunning() : null;
-                        var after = RegistryEngine.ReadState(op.Hive, subKey, op.ValueName);
+                        var after = ReadRegistry(op.Hive, subKey, op.ValueName);
                         if (!RegistryEngine.ValuesEqual(after.ValueExists, after.Kind, after.ValueSerialized, true, op.ValueKind, desiredSer))
                             throw new InvalidOperationException($"Verification failed after writing {fullPath}");
 
@@ -828,7 +835,7 @@ public sealed class DebloatEngine
                 if (toChange.Count > 0)
                 {
                     Checkpoint(item, r => r.FeatureOperations = featRecords);
-                    OptionalFeatureEngine.SetFeatureStatesBatch(toChange);
+                    SetFeatures(toChange);
                 }
 
                 itemRecords.Add(new AppliedItemRecord
@@ -1263,6 +1270,7 @@ public sealed class DebloatEngine
         if (snapItems.Count == 0 && (itemIds is { Count: > 0 } || categories is { Count: > 0 }))
             throw new InvalidOperationException("The rollback filters matched no items in this snapshot.");
         EnsureSnapshotOwner(snap, snapItems, os);
+        SnapshotValidation.Validate(snapItems, Catalog.Items, Path.Combine(StateDir, resolvedRunId));
         if (!dryRun && !os.IsLocalSystem && !IncludeSystemTasks &&
             snapItems.Any(r => r.Kind == "scheduled-task" && r.Scope == "LocalSystem" && r.Changed))
             throw new InvalidOperationException("This snapshot includes protected tasks. Run rollback as LocalSystem or use --include-system as Administrator.");
@@ -1330,6 +1338,9 @@ public sealed class DebloatEngine
             c => c,
             StringComparer.OrdinalIgnoreCase);
 
+        var (sharedChangedRegistryTargets, syntheticSharedTargetsByItem) = FindSharedChangedRegistryTargets(snap, Catalog.Items);
+        var selectedIdSet = snapItems.Select(x => x.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         int conflictCount = 0;
         var reversedResults = new List<RollbackItemResult>(snapItems.Count);
 
@@ -1348,9 +1359,57 @@ public sealed class DebloatEngine
                 bool itemAlreadyRestored = false;
                 var itemNotesRev = new List<string>();
 
+                // A row covered by another plan item has no operations of its own.
+                // Include a read-only entry so both owners use the same conflict logic.
+                if (ops.Count == 0 && syntheticSharedTargetsByItem.TryGetValue(rec.Id, out var coveredKeys))
+                    ops = coveredKeys.Where(sharedChangedRegistryTargets.ContainsKey)
+                        .Select(key => sharedChangedRegistryTargets[key])
+                        .Select(t => new AppliedRegistryOpRecord
+                        {
+                            Hive = t.Hive, SubKey = t.SubKey, ValueName = t.ValueName, FullPath = t.DisplayPath
+                        }).ToList();
+
                 for (int j = ops.Count - 1; j >= 0; j--)
                 {
                     var op = ops[j];
+                    var targetKey = NormalizeRegistryTargetKey(op.Hive, op.SubKey, op.ValueName);
+                    if (sharedChangedRegistryTargets.TryGetValue(targetKey, out var sharedTarget)
+                        && sharedTarget.OwnerIds.Contains(rec.Id, StringComparer.OrdinalIgnoreCase))
+                    {
+                        var missingOwners = sharedTarget.OwnerIds.Where(id => !selectedIdSet.Contains(id)).ToList();
+                        if (missingOwners.Count > 0)
+                        {
+                            RegistryValueSnapshot? liveSnapshot = null;
+                            try { liveSnapshot = ReadRegistry(op.Hive, op.SubKey, op.ValueName); }
+                            catch (Exception ex) when (ex is InvalidOperationException or IOException or Win32Exception or UnauthorizedAccessException or SecurityException) { }
+
+                            var original = sharedTarget.Original;
+                            if (liveSnapshot is not null && RegistryEngine.ValuesEqual(
+                                liveSnapshot.ValueExists, liveSnapshot.Kind, liveSnapshot.ValueSerialized,
+                                original.ValueExistedBefore, original.OriginalKind, original.OriginalValue))
+                            {
+                                itemAlreadyRestored = true;
+                                opResultsRev.Add(new RollbackOpResult { FullPath = op.FullPath, Status = "AlreadyRestored" });
+                                continue;
+                            }
+                            var msg = BuildSharedTargetConflictMessage(resolvedRunId, rec.Id, op.FullPath, op.Changed, sharedTarget, missingOwners);
+                            itemHasConflict = true;
+                            conflictCount++;
+                            itemNotesRev.Add(msg);
+                            opResultsRev.Add(new RollbackOpResult
+                            {
+                                FullPath = op.FullPath,
+                                Status = "Conflict",
+                                ForceBlocked = true,
+                                ActualExists = liveSnapshot?.ValueExists ?? false,
+                                ActualKind = liveSnapshot?.Kind,
+                                ActualValue = liveSnapshot?.ValueSerialized,
+                                Message = msg
+                            });
+                            continue;
+                        }
+                    }
+
                     if (!op.Changed)
                     {
                         opResultsRev.Add(new RollbackOpResult { FullPath = op.FullPath, Status = "SkippedUnchanged" });
@@ -1361,7 +1420,7 @@ public sealed class DebloatEngine
                     string? mdmProvider;
                     try
                     {
-                        live = RegistryEngine.ReadState(op.Hive, op.SubKey, op.ValueName);
+                        live = ReadRegistry(op.Hive, op.SubKey, op.ValueName);
                         if (mdmProviderLookupOverride is not null)
                             mdmProvider = mdmProviderLookupOverride(op.Hive, op.SubKey, op.ValueName);
                         else if (!RegistryEngine.TryGetMdmPolicyManagerProvider(op.Hive, op.SubKey, op.ValueName, out mdmProvider))
@@ -1519,11 +1578,11 @@ public sealed class DebloatEngine
                         if (pca)
                             PcaService.Configure(op.OriginalValue!);
                         else if (op.ValueExistedBefore)
-                            RegistryEngine.WriteValue(op.Hive, op.SubKey, op.ValueName, op.OriginalKind, op.OriginalValue);
+                            WriteRegistry(op.Hive, op.SubKey, op.ValueName, op.OriginalKind, op.OriginalValue);
                         else
                             deletedKeys = RegistryEngine.RemoveValueAndPruneEmptyKeys(op.Hive, op.SubKey, op.ValueName, !op.KeyExistedBefore, op.ExistingAncestorSubKey);
 
-                        var after = RegistryEngine.ReadState(op.Hive, op.SubKey, op.ValueName);
+                        var after = ReadRegistry(op.Hive, op.SubKey, op.ValueName);
                         if (!RegistryEngine.ValuesEqual(after.ValueExists, after.Kind, after.ValueSerialized, op.ValueExistedBefore, op.OriginalKind, op.OriginalValue))
                             throw new InvalidOperationException($"Rollback verification failed for {op.FullPath}");
 
@@ -1767,8 +1826,8 @@ public sealed class DebloatEngine
 
                     bool existsNow = liveFeatureLookup.TryGetValue(f.FeatureName, out var liveFeat);
                     string actualState = existsNow ? liveFeat!.State : "NotPresent";
-                    bool matchesApplied = existsNow && OptionalFeatureEngine.StatesEquivalent(actualState, f.AppliedState);
-                    bool matchesOriginal = existsNow && OptionalFeatureEngine.StatesEquivalent(actualState, f.OriginalState);
+                    bool matchesApplied = existsNow && OptionalFeatureEngine.StatesMatchForRollback(actualState, f.AppliedState);
+                    bool matchesOriginal = existsNow && OptionalFeatureEngine.StatesMatchForRollback(actualState, f.OriginalState);
 
                     if (matchesOriginal && !matchesApplied)
                     {
@@ -1804,7 +1863,9 @@ public sealed class DebloatEngine
                             ActualExists = true,
                             ActualKind = "OptionalFeature",
                             ActualValue = actualState,
-                            Message = "Optional feature state was modified externally after Apply; refusing to overwrite without --force."
+                            Message = OptionalFeatureEngine.IsPayloadRemovedState(actualState)
+                                ? "Optional feature payload was removed externally after Apply (DisabledWithPayloadRemoved); re-enabling may require installation media or Windows Update. Refusing to overwrite without --force."
+                                : "Optional feature state was modified externally after Apply; refusing to overwrite without --force."
                         });
                         continue;
                     }
@@ -1845,7 +1906,7 @@ public sealed class DebloatEngine
                 {
                     try
                     {
-                        OptionalFeatureEngine.SetFeatureStatesBatch(batchRestore);
+                        SetFeatures(batchRestore);
                     }
                     catch (Exception ex) when (ex is InvalidOperationException
                                                   or TimeoutException
@@ -2049,8 +2110,10 @@ public sealed class DebloatEngine
                     bool missingCurrentUser = checkCurrentUser && !live.CurrentUserInstalled;
                     bool missingProvisioned = rec.ProvisionedRemoved && !live.ProvisionedInstalled;
 
-                    string? wingetCmd = !string.IsNullOrWhiteSpace(rec.WinGetId)
-                        ? $"winget install --id {rec.WinGetId} --source msstore --accept-package-agreements --accept-source-agreements"
+                    var trusted = Catalog.Items.FirstOrDefault(item => item.Kind == "appx" && item.Id == rec.Id &&
+                        string.Equals(item.PackageName, rec.PackageName, StringComparison.OrdinalIgnoreCase));
+                    string? wingetCmd = !string.IsNullOrWhiteSpace(trusted?.WinGetId)
+                        ? $"winget install --id {trusted.WinGetId} --source msstore --accept-package-agreements --accept-source-agreements"
                         : null;
 
                     string status;
@@ -2104,8 +2167,8 @@ public sealed class DebloatEngine
                         ProvisionedInstalledNow = live.ProvisionedInstalled,
                         ProvisioningUnknown = live.ProvisioningUnknown,
                         StagedForOfflineRegister = live.StagedForAllUsers,
-                        StoreId = rec.StoreId,
-                        WinGetId = rec.WinGetId,
+                        StoreId = trusted?.StoreId,
+                        WinGetId = trusted?.WinGetId,
                         ReinstallCommand = reinstallCommand,
                         AppDataPath = live.AppDataPath,
                         AppDataExistedBefore = rec.Before?.AppDataExists ?? false,
@@ -2137,6 +2200,227 @@ public sealed class DebloatEngine
     }
 
     private static bool SameTarget(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    private static string NormalizeRegistryTargetKey(string hive, string subKey, string valueName)
+        => $"{hive.Trim().ToUpperInvariant()}:\\{subKey.Trim('\\')}\\{valueName}";
+
+    private sealed record SharedRegistryTargetInfo(
+        string Hive,
+        string SubKey,
+        string ValueName,
+        string DisplayPath,
+        List<string> OwnerIds,
+        List<string> WriterIds, AppliedRegistryOpRecord Original);
+
+    private static (Dictionary<string, SharedRegistryTargetInfo> SharedTargets, Dictionary<string, List<string>> SyntheticTargetsByItem)
+        FindSharedChangedRegistryTargets(ApplyReport snap, IReadOnlyList<CatalogItem> catalogItems)
+    {
+        var writersByKey = new Dictionary<string, (string Hive, string SubKey, string ValueName, string DisplayPath, string AppliedKind, string? AppliedValue, List<string> WriterIds, AppliedRegistryOpRecord Original)>(StringComparer.OrdinalIgnoreCase);
+        var ownersByKey = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+
+        static void AddUnique(List<string> list, string id)
+        {
+            if (!list.Contains(id, StringComparer.OrdinalIgnoreCase))
+                list.Add(id);
+        }
+
+        foreach (var rec in snap.Items)
+        {
+            if (!string.Equals(rec.Kind, "registry", StringComparison.OrdinalIgnoreCase) || rec.Operations is null)
+                continue;
+
+            foreach (var op in rec.Operations)
+            {
+                if (string.Equals(op.Status, "SkippedMdmManaged", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(op.Status, "NotPresent", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var key = NormalizeRegistryTargetKey(op.Hive, op.SubKey, op.ValueName);
+                if (!ownersByKey.TryGetValue(key, out var owners))
+                {
+                    owners = [];
+                    ownersByKey[key] = owners;
+                }
+                AddUnique(owners, rec.Id);
+
+                if (op.Changed)
+                {
+                    if (!writersByKey.TryGetValue(key, out var writer))
+                    {
+                        writer = (op.Hive, op.SubKey, op.ValueName, op.FullPath, op.AppliedKind, op.AppliedValue, [], op);
+                        writersByKey[key] = writer;
+                    }
+                    AddUnique(writer.WriterIds, rec.Id);
+                }
+            }
+        }
+
+        var syntheticTargetsByItem = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        if (writersByKey.Count > 0)
+        {
+            var catalogById = catalogItems.ToDictionary(i => i.Id, StringComparer.OrdinalIgnoreCase);
+            foreach (var rec in snap.Items)
+            {
+                if (!string.Equals(rec.Kind, "registry", StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(rec.Status, "SkippedByPlan", StringComparison.OrdinalIgnoreCase)
+                    || (rec.Operations is not null && rec.Operations.Count > 0))
+                    continue;
+
+                if (!catalogById.TryGetValue(rec.Id, out var catItem) || catItem.Operations is null)
+                    continue;
+
+                foreach (var spec in catItem.Operations)
+                {
+                    var resolvedSubKey = RegistryEngine.ResolveSubKey(spec.SubKey, snap.OS.UserSid);
+                    var key = NormalizeRegistryTargetKey(spec.Hive, resolvedSubKey, spec.ValueName);
+                    if (!writersByKey.TryGetValue(key, out var writer))
+                        continue;
+
+                    var desiredSer = RegistryEngine.SerializeDesiredValue(spec);
+                    if (!RegistryEngine.ValuesEqual(true, spec.ValueKind, desiredSer, true, writer.AppliedKind, writer.AppliedValue))
+                        continue;
+
+                    AddUnique(ownersByKey[key], rec.Id);
+                    if (!syntheticTargetsByItem.TryGetValue(rec.Id, out var itemKeys))
+                    {
+                        itemKeys = [];
+                        syntheticTargetsByItem[rec.Id] = itemKeys;
+                    }
+                    AddUnique(itemKeys, key);
+                }
+            }
+        }
+
+        var shared = new Dictionary<string, SharedRegistryTargetInfo>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, writer) in writersByKey)
+        {
+            if (ownersByKey.TryGetValue(key, out var owners) && owners.Count > 1)
+            {
+                shared[key] = new SharedRegistryTargetInfo(
+                    writer.Hive,
+                    writer.SubKey,
+                    writer.ValueName,
+                    writer.DisplayPath,
+                    owners,
+                    writer.WriterIds, writer.Original);
+            }
+        }
+
+        return (shared, syntheticTargetsByItem);
+    }
+
+    private static string BuildSharedTargetConflictMessage(
+        string runId,
+        string selectedItemId,
+        string fullPath,
+        bool itemChangedTarget,
+        SharedRegistryTargetInfo shared,
+        IReadOnlyList<string> missingOwners)
+    {
+        var missingList = string.Join(", ", missingOwners);
+        var allItemsArgs = string.Join(" ", shared.OwnerIds.Select(id => $"--item {id}"));
+        if (itemChangedTarget)
+        {
+            return $"Refusing partial rollback of shared target {fullPath}: changed by '{selectedItemId}' and also shared with {missingList} in run '{runId}'. Rolling back '{selectedItemId}' alone would undo a setting still used by {missingList}. Run a full rollback of '{runId}' or roll back all sharing items together ({allItemsArgs}).";
+        }
+
+        var writerList = string.Join(", ", shared.WriterIds);
+        return $"Refusing partial rollback of shared target {fullPath}: changed during Apply by {writerList} (not '{selectedItemId}'), so rolling back '{selectedItemId}' alone cannot safely restore or account for it. Run a full rollback of '{runId}' or roll back all sharing items together ({allItemsArgs}).";
+    }
+
+    private static bool TryGetDesiredServiceStart(
+        string hive,
+        string subKey,
+        string valueName,
+        string valueKind,
+        string desiredSerialized,
+        out long desiredStart)
+    {
+        desiredStart = 0;
+        const string prefix = @"SYSTEM\CurrentControlSet\Services\";
+        if (!hive.Equals("HKLM", StringComparison.OrdinalIgnoreCase)
+            || !valueName.Equals("Start", StringComparison.OrdinalIgnoreCase)
+            || !valueKind.Equals("DWord", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var trimmed = subKey.Trim('\\');
+        if (!trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var serviceName = trimmed[prefix.Length..];
+        if (string.IsNullOrWhiteSpace(serviceName) || serviceName.Contains('\\'))
+            return false;
+
+        return long.TryParse(desiredSerialized, NumberStyles.Integer, CultureInfo.InvariantCulture, out desiredStart);
+    }
+
+    internal static bool TryGetServiceStartSkipReason(
+        string hive,
+        string subKey,
+        string valueName,
+        string desiredKind,
+        string desiredSerialized,
+        bool keyExists,
+        bool valueExists,
+        string currentKind,
+        string? currentSerialized,
+        out string status,
+        out string planReason)
+    {
+        status = "";
+        planReason = "";
+        if (!TryGetDesiredServiceStart(hive, subKey, valueName, desiredKind, desiredSerialized, out long desiredStart))
+            return false;
+
+        if (!keyExists || !valueExists)
+        {
+            status = "NotPresent";
+            planReason = "service not present on this build";
+            return true;
+        }
+
+        if (desiredStart == 3
+            && currentKind.Equals("DWord", StringComparison.OrdinalIgnoreCase)
+            && long.TryParse(currentSerialized, NumberStyles.Integer, CultureInfo.InvariantCulture, out long currentStart)
+            && currentStart == 4)
+        {
+            status = "AlreadyCompliant";
+            planReason = "service already disabled";
+            return true;
+        }
+
+        return false;
+    }
+
+    private static string GetRegistryNoOpAction(RegistryOpScanResult o)
+    {
+        const string prefix = @"HKLM:\SYSTEM\CurrentControlSet\Services\";
+        const string suffix = @"\Start";
+        if (o.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            && o.Path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
+            && o.Path.Length > prefix.Length + suffix.Length)
+        {
+            var serviceName = o.Path[prefix.Length..^suffix.Length];
+            if (!serviceName.Contains('\\')
+                && TryGetServiceStartSkipReason(
+                    "HKLM",
+                    $@"SYSTEM\CurrentControlSet\Services\{serviceName}",
+                    "Start",
+                    o.DesiredKind,
+                    o.DesiredValue,
+                    o.KeyExists,
+                    o.ValueExists,
+                    o.CurrentKind,
+                    o.CurrentValue,
+                    out _,
+                    out var reason))
+            {
+                return $"NoOp ({reason})";
+            }
+        }
+
+        return "NoOp (already compliant)";
+    }
 
     private static InvalidOperationException PlanChanged(CatalogItem item) =>
         new($"Targets changed for {item.Id}. Review a new plan before applying.");
@@ -2401,7 +2685,7 @@ public sealed class DebloatEngine
             {
                 var subKey = RegistryEngine.ResolveSubKey(op.SubKey);
                 var fullPath = $"{op.Hive}:\\{subKey}\\{op.ValueName}";
-                var cur = RegistryEngine.ReadState(op.Hive, subKey, op.ValueName);
+                var cur = ReadRegistry(op.Hive, subKey, op.ValueName);
                 var desiredSer = RegistryEngine.SerializeDesiredValue(op);
                 bool mdmManaged;
                 string? mdmProvider;
@@ -2416,7 +2700,11 @@ public sealed class DebloatEngine
                     reasons.Add($"Cannot verify policy ownership for {fullPath}: {ex.Message}");
                     continue;
                 }
-                bool ok = RegistryEngine.ValuesEqual(cur.ValueExists, cur.Kind, cur.ValueSerialized, true, op.ValueKind, desiredSer);
+                bool serviceSkip = TryGetServiceStartSkipReason(
+                    op.Hive, subKey, op.ValueName, op.ValueKind, desiredSer,
+                    cur.KeyExists, cur.ValueExists, cur.Kind, cur.ValueSerialized,
+                    out _, out _);
+                bool ok = serviceSkip || RegistryEngine.ValuesEqual(cur.ValueExists, cur.Kind, cur.ValueSerialized, true, op.ValueKind, desiredSer);
                 if (!ok && !mdmManaged) allCompliant = false;
                 if (mdmManaged)
                 {

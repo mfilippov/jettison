@@ -566,6 +566,7 @@ public sealed class SystemFolderEngineTests
         var root = Directory.CreateTempSubdirectory("jettison-legacy-snap-");
         var regGuid = Guid.NewGuid().ToString("N");
         var testSubKey = $@"Software\JettisonTest\{regGuid}\Advanced";
+        const string historicalKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
         try
         {
             var stateDir = Path.Combine(root.FullName, "runs");
@@ -601,13 +602,13 @@ public sealed class SystemFolderEngineTests
                             new AppliedRegistryOpRecord
                             {
                                 Hive = "HKCU",
-                                SubKey = testSubKey,
-                                FullPath = $@"HKCU:\{testSubKey}\Hidden",
+                                SubKey = historicalKey,
+                                FullPath = $@"HKCU:\{historicalKey}\Hidden",
                                 ValueName = "Hidden",
                                 Status = "Applied",
                                 Changed = true,
                                 KeyExistedBefore = true,
-                                ExistingAncestorSubKey = testSubKey,
+                                ExistingAncestorSubKey = historicalKey,
                                 ValueExistedBefore = true,
                                 OriginalKind = "DWord",
                                 OriginalValue = "2",
@@ -622,7 +623,15 @@ public sealed class SystemFolderEngineTests
             File.WriteAllText(legacySnapshot.SnapshotPath, DebloatEngine.SerializeJson(legacySnapshot));
 
             // Use the current default catalog (where dev.show-hidden-files has been replaced by dev.hide-inetpub).
-            var engine = new DebloatEngine(stateDir: stateDir);
+            var engine = new DebloatEngine(stateDir: stateDir)
+            {
+                ReadRegistry = (hive, key, name) => RegistryEngine.ReadState(hive, testSubKey, name),
+                WriteRegistry = (hive, key, name, kind, value) =>
+                {
+                    Assert.Equal(historicalKey, key);
+                    RegistryEngine.WriteValue(hive, testSubKey, name, kind, value);
+                }
+            };
             var rb = engine.Rollback(runId: "legacy-run");
             Assert.Equal(0, rb.ConflictCount);
             var rbItem = Assert.Single(rb.Items);

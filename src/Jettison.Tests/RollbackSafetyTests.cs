@@ -287,6 +287,9 @@ public sealed class RollbackSafetyTests : IDisposable
                     {
                         FileName = "Narrator.lnk",
                         ExistedBefore = true,
+                        Sha256 = new string('a', 64),
+                        BeforeAttributes = 32,
+                        AfterAttributes = 34,
                         Modified = true,
                         Status = "Hidden"
                     }
@@ -432,9 +435,12 @@ public sealed class RollbackSafetyTests : IDisposable
                 }
             ]
         };
-        File.WriteAllText(snapPath, DebloatEngine.SerializeJson(snapshot));
-
         var engine = new DebloatEngine(stateDir: _stateDir);
+        foreach (var app in snapshot.Items)
+            engine.Catalog.Items.Add(new CatalogItem { Id = app.Id, Kind = "appx", PackageName = app.PackageName,
+                StoreId = app.StoreId, WinGetId = app.WinGetId });
+        snapshot.Items[0].WinGetId = "IncorrectSnapshotId";
+        File.WriteAllText(snapPath, DebloatEngine.SerializeJson(snapshot));
 
         Assert.Throws<InvalidOperationException>(() => engine.Rollback(
             runId: "appx-prov-01", dryRun: true, appxQueryOverride: (_, _) => new()));
