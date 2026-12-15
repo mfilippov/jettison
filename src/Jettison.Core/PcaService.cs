@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
@@ -26,10 +27,13 @@ internal static class PcaService
 
     private const uint SERVICE_CONTROL_STOP = 0x00000001;
 
-    private const uint SERVICE_STOPPED = 0x00000001;
-    private const uint SERVICE_START_PENDING = 0x00000002;
-    private const uint SERVICE_STOP_PENDING = 0x00000003;
-    private const uint SERVICE_RUNNING = 0x00000004;
+    internal const uint SERVICE_STOPPED = 0x00000001;
+    internal const uint SERVICE_START_PENDING = 0x00000002;
+    internal const uint SERVICE_STOP_PENDING = 0x00000003;
+    internal const uint SERVICE_RUNNING = 0x00000004;
+    internal const uint SERVICE_CONTINUE_PENDING = 0x00000005;
+    internal const uint SERVICE_PAUSE_PENDING = 0x00000006;
+    internal const uint SERVICE_PAUSED = 0x00000007;
 
     private const uint SERVICE_ACCEPT_STOP = 0x00000001;
 
@@ -67,6 +71,95 @@ internal static class PcaService
     [DllImport("advapi32.dll", ExactSpelling = true, SetLastError = true)]
     private static extern bool ChangeServiceConfigW(IntPtr service, uint type, uint start, uint errorControl,
         IntPtr binaryPath, IntPtr group, IntPtr tag, IntPtr dependencies, IntPtr account, IntPtr password, IntPtr displayName);
+
+    internal static bool IsRunning()
+    {
+        IntPtr scm = OpenSCManagerW(null, null, SC_MANAGER_CONNECT);
+        if (scm == IntPtr.Zero)
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+
+        IntPtr service = IntPtr.Zero;
+        try
+        {
+            service = OpenServiceW(scm, ServiceName, SERVICE_QUERY_STATUS);
+            if (service == IntPtr.Zero)
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+
+            return WaitForStableRunningState(
+                () =>
+                {
+                    if (!QueryServiceStatus(service, out var status))
+                        throw new Win32Exception(Marshal.GetLastWin32Error());
+                    return status.dwCurrentState;
+                },
+                DefaultServiceTimeoutMs,
+                DefaultPollIntervalMs);
+        }
+        finally
+        {
+            if (service != IntPtr.Zero)
+                CloseServiceHandle(service);
+            CloseServiceHandle(scm);
+        }
+    }
+
+    internal static bool WaitForStableRunningState(
+        Func<uint> queryState,
+        int timeoutMs = DefaultServiceTimeoutMs,
+        int pollIntervalMs = DefaultPollIntervalMs,
+        Action<int>? sleep = null,
+        Func<long>? getElapsedMs = null)
+    {
+        ArgumentNullException.ThrowIfNull(queryState);
+
+        int boundedTimeout = Math.Clamp(timeoutMs, 100, 30_000);
+        int sleepMs = Math.Clamp(pollIntervalMs, 50, 1_000);
+        Stopwatch? sw = getElapsedMs is null ? Stopwatch.StartNew() : null;
+
+        uint state = queryState();
+        while (IsPendingState(state))
+        {
+            long elapsedMs = getElapsedMs is not null ? getElapsedMs() : sw!.ElapsedMilliseconds;
+            if (elapsedMs >= boundedTimeout)
+                throw new InvalidOperationException($"Timed out waiting for {ServiceName} to reach a stable state (last state: {state}).");
+
+            if (sleep is not null)
+                sleep(sleepMs);
+            else
+                Thread.Sleep(sleepMs);
+
+            state = queryState();
+        }
+
+        return state switch
+        {
+            SERVICE_RUNNING => true,
+            SERVICE_STOPPED or SERVICE_PAUSED => false,
+            _ => throw new InvalidOperationException($"Unexpected {ServiceName} service state: {state}.")
+        };
+    }
+
+    internal static bool RestoreRunning(bool dryRun, Func<bool>? isRunning = null, Func<bool>? start = null)
+    {
+        bool running = isRunning is not null ? isRunning() : IsRunning();
+        if (running)
+            return false;
+
+        if (dryRun)
+            return true;
+
+        bool started = start is not null ? start() : TryStartIfStopped();
+        if (!started)
+            throw new InvalidOperationException("PcaSvc running state could not be confirmed after restart.");
+
+        return true;
+    }
+
+    private static bool IsPendingState(uint state)
+        => state is SERVICE_START_PENDING
+            or SERVICE_STOP_PENDING
+            or SERVICE_CONTINUE_PENDING
+            or SERVICE_PAUSE_PENDING;
 
     public static bool TryStopIfRunning(int timeoutMs = DefaultServiceTimeoutMs, int pollIntervalMs = DefaultPollIntervalMs)
     {

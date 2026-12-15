@@ -526,6 +526,8 @@ public sealed class AppliedRegistryOpRecord
     public string? AppliedValue { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? PcaServiceStopped { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? PcaWasRunning { get; set; }
 }
 
 public sealed class AppliedItemRecord

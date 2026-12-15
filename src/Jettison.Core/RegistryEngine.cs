@@ -38,7 +38,7 @@ public static class RegistryEngine
         out string? providerId)
     {
         providerId = null;
-        if (!hiveName.Equals("HKLM", StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(hiveName) || !hiveName.Equals("HKLM", StringComparison.OrdinalIgnoreCase))
             return false;
         return TryGetMdmPolicyManagerProvider(Registry.LocalMachine, DefaultPolicyManagerRoot, resolvedSubKey, valueName, out providerId);
     }
@@ -51,7 +51,14 @@ public static class RegistryEngine
         out string? providerId)
     {
         providerId = null;
+        ArgumentNullException.ThrowIfNull(root);
+        if (string.IsNullOrWhiteSpace(policyManagerRootSubKey) || string.IsNullOrWhiteSpace(resolvedSubKey))
+            return false;
+
         var pmRoot = policyManagerRootSubKey.Trim('\\');
+        if (string.IsNullOrWhiteSpace(pmRoot))
+            return false;
+
         var currentPrefix = pmRoot + @"\current\";
         var normSubKey = resolvedSubKey.Trim('\\');
 
@@ -65,47 +72,70 @@ public static class RegistryEngine
 
         var scope = remainder[..slashIdx];
         var area = remainder[(slashIdx + 1)..];
+        var areaSegments = area.Split('\\', StringSplitOptions.RemoveEmptyEntries);
+        if (areaSegments.Length == 0)
+            return false;
+
         var basePolicyName = NormalizePolicyManagerValueName(valueName);
         if (string.IsNullOrWhiteSpace(basePolicyName))
             return false;
 
-        try
+        bool targetKeyExisted = false;
+        using (var curKey = OpenSubKeyReadOrThrow(root, normSubKey, normSubKey))
         {
-            using (var curKey = root.OpenSubKey(normSubKey, writable: false))
+            if (curKey is not null)
             {
-                if (curKey is not null)
+                targetKeyExisted = true;
+                var winning = GetValueOrThrow(curKey, $"{basePolicyName}_WinningProvider", normSubKey) as string;
+                if (!string.IsNullOrWhiteSpace(winning))
                 {
-                    var winning = curKey.GetValue($"{basePolicyName}_WinningProvider", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
-                    if (!string.IsNullOrWhiteSpace(winning))
-                    {
-                        providerId = winning.Trim();
-                        return true;
-                    }
-                }
-            }
-
-            var providersPath = pmRoot + @"\providers";
-            using var providersKey = root.OpenSubKey(providersPath, writable: false);
-            if (providersKey is null)
-                return false;
-
-            foreach (var provName in providersKey.GetSubKeyNames())
-            {
-                if (string.IsNullOrWhiteSpace(provName) || provName.Equals("default", StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                if (ProviderHasPolicyValue(providersKey, $@"{provName}\{scope}\{area}", basePolicyName) ||
-                    (!scope.Equals("default", StringComparison.OrdinalIgnoreCase) &&
-                     ProviderHasPolicyValue(providersKey, $@"{provName}\default\{area}", basePolicyName)))
-                {
-                    providerId = provName;
+                    providerId = winning.Trim();
                     return true;
                 }
             }
         }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or SecurityException)
-        {
+
+        using var pmKey = OpenSubKeyReadOrThrow(root, pmRoot, pmRoot);
+        if (pmKey is null)
             return false;
+
+        if (!targetKeyExisted)
+        {
+            string[] currentSegments = ["current", scope, .. areaSegments];
+            using var currentTarget = OpenSubKeyStepwiseOrThrow(pmKey, pmRoot, currentSegments);
+            if (currentTarget is not null)
+            {
+                var winning = GetValueOrThrow(currentTarget, $"{basePolicyName}_WinningProvider", normSubKey) as string;
+                if (!string.IsNullOrWhiteSpace(winning))
+                {
+                    providerId = winning.Trim();
+                    return true;
+                }
+            }
+        }
+
+        var providersPath = pmRoot + @"\providers";
+        using var providersKey = OpenSubKeyReadOrThrow(pmKey, "providers", providersPath);
+        if (providersKey is null)
+            return false;
+
+        foreach (var provName in GetSubKeyNamesOrThrow(providersKey, providersPath))
+        {
+            if (string.IsNullOrWhiteSpace(provName) || provName.Equals("default", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var provPath = $@"{providersPath}\{provName}";
+            using var provKey = OpenSubKeyReadOrThrow(providersKey, provName, provPath);
+            if (provKey is null)
+                continue;
+
+            if (ProviderHasPolicyValue(provKey, provPath, scope, areaSegments, basePolicyName) ||
+                (!scope.Equals("default", StringComparison.OrdinalIgnoreCase) &&
+                 ProviderHasPolicyValue(provKey, provPath, "default", areaSegments, basePolicyName)))
+            {
+                providerId = provName;
+                return true;
+            }
         }
 
         return false;
@@ -113,6 +143,8 @@ public static class RegistryEngine
 
     private static string NormalizePolicyManagerValueName(string valueName)
     {
+        if (string.IsNullOrWhiteSpace(valueName))
+            return string.Empty;
         if (valueName.EndsWith("_ProviderSet", StringComparison.OrdinalIgnoreCase))
             return valueName[..^"_ProviderSet".Length];
         if (valueName.EndsWith("_WinningProvider", StringComparison.OrdinalIgnoreCase))
@@ -120,11 +152,104 @@ public static class RegistryEngine
         return valueName;
     }
 
-    private static bool ProviderHasPolicyValue(RegistryKey providersKey, string relativeSubKey, string policyName)
+    private static bool ProviderHasPolicyValue(
+        RegistryKey provKey,
+        string provPath,
+        string scope,
+        string[] areaSegments,
+        string policyName)
     {
-        using var k = providersKey.OpenSubKey(relativeSubKey, writable: false);
-        if (k is null) return false;
-        return k.GetValue(policyName, null, RegistryValueOptions.DoNotExpandEnvironmentNames) is not null;
+        string[] pathSegments = [scope, .. areaSegments];
+        using var leafKey = OpenSubKeyStepwiseOrThrow(provKey, provPath, pathSegments);
+        if (leafKey is null)
+            return false;
+
+        var leafPath = $@"{provPath}\{scope}\{string.Join('\\', areaSegments)}";
+        return GetValueOrThrow(leafKey, policyName, leafPath) is not null;
+    }
+
+    private static RegistryKey? OpenSubKeyStepwiseOrThrow(
+        RegistryKey startKey,
+        string startPath,
+        ReadOnlySpan<string> segments)
+    {
+        RegistryKey? current = null;
+        var currentPath = startPath;
+
+        try
+        {
+            foreach (var segment in segments)
+            {
+                var nextPath = $@"{currentPath}\{segment}";
+                var parent = current ?? startKey;
+                var next = OpenSubKeyReadOrThrow(parent, segment, nextPath);
+                current?.Dispose();
+                current = next;
+                currentPath = nextPath;
+
+                if (current is null)
+                    return null;
+            }
+
+            var result = current;
+            current = null;
+            return result;
+        }
+        finally
+        {
+            current?.Dispose();
+        }
+    }
+
+    private static RegistryKey? OpenSubKeyReadOrThrow(RegistryKey parent, string subKeyName, string displayPath)
+    {
+        try
+        {
+            return parent.OpenSubKey(subKeyName, writable: false);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            throw;
+        }
+        catch (SecurityException ex)
+        {
+            throw new UnauthorizedAccessException(
+                $"Access denied while probing PolicyManager registry key '{displayPath}'.", ex);
+        }
+    }
+
+    private static string[] GetSubKeyNamesOrThrow(RegistryKey key, string displayPath)
+    {
+        try
+        {
+            return key.GetSubKeyNames();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            throw;
+        }
+        catch (SecurityException ex)
+        {
+            throw new UnauthorizedAccessException(
+                $"Access denied while enumerating PolicyManager registry subkeys under '{displayPath}'.", ex);
+        }
+    }
+
+    private static object? GetValueOrThrow(RegistryKey key, string valueName, string displayPath)
+    {
+        try
+        {
+            return key.GetValue(valueName, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            throw;
+        }
+        catch (SecurityException ex)
+        {
+            throw new UnauthorizedAccessException(
+                $"Access denied while reading PolicyManager registry value '{displayPath}\\{valueName}'.", ex);
+        }
     }
 
     public static string SerializeDesiredValue(RegistryOperationSpec op)

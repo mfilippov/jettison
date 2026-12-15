@@ -598,6 +598,7 @@ public sealed class DebloatEngine
                             Changed = true, Status = "PendingVerification", KeyExistedBefore = before.KeyExists,
                             ExistingAncestorSubKey = before.ExistingAncestorSubKey, ValueExistedBefore = before.ValueExists,
                             OriginalKind = before.Kind, OriginalValue = before.ValueSerialized,
+                            PcaWasRunning = pca ? PcaService.IsRunning() : null,
                             AppliedKind = op.ValueKind, AppliedValue = desiredSer
                         };
                         opRecords.Add(pending);
@@ -607,7 +608,7 @@ public sealed class DebloatEngine
                         else
                             RegistryEngine.WriteValue(op.Hive, subKey, op.ValueName, op.ValueKind, desiredSer);
 
-                        bool? pcaServiceStopped = pca ? PcaService.TryStopIfRunning() : null;
+                        bool? pcaServiceStopped = pca ? pending.PcaWasRunning == true && PcaService.TryStopIfRunning() : null;
                         var after = RegistryEngine.ReadState(op.Hive, subKey, op.ValueName);
                         if (!RegistryEngine.ValuesEqual(after.ValueExists, after.Kind, after.ValueSerialized, true, op.ValueKind, desiredSer))
                             throw new InvalidOperationException($"Verification failed after writing {fullPath}");
@@ -1271,9 +1272,14 @@ public sealed class DebloatEngine
                     }
 
                     RegistryValueSnapshot live;
+                    string? mdmProvider;
                     try
                     {
                         live = RegistryEngine.ReadState(op.Hive, op.SubKey, op.ValueName);
+                        if (mdmProviderLookupOverride is not null)
+                            mdmProvider = mdmProviderLookupOverride(op.Hive, op.SubKey, op.ValueName);
+                        else if (!RegistryEngine.TryGetMdmPolicyManagerProvider(op.Hive, op.SubKey, op.ValueName, out mdmProvider))
+                            mdmProvider = null;
                     }
                     catch (Exception ex) when (ex is InvalidOperationException
                                                   or IOException
@@ -1294,19 +1300,7 @@ public sealed class DebloatEngine
                         continue;
                     }
 
-                    string? mdmProvider;
-                    bool isMdmManaged;
-                    if (mdmProviderLookupOverride is not null)
-                    {
-                        mdmProvider = mdmProviderLookupOverride(op.Hive, op.SubKey, op.ValueName);
-                        isMdmManaged = !string.IsNullOrWhiteSpace(mdmProvider);
-                    }
-                    else
-                    {
-                        isMdmManaged = RegistryEngine.TryGetMdmPolicyManagerProvider(op.Hive, op.SubKey, op.ValueName, out mdmProvider);
-                    }
-
-                    if (isMdmManaged)
+                    if (!string.IsNullOrWhiteSpace(mdmProvider))
                     {
                         var providerName = mdmProvider!.Trim();
                         var msg = $"Policy ownership changed after Apply: {op.FullPath} is now managed by MDM provider '{providerName}'; preserving managed entry and refusing to modify even with --force.";
@@ -1329,9 +1323,33 @@ public sealed class DebloatEngine
 
                     bool matchesApplied = RegistryEngine.ValuesEqual(live.ValueExists, live.Kind, live.ValueSerialized, true, op.AppliedKind, op.AppliedValue);
                     bool matchesOriginal = RegistryEngine.ValuesEqual(live.ValueExists, live.Kind, live.ValueSerialized, op.ValueExistedBefore, op.OriginalKind, op.OriginalValue);
+                    bool pca = (op.PcaWasRunning.HasValue || op.PcaServiceStopped.HasValue) && op.ValueExistedBefore &&
+                        PcaService.IsTarget(rec.Id, op.Hive, op.SubKey, op.ValueName, op.AppliedKind,
+                            op.AppliedValue, op.OriginalKind, op.OriginalValue);
+                    bool restoreRunning = pca && (op.PcaWasRunning ?? op.PcaServiceStopped) == true;
 
                     if (matchesOriginal && !matchesApplied)
                     {
+                        if (restoreRunning)
+                        {
+                            try
+                            {
+                                if (PcaService.RestoreRunning(dryRun))
+                                {
+                                    itemRestored = true;
+                                    opResultsRev.Add(new RollbackOpResult { FullPath = op.FullPath,
+                                        Status = dryRun ? "WillRestore" : "Restored", Message = "Restore PcaSvc running state." });
+                                    continue;
+                                }
+                            }
+                            catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or UnauthorizedAccessException or TimeoutException)
+                            {
+                                itemHasFailure = true;
+                                itemNotesRev.Add($"{op.FullPath}: {ex.Message}");
+                                opResultsRev.Add(new RollbackOpResult { FullPath = op.FullPath, Status = "Failed", Message = ex.Message });
+                                continue;
+                            }
+                        }
                         var deleted = new List<string>();
                         if (!dryRun && !op.KeyExistedBefore && live.KeyExists)
                         {
@@ -1411,9 +1429,6 @@ public sealed class DebloatEngine
                     try
                     {
                         var deletedKeys = new List<string>();
-                        bool pca = op.PcaServiceStopped.HasValue && op.ValueExistedBefore &&
-                            PcaService.IsTarget(rec.Id, op.Hive, op.SubKey, op.ValueName, op.AppliedKind,
-                                op.AppliedValue, op.OriginalKind, op.OriginalValue);
                         if (pca)
                             PcaService.Configure(op.OriginalValue!);
                         else if (op.ValueExistedBefore)
@@ -1425,8 +1440,7 @@ public sealed class DebloatEngine
                         if (!RegistryEngine.ValuesEqual(after.ValueExists, after.Kind, after.ValueSerialized, op.ValueExistedBefore, op.OriginalKind, op.OriginalValue))
                             throw new InvalidOperationException($"Rollback verification failed for {op.FullPath}");
 
-                        if (pca && op.PcaServiceStopped == true && !PcaService.TryStartIfStopped())
-                            throw new InvalidOperationException("PcaSvc startup mode restored but its running state could not be confirmed.");
+                        if (restoreRunning) PcaService.RestoreRunning(false);
 
                         itemRestored = true;
                         if (overridden) itemForced = true;
@@ -2239,7 +2253,19 @@ public sealed class DebloatEngine
                 var fullPath = $"{op.Hive}:\\{subKey}\\{op.ValueName}";
                 var cur = RegistryEngine.ReadState(op.Hive, subKey, op.ValueName);
                 var desiredSer = RegistryEngine.SerializeDesiredValue(op);
-                bool mdmManaged = RegistryEngine.TryGetMdmPolicyManagerProvider(op.Hive, subKey, op.ValueName, out var mdmProvider);
+                bool mdmManaged;
+                string? mdmProvider;
+                try
+                {
+                    mdmManaged = RegistryEngine.TryGetMdmPolicyManagerProvider(op.Hive, subKey, op.ValueName, out mdmProvider);
+                }
+                catch (Exception ex) when (ex is UnauthorizedAccessException or SecurityException)
+                {
+                    eligible = false;
+                    allCompliant = false;
+                    reasons.Add($"Cannot verify policy ownership for {fullPath}: {ex.Message}");
+                    continue;
+                }
                 bool ok = RegistryEngine.ValuesEqual(cur.ValueExists, cur.Kind, cur.ValueSerialized, true, op.ValueKind, desiredSer);
                 if (!ok && !mdmManaged) allCompliant = false;
                 if (mdmManaged)
