@@ -61,6 +61,7 @@ public sealed class CatalogItemVm : ObservableObject
         "RestoreTaskState" or "RestoreScheduledTaskSnapshot" => AppStrings.Current.RollbackTask,
         "RestoreOptionalFeature" => AppStrings.Current.RollbackFeature,
         "RestoreStartPinsBackup" => AppStrings.Current.RollbackStartPins,
+        "RestoreAccessibilityShortcuts" => AppStrings.Current.RollbackAccessibilityShortcuts,
         "ReinstallCapability" => AppStrings.Current.RollbackCapability,
         "ReinstallRequired" => Scan.Kind == "onedrive-uninstall"
             ? AppStrings.Current.RollbackWinGet
@@ -191,6 +192,29 @@ public sealed class CatalogItemVm : ObservableObject
             {
                 lines.Add($"{SystemFolderEngine.DisplayPath(Scan.Id)} · {folder.Note}");
             }
+            else if (Scan.AccessibilityShortcutsState is { } acc)
+            {
+                lines.Add($"{AccessibilityShortcutsEngine.DisplayDirectoryPath} · {acc.Note}");
+                foreach (var f in acc.Files)
+                {
+                    var mark = f.Status switch
+                    {
+                        "AlreadyHidden" or "Missing" => "[OK]",
+                        "SkippedCustom" => "[SKIP]",
+                        "ReadyToHide" => "[CHANGE]",
+                        _ => "[BLOCKED]"
+                    };
+                    var detail = f.Status switch
+                    {
+                        "ReadyToHide" => "visible -> set Hidden",
+                        "AlreadyHidden" => "already hidden",
+                        "Missing" => "absent",
+                        "SkippedCustom" => f.Note ?? "custom user shortcut (skipped)",
+                        _ => f.Note ?? f.Status
+                    };
+                    lines.Add($"{mark} {f.FileName}  |  {detail}");
+                }
+            }
             else if (Scan.StartPinsState is not null)
             {
                 var sp = Scan.StartPinsState;
@@ -279,6 +303,9 @@ public sealed class RollbackItemVm
                 {
                     "scheduled-task" => "Scheduled task operations",
                     "optional-feature" => "Windows Optional Feature operations",
+                    AccessibilityShortcutsEngine.ItemKind => AppStrings.Current.IsRussian
+                        ? "Ярлыки специальных возможностей"
+                        : "Accessibility shortcut operations",
                     _ => "Registry operations"
                 };
                 return $"{kindLabel}: {will} to restore / restored, {already} unchanged or already restored.";

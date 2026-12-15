@@ -289,6 +289,19 @@ public sealed class AppliedStartPinsRecord
     public string? MarkerOriginalValue { get; set; }
 }
 
+internal sealed class OneDriveScanBreakdown
+{
+    public bool VersionDirExists { get; init; }
+    public int VersionEligibleFileCount { get; init; }
+    public long VersionEligibleBytes { get; init; }
+    public string? VersionError { get; init; }
+    public string SetupLogsDirPath { get; init; } = "";
+    public bool SetupLogsDirExists { get; init; }
+    public int SetupLogsEligibleFileCount { get; init; }
+    public long SetupLogsEligibleBytes { get; init; }
+    public string? SetupLogsError { get; init; }
+}
+
 public sealed class OneDriveState
 {
     public bool UninstallKeyPresent { get; set; }
@@ -310,6 +323,9 @@ public sealed class OneDriveState
     public string? ResidueBlockedReason { get; set; }
     public string? ResidueError { get; set; }
     public bool Compliant { get; set; }
+
+    [JsonIgnore]
+    internal OneDriveScanBreakdown? ScanBreakdown { get; set; }
 }
 
 public sealed class AppliedOneDriveRecord
@@ -362,6 +378,55 @@ public sealed class AppliedSystemFolderRecord
     public long? CreationTimeUtcTicks { get; set; }
 }
 
+public sealed class AccessibilityShortcutScanEntry
+{
+    public string FileName { get; set; } = "";
+    public bool Exists { get; set; }
+    public string Status { get; set; } = "";
+    public uint? Attributes { get; set; }
+    public long? SizeBytes { get; set; }
+    public string? Sha256 { get; set; }
+    public string? Note { get; set; }
+}
+
+public sealed class AccessibilityShortcutsState
+{
+    public string Status { get; set; } = "";
+    public bool DirectoryExists { get; set; }
+    public bool HasReparsePoint { get; set; }
+    public int ReadyToHideCount { get; set; }
+    public int AlreadyHiddenCount { get; set; }
+    public int MissingCount { get; set; }
+    public int SkippedCustomCount { get; set; }
+    public List<AccessibilityShortcutScanEntry> Files { get; set; } = [];
+    public string? Note { get; set; }
+    public bool Compliant { get; set; }
+}
+
+public sealed class AppliedAccessibilityShortcutEntry
+{
+    public string FileName { get; set; } = "";
+    public bool ExistedBefore { get; set; }
+    public bool Modified { get; set; }
+    public string Status { get; set; } = "";
+    public long? SizeBytes { get; set; }
+    public string? Sha256 { get; set; }
+    public uint? BeforeAttributes { get; set; }
+    public uint? AfterAttributes { get; set; }
+}
+
+public sealed class AppliedAccessibilityShortcutsRecord
+{
+    public bool Changed { get; set; }
+    public string Status { get; set; } = "";
+    public string? Reason { get; set; }
+    public int HiddenCount { get; set; }
+    public int AlreadyHiddenCount { get; set; }
+    public int MissingCount { get; set; }
+    public int SkippedCustomCount { get; set; }
+    public List<AppliedAccessibilityShortcutEntry> Files { get; set; } = [];
+}
+
 public sealed class ItemScanResult
 {
     public string Id { get; set; } = "";
@@ -385,6 +450,7 @@ public sealed class ItemScanResult
     public StartPinsState? StartPinsState { get; set; }
     public OneDriveState? OneDriveState { get; set; }
     public SystemFolderState? SystemFolderState { get; set; }
+    public AccessibilityShortcutsState? AccessibilityShortcutsState { get; set; }
     public AppxItemState? AppxState { get; set; }
 }
 
@@ -479,6 +545,7 @@ public sealed class AppliedItemRecord
     public AppliedStartPinsRecord? StartPinsRecord { get; set; }
     public AppliedOneDriveRecord? OneDriveRecord { get; set; }
     public AppliedSystemFolderRecord? SystemFolderRecord { get; set; }
+    public AppliedAccessibilityShortcutsRecord? AccessibilityShortcutsRecord { get; set; }
 
     // Appx-specific
     public string? PackageName { get; set; }

@@ -31,7 +31,8 @@ public partial class PlanDialog : Window
         int taskChanges = plan.Items.Count(i => i.WillChange && (i.RollbackMethod == "RestoreTaskState" || i.RollbackMethod == "RestoreScheduledTaskSnapshot"));
         int featChanges = plan.Items.Count(i => i.WillChange && i.RollbackMethod == "RestoreOptionalFeature");
         int folderChanges = plan.Items.Count(i => i.WillChange && i.Kind == "system-folder");
-        int regChanges = willChange - appChanges - capChanges - taskChanges - featChanges - folderChanges;
+        int shortcutChanges = plan.Items.Count(i => i.WillChange && i.Kind == AccessibilityShortcutsEngine.ItemKind);
+        int regChanges = willChange - appChanges - capChanges - taskChanges - featChanges - folderChanges - shortcutChanges;
 
         var loc = AppStrings.Current;
         SummaryText.Text = loc.IsRussian
@@ -46,6 +47,10 @@ public partial class PlanDialog : Window
             SummaryText.Text += loc.IsRussian
                 ? $"\nСкрытых папок добавится {folderChanges}. Они останутся видны, если включён показ скрытых файлов."
                 : $"\nFolders marked Hidden: {folderChanges}. Explorer still displays them when Show hidden items is on.";
+        if (shortcutChanges > 0)
+            SummaryText.Text += loc.IsRussian
+                ? "\nАтрибут «Скрытый» будет установлен только для 5 встроенных ярлыков специальных возможностей в меню «Пуск» текущего пользователя (отсутствующие и пользовательские ярлыки пропускаются). Системные средства, горячие клавиши и экран входа не изменяются."
+                : "\nOnly the five built-in current-user Start menu Accessibility .lnk shortcuts targeting System32 tools will be marked Hidden (absent, already-hidden, and custom shortcuts are skipped). OS tools, hotkeys, and sign-in accessibility remain untouched.";
         if (plan.Items.Any(p => p.WillChange && p.Id == "capabilities.remove-legacy-player"))
             SummaryText.Text += loc.IsRussian
                 ? "\nДля возврата старого проигрывателя потребуется переустановка через Центр обновления Windows или с установочного носителя."

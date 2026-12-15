@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
 
 namespace Jettison.Core;
@@ -29,6 +30,28 @@ public sealed class OneDriveResidueCleanResult
     public int RemovedFileCount { get; set; }
     public long RemovedBytes { get; set; }
     public int PreservedMismatchCount { get; set; }
+    public int FailedCount { get; set; }
+    public List<string> Errors { get; set; } = [];
+}
+
+public sealed class OneDriveSetupLogsScanResult
+{
+    public string LogsDirPath { get; set; } = "";
+    public bool LogsDirExists { get; set; }
+    public int EligibleFileCount { get; set; }
+    public long EligibleBytes { get; set; }
+    public int PreservedCount { get; set; }
+    public int RejectedReparsePointCount { get; set; }
+    public List<string> Errors { get; set; } = [];
+}
+
+public sealed class OneDriveSetupLogsCleanResult
+{
+    public string LogsDirPath { get; set; } = "";
+    public bool LogsDirExistsBefore { get; set; }
+    public int RemovedFileCount { get; set; }
+    public long RemovedBytes { get; set; }
+    public int PreservedCount { get; set; }
     public int FailedCount { get; set; }
     public List<string> Errors { get; set; } = [];
 }
@@ -85,6 +108,26 @@ public static class OneDriveResidueEngine
         "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
     };
 
+    private static readonly string[] VersionTrailingSegments = [ResidueVersion];
+    private static readonly string[] SetupLogsTrailingSegments = ["Microsoft", "OneDrive", "setup", "logs"];
+
+    // Windows OneDriveSetup.exe Install/Uninstall/Update log naming forms directly under LocalAppData\Microsoft\OneDrive\setup\logs.
+    private static readonly Regex SetupOdlLogNameRegex = new(
+        @"\A(?:Install(?:-PerUser)?|Uninstall(?:-PerUser|-PerMachine)?)-([0-9]{4}-[0-9]{2}-[0-9]{2})\.([0-9]{2})([0-9]{2})\.[0-9]{1,10}\.[0-9]{1,6}\.(?:odl|aodl)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex SetupTextLogNameRegex = new(
+        @"\A(?:Install(?:-PerUser)?|Uninstall(?:-PerUser|-PerMachine)?|Update)_([0-9]{4}-[0-9]{2}-[0-9]{2})_([0-9]{2})([0-9]{2})([0-9]{2})_[0-9]{1,10}-[0-9]{1,10}\.log\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly EnumerationOptions TopLevelAllEntriesOptions = new()
+    {
+        RecurseSubdirectories = false,
+        AttributesToSkip = 0,
+        IgnoreInaccessible = false,
+        ReturnSpecialDirectories = false
+    };
+
     private static readonly Lazy<IReadOnlyList<OneDriveResidueManifestEntry>> EmbeddedManifest = new(ParseEmbeddedManifest);
 
     public static IReadOnlyList<OneDriveResidueManifestEntry> LoadEmbeddedManifest()
@@ -105,6 +148,48 @@ public static class OneDriveResidueEngine
 
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         return Path.Combine(localAppData, "Microsoft", "OneDrive", ResidueVersion);
+    }
+
+    public static string GetSetupLogsDirPath(string? localAppDataOverride = null, string? oneDriveExePathOverride = null)
+    {
+        if (!string.IsNullOrWhiteSpace(localAppDataOverride))
+            return Path.Combine(Path.GetFullPath(localAppDataOverride), "Microsoft", "OneDrive", "setup", "logs");
+
+        if (!string.IsNullOrWhiteSpace(oneDriveExePathOverride))
+        {
+            var fullExe = Path.GetFullPath(oneDriveExePathOverride);
+            var oneDriveDir = Path.GetDirectoryName(fullExe)
+                ?? throw new InvalidOperationException($"Cannot determine OneDrive directory from '{oneDriveExePathOverride}'.");
+            return Path.Combine(oneDriveDir, "setup", "logs");
+        }
+
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        return Path.Combine(localAppData, "Microsoft", "OneDrive", "setup", "logs");
+    }
+
+    public static bool IsAllowedSetupLogFileName(string? fileName)
+    {
+        if (string.IsNullOrEmpty(fileName) || fileName.Length > 128)
+            return false;
+
+        var odlMatch = SetupOdlLogNameRegex.Match(fileName);
+        if (odlMatch.Success)
+        {
+            return DateOnly.TryParseExact(odlMatch.Groups[1].ValueSpan, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
+                && int.TryParse(odlMatch.Groups[2].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out int hour) && hour <= 23
+                && int.TryParse(odlMatch.Groups[3].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out int minute) && minute <= 59;
+        }
+
+        var logMatch = SetupTextLogNameRegex.Match(fileName);
+        if (logMatch.Success)
+        {
+            return DateOnly.TryParseExact(logMatch.Groups[1].ValueSpan, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
+                && int.TryParse(logMatch.Groups[2].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out int hour) && hour <= 23
+                && int.TryParse(logMatch.Groups[3].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out int minute) && minute <= 59
+                && int.TryParse(logMatch.Groups[4].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out int second) && second <= 59;
+        }
+
+        return false;
     }
 
     public static bool PathExistsFailClosed(string? path, bool returnFalseOnAncestorReparsePoint = false)
@@ -185,6 +270,274 @@ public static class OneDriveResidueEngine
         {
             return (open.Exists, open.Error);
         }
+    }
+
+    public static (bool Exists, string? UnsafeError) ProbeSetupLogsDirectoryNoFollow(string setupLogsDirPath)
+    {
+        var open = TryOpenVerifiedSetupLogsDirectory(setupLogsDirPath);
+        using (open.Handle)
+        {
+            return (open.Exists, open.Error);
+        }
+    }
+
+    public static OneDriveSetupLogsScanResult ScanSetupLogs(string setupLogsDirPath)
+    {
+        var result = new OneDriveSetupLogsScanResult { LogsDirPath = setupLogsDirPath };
+
+        var open = TryOpenVerifiedSetupLogsDirectory(setupLogsDirPath);
+        using var logsDirHandle = open.Handle;
+        result.LogsDirExists = open.Exists;
+
+        if (open.Error is not null)
+        {
+            result.Errors.Add(open.Error);
+            if (open.Error.Contains("reparse point", StringComparison.OrdinalIgnoreCase))
+                result.RejectedReparsePointCount++;
+            return result;
+        }
+
+        if (!open.Exists || logsDirHandle is null || open.CanonicalPath is null)
+            return result;
+
+        var canonicalLogsDir = open.CanonicalPath;
+        IEnumerable<string> entries;
+        try
+        {
+            entries = Directory.EnumerateFileSystemEntries(canonicalLogsDir, "*", TopLevelAllEntriesOptions).ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            result.Errors.Add($"Cannot enumerate OneDrive setup logs directory '{setupLogsDirPath}': {ex.Message}");
+            return result;
+        }
+
+        foreach (var entryPath in entries)
+        {
+            var fileName = Path.GetFileName(entryPath);
+            if (!IsAllowedSetupLogFileName(fileName))
+                continue;
+
+            var expectedFilePath = canonicalLogsDir + "\\" + fileName;
+            using var fileHandle = CreateFileW(
+                expectedFilePath,
+                FILE_READ_ATTRIBUTES,
+                FILE_SHARE_ALL,
+                IntPtr.Zero,
+                OPEN_EXISTING,
+                FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+                IntPtr.Zero);
+
+            if (fileHandle.IsInvalid)
+            {
+                int err = Marshal.GetLastWin32Error();
+                if (err is ERROR_FILE_NOT_FOUND or ERROR_PATH_NOT_FOUND)
+                    continue;
+                result.Errors.Add($"Cannot inspect OneDrive setup log '{fileName}' (Win32 error {err}).");
+                continue;
+            }
+
+            if (!TryGetBasicInfo(fileHandle, out var basicInfo, out int basicErr))
+            {
+                result.Errors.Add($"Cannot query attributes for OneDrive setup log '{fileName}' (Win32 error {basicErr}).");
+                continue;
+            }
+
+            if ((basicInfo.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+            {
+                result.RejectedReparsePointCount++;
+                result.Errors.Add($"Refusing OneDrive setup log '{fileName}': entry is a reparse point.");
+                continue;
+            }
+
+            if ((basicInfo.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+            {
+                result.PreservedCount++;
+                continue;
+            }
+
+            if (!TryGetFinalPathName(fileHandle, out var actualFinalPath, out int finalErr))
+            {
+                result.Errors.Add($"Cannot verify final path for OneDrive setup log '{fileName}' (Win32 error {finalErr}).");
+                continue;
+            }
+
+            if (!string.Equals(actualFinalPath, expectedFilePath, StringComparison.OrdinalIgnoreCase))
+            {
+                result.RejectedReparsePointCount++;
+                result.Errors.Add($"Refusing OneDrive setup log '{fileName}': resolved path mismatch (possible link or path race).");
+                continue;
+            }
+
+            if (!TryGetStandardInfo(fileHandle, out var stdInfo, out int stdErr))
+            {
+                result.Errors.Add($"Cannot query metadata for OneDrive setup log '{fileName}' (Win32 error {stdErr}).");
+                continue;
+            }
+
+            if (stdInfo.Directory != 0 || stdInfo.NumberOfLinks != 1)
+            {
+                result.PreservedCount++;
+                continue;
+            }
+
+            if (!TryCheckOnlyDefaultDataStream(fileHandle, out bool hasExtraStreams, out int streamErr))
+            {
+                result.Errors.Add($"Cannot query NTFS streams for OneDrive setup log '{fileName}' (Win32 error {streamErr}).");
+                continue;
+            }
+
+            if (hasExtraStreams)
+            {
+                result.PreservedCount++;
+                continue;
+            }
+
+            result.EligibleFileCount++;
+            result.EligibleBytes += stdInfo.EndOfFile;
+        }
+
+        return result;
+    }
+
+    public static OneDriveSetupLogsCleanResult CleanSetupLogs(string setupLogsDirPath)
+    {
+        var result = new OneDriveSetupLogsCleanResult { LogsDirPath = setupLogsDirPath };
+
+        var open = TryOpenVerifiedSetupLogsDirectory(setupLogsDirPath);
+        using var logsDirHandle = open.Handle;
+        result.LogsDirExistsBefore = open.Exists;
+
+        if (open.Error is not null)
+        {
+            result.FailedCount++;
+            result.Errors.Add(open.Error);
+            return result;
+        }
+
+        if (!open.Exists || logsDirHandle is null || open.CanonicalPath is null)
+            return result;
+
+        var canonicalLogsDir = open.CanonicalPath;
+        List<string> entries;
+        try
+        {
+            entries = Directory.EnumerateFileSystemEntries(canonicalLogsDir, "*", TopLevelAllEntriesOptions).ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            result.FailedCount++;
+            result.Errors.Add($"Cannot enumerate OneDrive setup logs directory '{setupLogsDirPath}': {ex.Message}");
+            return result;
+        }
+
+        // Never recurse and never delete the setup\logs directory itself.
+        foreach (var entryPath in entries)
+        {
+            var fileName = Path.GetFileName(entryPath);
+            if (!IsAllowedSetupLogFileName(fileName))
+                continue;
+
+            var expectedFilePath = canonicalLogsDir + "\\" + fileName;
+            using var fileHandle = CreateFileW(
+                expectedFilePath,
+                FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | DELETE,
+                0,
+                IntPtr.Zero,
+                OPEN_EXISTING,
+                FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+                IntPtr.Zero);
+
+            if (fileHandle.IsInvalid)
+            {
+                int err = Marshal.GetLastWin32Error();
+                if (err is ERROR_FILE_NOT_FOUND or ERROR_PATH_NOT_FOUND)
+                    continue;
+                result.FailedCount++;
+                result.Errors.Add($"Cannot open OneDrive setup log '{fileName}' exclusively for deletion (Win32 error {err}).");
+                continue;
+            }
+
+            if (!TryGetBasicInfo(fileHandle, out var basicInfo, out int basicErr))
+            {
+                result.FailedCount++;
+                result.Errors.Add($"Cannot query attributes for OneDrive setup log '{fileName}' (Win32 error {basicErr}).");
+                continue;
+            }
+
+            if ((basicInfo.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+            {
+                result.FailedCount++;
+                result.Errors.Add($"Refusing OneDrive setup log '{fileName}': entry is a reparse point.");
+                continue;
+            }
+
+            if ((basicInfo.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+            {
+                result.PreservedCount++;
+                continue;
+            }
+
+            if (!TryGetFinalPathName(fileHandle, out var actualFinalPath, out int finalErr))
+            {
+                result.FailedCount++;
+                result.Errors.Add($"Cannot verify final path for OneDrive setup log '{fileName}' (Win32 error {finalErr}).");
+                continue;
+            }
+
+            if (!string.Equals(actualFinalPath, expectedFilePath, StringComparison.OrdinalIgnoreCase))
+            {
+                result.FailedCount++;
+                result.Errors.Add($"Refusing OneDrive setup log '{fileName}': resolved path mismatch (possible link or path race).");
+                continue;
+            }
+
+            if (!TryGetStandardInfo(fileHandle, out var stdInfo, out int stdErr))
+            {
+                result.FailedCount++;
+                result.Errors.Add($"Cannot query metadata for OneDrive setup log '{fileName}' (Win32 error {stdErr}).");
+                continue;
+            }
+
+            if (stdInfo.Directory != 0 || stdInfo.NumberOfLinks != 1)
+            {
+                result.PreservedCount++;
+                continue;
+            }
+
+            if (!TryCheckOnlyDefaultDataStream(fileHandle, out bool hasExtraStreams, out int streamErr))
+            {
+                result.FailedCount++;
+                result.Errors.Add($"Cannot query NTFS streams for OneDrive setup log '{fileName}' (Win32 error {streamErr}).");
+                continue;
+            }
+
+            if (hasExtraStreams)
+            {
+                result.PreservedCount++;
+                continue;
+            }
+
+            if ((basicInfo.FileAttributes & FILE_ATTRIBUTE_READONLY) != 0
+                && !TryClearReadOnlyAttribute(fileHandle, basicInfo.FileAttributes, out int roErr))
+            {
+                result.FailedCount++;
+                result.Errors.Add($"Cannot clear read-only attribute on OneDrive setup log '{fileName}' (Win32 error {roErr}).");
+                continue;
+            }
+
+            if (!TryDeleteOpenHandle(fileHandle, out int delErr))
+            {
+                result.FailedCount++;
+                result.Errors.Add($"Failed to delete OneDrive setup log '{fileName}' (Win32 error {delErr}).");
+                continue;
+            }
+
+            result.RemovedFileCount++;
+            result.RemovedBytes += stdInfo.EndOfFile;
+        }
+
+        return result;
     }
 
     public static OneDriveResidueScanResult Scan(
@@ -660,29 +1013,55 @@ public static class OneDriveResidueEngine
     private readonly record struct OpenVersionDirResult(bool Exists, SafeFileHandle? Handle, string? CanonicalPath, string? Error);
 
     private static OpenVersionDirResult TryOpenVerifiedVersionDirectory(string versionDirPath)
-    {
-        if (string.IsNullOrWhiteSpace(versionDirPath))
-            return new OpenVersionDirResult(false, null, null, "Residual OneDrive directory path is empty.");
+        => TryOpenVerifiedDirectory(versionDirPath, VersionTrailingSegments, minSegmentCount: 1, "residual OneDrive cleanup", rejectTraversalSegments: false);
 
-        if (versionDirPath.StartsWith(@"\\", StringComparison.Ordinal))
-            return new OpenVersionDirResult(true, null, null, $"Refusing residual OneDrive cleanup on UNC/device path '{versionDirPath}'.");
+    private static OpenVersionDirResult TryOpenVerifiedSetupLogsDirectory(string setupLogsDirPath)
+        => TryOpenVerifiedDirectory(setupLogsDirPath, SetupLogsTrailingSegments, minSegmentCount: 5, "OneDrive setup log cleanup", rejectTraversalSegments: true);
+
+    private static OpenVersionDirResult TryOpenVerifiedDirectory(
+        string dirPath,
+        string[] requiredTrailingSegments,
+        int minSegmentCount,
+        string operationLabel,
+        bool rejectTraversalSegments)
+    {
+        if (string.IsNullOrWhiteSpace(dirPath))
+            return new OpenVersionDirResult(false, null, null, $"Target directory path for {operationLabel} is empty.");
+
+        if (dirPath.StartsWith(@"\\", StringComparison.Ordinal))
+            return new OpenVersionDirResult(true, null, null, $"Refusing {operationLabel} on UNC/device path '{dirPath}'.");
+
+        if (rejectTraversalSegments)
+        {
+            if (dirPath.Length < 4 || !char.IsAsciiLetter(dirPath[0]) || dirPath[1] != ':' || dirPath[2] != '\\' || dirPath.Contains('/'))
+                return new OpenVersionDirResult(true, null, null, $"Refusing {operationLabel} on unsafe or relative path '{dirPath}'.");
+
+            foreach (var rawSeg in dirPath[3..].TrimEnd('\\').Split('\\'))
+            {
+                if (string.IsNullOrEmpty(rawSeg) || rawSeg == "." || rawSeg == "..")
+                    return new OpenVersionDirResult(true, null, null, $"Refusing {operationLabel} on unsafe path '{dirPath}'.");
+            }
+        }
 
         string fullPath;
         try
         {
-            fullPath = Path.GetFullPath(versionDirPath).TrimEnd('\\');
+            fullPath = Path.GetFullPath(dirPath).TrimEnd('\\');
         }
         catch (Exception ex)
         {
-            return new OpenVersionDirResult(true, null, null, $"Invalid residual OneDrive directory path '{versionDirPath}': {ex.Message}");
+            return new OpenVersionDirResult(true, null, null, $"Invalid directory path for {operationLabel} '{dirPath}': {ex.Message}");
         }
 
         if (fullPath.Length < 4 || !char.IsAsciiLetter(fullPath[0]) || fullPath[1] != ':' || fullPath[2] != '\\')
-            return new OpenVersionDirResult(true, null, null, $"Refusing residual OneDrive cleanup on non-drive path '{fullPath}'.");
+            return new OpenVersionDirResult(true, null, null, $"Refusing {operationLabel} on non-drive path '{fullPath}'.");
 
         var segments = fullPath[3..].Split('\\', StringSplitOptions.RemoveEmptyEntries);
-        if (segments.Length == 0 || !string.Equals(segments[^1], ResidueVersion, StringComparison.OrdinalIgnoreCase))
-            return new OpenVersionDirResult(true, null, null, $"Refusing residual OneDrive cleanup: target folder must be '{ResidueVersion}', got '{fullPath}'.");
+        if (!HasRequiredTrailingSegments(segments, requiredTrailingSegments, minSegmentCount))
+        {
+            var expectedSuffix = string.Join('\\', requiredTrailingSegments);
+            return new OpenVersionDirResult(true, null, null, $"Refusing {operationLabel}: target folder must be '{expectedSuffix}', got '{fullPath}'.");
+        }
 
         // Verify drive root first.
         var driveRoot = fullPath[..3];
@@ -708,10 +1087,10 @@ public static class OneDriveResidueEngine
                 return new OpenVersionDirResult(true, null, null, $"Cannot query drive root '{driveRoot}' attributes (Win32 error {rootInfoErr}).");
 
             if ((rootInfo.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
-                return new OpenVersionDirResult(true, null, null, $"Refusing residual OneDrive cleanup: reparse point detected at '{driveRoot}'.");
+                return new OpenVersionDirResult(true, null, null, $"Refusing {operationLabel}: reparse point detected at '{driveRoot}'.");
 
             if ((rootInfo.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
-                return new OpenVersionDirResult(true, null, null, $"Refusing residual OneDrive cleanup: expected directory at '{driveRoot}'.");
+                return new OpenVersionDirResult(true, null, null, $"Refusing {operationLabel}: expected directory at '{driveRoot}'.");
 
             if (!TryGetFinalPathName(rootHandle, out var rootCanonical, out int rootFpErr))
                 return new OpenVersionDirResult(true, null, null, $"Cannot verify canonical path of '{driveRoot}' (Win32 error {rootFpErr}).");
@@ -719,7 +1098,7 @@ public static class OneDriveResidueEngine
             prevCanonical = rootCanonical.TrimEnd('\\');
         }
 
-        // Walk every ancestor component down to 25.087.0506.0001 without ever following a reparse point.
+        // Walk every ancestor component down to the target directory without ever following a reparse point.
         var displayPath = fullPath[..2];
         for (int i = 0; i < segments.Length; i++)
         {
@@ -754,13 +1133,13 @@ public static class OneDriveResidueEngine
             if ((basicInfo.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
             {
                 handle.Dispose();
-                return new OpenVersionDirResult(true, null, null, $"Refusing residual OneDrive cleanup: reparse point detected at '{displayPath}'.");
+                return new OpenVersionDirResult(true, null, null, $"Refusing {operationLabel}: reparse point detected at '{displayPath}'.");
             }
 
             if ((basicInfo.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
             {
                 handle.Dispose();
-                return new OpenVersionDirResult(true, null, null, $"Refusing residual OneDrive cleanup: expected directory at '{displayPath}'.");
+                return new OpenVersionDirResult(true, null, null, $"Refusing {operationLabel}: expected directory at '{displayPath}'.");
             }
 
             if (!TryGetFinalPathName(handle, out var curCanonicalRaw, out int fpErr))
@@ -774,16 +1153,20 @@ public static class OneDriveResidueEngine
             if (lastSlash <= 0 || !string.Equals(curCanonical[..lastSlash], prevCanonical, StringComparison.OrdinalIgnoreCase))
             {
                 handle.Dispose();
-                return new OpenVersionDirResult(true, null, null, $"Refusing residual OneDrive cleanup: resolved path mismatch at '{displayPath}' (possible link or path race).");
+                return new OpenVersionDirResult(true, null, null, $"Refusing {operationLabel}: resolved path mismatch at '{displayPath}' (possible link or path race).");
             }
 
             if (i == segments.Length - 1)
             {
-                var leafName = curCanonical[(lastSlash + 1)..];
-                if (!string.Equals(leafName, ResidueVersion, StringComparison.OrdinalIgnoreCase))
+                var canonicalWithoutPrefix = curCanonical.StartsWith(@"\\?\", StringComparison.Ordinal) ? curCanonical[4..] : curCanonical;
+                var canonicalSegments = canonicalWithoutPrefix.Length > 3
+                    ? canonicalWithoutPrefix[3..].Split('\\', StringSplitOptions.RemoveEmptyEntries)
+                    : [];
+                if (!HasRequiredTrailingSegments(canonicalSegments, requiredTrailingSegments, minSegmentCount))
                 {
                     handle.Dispose();
-                    return new OpenVersionDirResult(true, null, null, $"Refusing residual OneDrive cleanup: canonical target folder '{leafName}' does not match '{ResidueVersion}'.");
+                    var expectedSuffix = string.Join('\\', requiredTrailingSegments);
+                    return new OpenVersionDirResult(true, null, null, $"Refusing {operationLabel}: canonical target folder '{curCanonical}' does not match '{expectedSuffix}'.");
                 }
 
                 return new OpenVersionDirResult(true, handle, curCanonical, null);
@@ -794,6 +1177,20 @@ public static class OneDriveResidueEngine
         }
 
         return new OpenVersionDirResult(false, null, null, null);
+    }
+
+    private static bool HasRequiredTrailingSegments(string[] segments, string[] requiredTrailingSegments, int minSegmentCount)
+    {
+        if (segments.Length < minSegmentCount || segments.Length < requiredTrailingSegments.Length)
+            return false;
+
+        int offset = segments.Length - requiredTrailingSegments.Length;
+        for (int i = 0; i < requiredTrailingSegments.Length; i++)
+        {
+            if (!string.Equals(segments[offset + i], requiredTrailingSegments[i], StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+        return true;
     }
 
     private readonly record struct SubdirCheckResult(bool NotFound, bool NonDirectoryEncountered, bool IsReparsePoint, string? CanonicalParentPath, string? Error);

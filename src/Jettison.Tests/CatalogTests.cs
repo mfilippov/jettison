@@ -13,7 +13,7 @@ public sealed class CatalogTests
         var notices = CatalogLoader.LoadThirdPartyNotices();
 
         Assert.Equal(1, cat.SchemaVersion);
-        Assert.Equal(144, cat.Items.Count);
+        Assert.Equal(150, cat.Items.Count);
         Assert.Equal(17, profs.Profiles.Count);
         Assert.Contains("Win11Debloat", notices);
         Assert.Contains("Sophia Script", notices);
@@ -31,7 +31,7 @@ public sealed class CatalogTests
             Assert.True(seenIds.Add(item.Id), $"Duplicate item id: {item.Id}");
             Assert.False(string.IsNullOrWhiteSpace(item.Title));
             Assert.Contains(item.Category, new[] { "ui", "privacy", "edge", "tasks", "features", "capabilities", "hardening", "dev", "system", "appx", "appx-optional", "appx-xbox", "appx-media", "onedrive", "local-only" });
-            Assert.Contains(item.Kind, new[] { "registry", "scheduled-task", "optional-feature", "windows-capability", "start-pins", "onedrive-uninstall", "system-folder", "appx" });
+            Assert.Contains(item.Kind, new[] { "registry", "scheduled-task", "optional-feature", "windows-capability", "start-pins", "onedrive-uninstall", "system-folder", "accessibility-shortcuts", "appx" });
             Assert.False(string.IsNullOrWhiteSpace(item.Scope));
             Assert.False(string.IsNullOrWhiteSpace(item.RollbackMethod));
             if (item.Source is not null)
@@ -45,7 +45,9 @@ public sealed class CatalogTests
             if (item.Category == "ui")
             {
                 Assert.False(item.RequiresElevation, $"UI item {item.Id} must not require elevation");
-                Assert.All(item.Operations!, op => Assert.Equal("HKCU", op.Hive));
+                Assert.Equal("CurrentUser", item.Scope);
+                if (item.Kind == "registry")
+                    Assert.All(item.Operations!, op => Assert.Equal("HKCU", op.Hive));
             }
 
             if (item.Kind == "registry")
@@ -124,6 +126,18 @@ public sealed class CatalogTests
                 Assert.Null(item.CapabilityOperations);
                 Assert.Null(item.PackageName);
             }
+            else if (item.Kind == "accessibility-shortcuts")
+            {
+                Assert.Equal("RestoreAccessibilityShortcuts", item.RollbackMethod);
+                Assert.Equal("ui", item.Category);
+                Assert.Equal("CurrentUser", item.Scope);
+                Assert.False(item.RequiresElevation, $"Accessibility shortcuts item {item.Id} must not require elevation");
+                Assert.Null(item.Operations);
+                Assert.Null(item.TaskOperations);
+                Assert.Null(item.FeatureOperations);
+                Assert.Null(item.CapabilityOperations);
+                Assert.Null(item.PackageName);
+            }
             else
             {
                 Assert.Equal("ReinstallRequired", item.RollbackMethod);
@@ -148,10 +162,10 @@ public sealed class CatalogTests
     [InlineData("apps-optional", 11)]
     [InlineData("no-xbox", 6)]
     [InlineData("no-media-apps", 5)]
-    [InlineData("local-only", 9)]
+    [InlineData("local-only", 14)]
     [InlineData("recommended", 48)]
     [InlineData("lean", 75)]
-    [InlineData("all", 144)]
+    [InlineData("all", 150)]
     public void Profiles_ResolveToExpectedItemCounts(string profileId, int expectedCount)
     {
         var engine = new DebloatEngine();
@@ -493,6 +507,8 @@ public sealed class CatalogTests
         Assert.Equal("onedrive", oneDrive.Category);
         Assert.Equal("ReinstallRequired", oneDrive.RollbackMethod);
         Assert.Equal("Microsoft.OneDrive", oneDrive.WinGetId);
+        Assert.Contains("setup logs", oneDrive.RollbackNotes, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("irreversible", oneDrive.RollbackNotes, StringComparison.OrdinalIgnoreCase);
         Assert.NotNull(oneDrive.Source);
         Assert.Equal("ChrisTitusTech/winutil", oneDrive.Source!.Repo);
         Assert.Equal("70c23c80641d7370532af2f619b2842658600842", oneDrive.Source.Commit);
@@ -1350,7 +1366,12 @@ public sealed class CatalogTests
             "local.remove-vp9-video-extensions",
             "local.remove-mpeg2-video-extension",
             "local.remove-avc-encoder-video-extension",
-            "local.remove-web-media-extensions"
+            "local.remove-web-media-extensions",
+            "local.remove-heif-image-extension",
+            "local.remove-raw-image-extension",
+            "local.remove-webp-image-extension",
+            "local.remove-compatibility-enhancements",
+            "local.disable-remote-desktop-connection"
         };
 
         var categoryItems = engine.Catalog.Items
@@ -1366,14 +1387,15 @@ public sealed class CatalogTests
             Assert.Equal("local-only", item.Category);
             Assert.Null(item.Source);
             Assert.Null(item.Operations);
-            Assert.Null(item.FeatureOperations);
+            if (item.Kind != "optional-feature")
+                Assert.Null(item.FeatureOperations);
             Assert.True(item.RequiresElevation);
             Assert.Equal(new[] { "All" }, item.SupportedEditions.ToArray());
             Assert.Equal(new[] { "Arm64", "X64" }, item.Architectures.ToArray());
             Assert.Equal(22000, item.MinBuild);
         }
 
-        // Profile isolation: only 'local-only' and 'all' include these 9 items; all legacy profiles remain isolated.
+        // Profile isolation: only 'local-only' and 'all' include these 14 items; all legacy profiles remain isolated.
         foreach (var profile in engine.Profiles.Profiles)
         {
             var resolvedIds = engine.ResolveItems(profile.Id)
@@ -1473,7 +1495,7 @@ public sealed class CatalogTests
         Assert.Equal("OpenSSH.Client~~~~0.0.1.0", matchedCap.FullName);
         Assert.False(matchedCap.Compliant);
 
-        // Six individual Appx media/codec extensions (current user + provisioned, high risk, honest rollback notes).
+        // Ten individual Appx media/image/compatibility packages (current user + provisioned, high risk, honest rollback notes).
         var expectedAppx = new (string Id, string PackageName, string Store)[]
         {
             ("local.remove-av1-video-extension", "Microsoft.AV1VideoExtension", "9MVZQVXJBQ9V"),
@@ -1481,7 +1503,11 @@ public sealed class CatalogTests
             ("local.remove-vp9-video-extensions", "Microsoft.VP9VideoExtensions", "9N4D0MSMP0PT"),
             ("local.remove-mpeg2-video-extension", "Microsoft.MPEG2VideoExtension", "9N95Q1ZZPMH4"),
             ("local.remove-avc-encoder-video-extension", "Microsoft.AVCEncoderVideoExtension", "9PB0TRCNRHFX"),
-            ("local.remove-web-media-extensions", "Microsoft.WebMediaExtensions", "9N5TDP8VCMHS")
+            ("local.remove-web-media-extensions", "Microsoft.WebMediaExtensions", "9N5TDP8VCMHS"),
+            ("local.remove-heif-image-extension", "Microsoft.HEIFImageExtension", "9PMMSR1CGPWG"),
+            ("local.remove-raw-image-extension", "Microsoft.RawImageExtension", "9NCTDW2W1BH8"),
+            ("local.remove-webp-image-extension", "Microsoft.WebpImageExtension", "9PG2DK419DRG"),
+            ("local.remove-compatibility-enhancements", "Microsoft.ApplicationCompatibilityEnhancements", "9PCSD6N03BKV")
         };
 
         foreach (var (id, packageName, store) in expectedAppx)
@@ -1496,7 +1522,57 @@ public sealed class CatalogTests
             Assert.True(appx.RemoveProvisioned);
             Assert.Equal(store, appx.StoreId);
             Assert.Equal(store, appx.WinGetId);
+            Assert.Contains("Microsoft Store", appx.RollbackNotes, StringComparison.OrdinalIgnoreCase);
         }
+
+        Assert.Contains("WebP", byId["local.remove-webp-image-extension"].Title, StringComparison.Ordinal);
+        Assert.DoesNotContain("Webp", byId["local.remove-webp-image-extension"].Title, StringComparison.Ordinal);
+
+        var compatNotes = byId["local.remove-compatibility-enhancements"].RollbackNotes;
+        Assert.Contains("older apps", compatNotes, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("compatibility fixes", compatNotes, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("reinstall", compatNotes, StringComparison.OrdinalIgnoreCase);
+
+        foreach (var imageId in new[]
+        {
+            "local.remove-heif-image-extension",
+            "local.remove-raw-image-extension",
+            "local.remove-webp-image-extension"
+        })
+        {
+            var notes = byId[imageId].RollbackNotes;
+            Assert.Contains("image", notes, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("thumbnail", notes, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Optional feature: exact Microsoft-RemoteDesktopConnection (mstsc client only, DISM disable without payload removal).
+        var rdpClient = byId["local.disable-remote-desktop-connection"];
+        Assert.Equal("optional-feature", rdpClient.Kind);
+        Assert.Equal("medium", rdpClient.Risk);
+        Assert.Equal("Machine", rdpClient.Scope);
+        Assert.Equal("RebootRecommended", rdpClient.RebootRequirement);
+        Assert.Equal("RestoreOptionalFeature", rdpClient.RollbackMethod);
+        Assert.Null(rdpClient.TaskOperations);
+        Assert.Null(rdpClient.CapabilityOperations);
+        Assert.Null(rdpClient.PackageName);
+        Assert.Contains("mstsc", rdpClient.Title, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("mstsc", rdpClient.RollbackNotes, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("client", rdpClient.RollbackNotes, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("without removing its payload", rdpClient.RollbackNotes, StringComparison.OrdinalIgnoreCase);
+        Assert.NotNull(rdpClient.FeatureOperations);
+        var rdpOp = Assert.Single(rdpClient.FeatureOperations!);
+        Assert.Equal("Microsoft-RemoteDesktopConnection", rdpOp.FeatureName);
+        Assert.Equal("Disabled", rdpOp.DesiredState);
+
+        var rdpProbe = OptionalFeatureEngine.EvaluateOperations(rdpClient.FeatureOperations!, [
+            new OptionalFeatureLiveInfo { FeatureName = "Microsoft-RemoteDesktopConnection", State = "Enabled" },
+            new OptionalFeatureLiveInfo { FeatureName = "Microsoft-RemoteDesktopConnection-Extra", State = "Enabled" },
+            new OptionalFeatureLiveInfo { FeatureName = "RemoteDesktopServices", State = "Enabled" }
+        ]);
+        var matchedRdp = Assert.Single(rdpProbe);
+        Assert.True(matchedRdp.Exists);
+        Assert.Equal("Microsoft-RemoteDesktopConnection", matchedRdp.FeatureName);
+        Assert.False(matchedRdp.Compliant);
 
     }
 
@@ -1555,6 +1631,40 @@ public sealed class CatalogTests
         Assert.Equal("ReinstallCapability", all[legacy].RollbackMethod);
         Assert.Single(engine.Profiles.Profiles, p => engine.ResolveItems(p.Id).Any(i => i.Id == legacy));
         Assert.Throws<InvalidOperationException>(() => SystemFolderEngine.FolderName(@"..\Windows"));
+    }
+
+    [Fact]
+    public void AccessibilityShortcutsItem_IsStandaloneReversibleAndInAllProfileOnly()
+    {
+        var engine = new DebloatEngine();
+        var item = Assert.Single(engine.Catalog.Items, i => i.Id == AccessibilityShortcutsEngine.ItemId);
+
+        Assert.Equal("ui.hide-accessibility-shortcuts", item.Id);
+        Assert.Equal("ui", item.Category);
+        Assert.Equal("accessibility-shortcuts", item.Kind);
+        Assert.Equal("medium", item.Risk);
+        Assert.Equal("CurrentUser", item.Scope);
+        Assert.False(item.RequiresElevation);
+        Assert.Equal(22000, item.MinBuild);
+        Assert.Equal("SignOutOrReboot", item.RebootRequirement);
+        Assert.Equal("RestoreAccessibilityShortcuts", item.RollbackMethod);
+        Assert.Null(item.Source);
+        Assert.Null(item.Operations);
+        Assert.Null(item.TaskOperations);
+        Assert.Null(item.FeatureOperations);
+        Assert.Null(item.CapabilityOperations);
+        Assert.Null(item.PackageName);
+
+        var matchingProfiles = engine.Profiles.Profiles
+            .Where(p => engine.ResolveItems(p.Id).Any(i => i.Id == AccessibilityShortcutsEngine.ItemId))
+            .Select(p => p.Id)
+            .OrderBy(id => id, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        Assert.Equal(new[] { "all" }, matchingProfiles);
+        Assert.DoesNotContain(engine.ResolveItems("ui-safe"), i => i.Id == AccessibilityShortcutsEngine.ItemId);
+        Assert.DoesNotContain(engine.ResolveItems("recommended"), i => i.Id == AccessibilityShortcutsEngine.ItemId);
+        Assert.DoesNotContain(engine.ResolveItems("lean"), i => i.Id == AccessibilityShortcutsEngine.ItemId);
     }
 
     [Fact]

@@ -24,6 +24,15 @@ public static class OneDriveEngine
         "OneDrivePatcher"
     ];
 
+    public static bool IsSetupLogsDirPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return false;
+
+        var trimmed = path.TrimEnd('\\', '/');
+        return trimmed.EndsWith(@"\Microsoft\OneDrive\setup\logs", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static string GetCurrentUserOneDriveExePath(string? localAppDataOverride = null)
     {
         var localAppData = string.IsNullOrWhiteSpace(localAppDataOverride)
@@ -128,16 +137,23 @@ public static class OneDriveEngine
         bool installed = keyPresent || exeExists;
 
         var residueDirPath = OneDriveResidueEngine.GetResidueVersionDirPath(localAppDataOverride, oneDriveExePathOverride);
-        var probe = OneDriveResidueEngine.ProbeVersionDirectoryNoFollow(residueDirPath);
+        var setupLogsDirPath = OneDriveResidueEngine.GetSetupLogsDirPath(localAppDataOverride, oneDriveExePathOverride);
+        var versionProbe = OneDriveResidueEngine.ProbeVersionDirectoryNoFollow(residueDirPath);
+        var logsProbe = OneDriveResidueEngine.ProbeSetupLogsDirectoryNoFollow(setupLogsDirPath);
 
         bool clientRunning = false;
         bool machineInstalled = false;
-        bool residueDirExists = probe.Exists;
-        int residueEligibleFileCount = 0;
-        long residueEligibleBytes = 0;
-        int residuePreservedMismatchCount = 0;
+        bool versionDirExists = versionProbe.Exists;
+        int versionEligibleFileCount = 0;
+        long versionEligibleBytes = 0;
+        int versionPreservedCount = 0;
+        string? versionError = null;
+        bool logsDirExists = logsProbe.Exists;
+        int logsEligibleFileCount = 0;
+        long logsEligibleBytes = 0;
+        int logsPreservedCount = 0;
+        string? logsError = null;
         string? residueBlockedReason = null;
-        string? residueError = null;
         bool compliant;
 
         if (installed || setupRunning)
@@ -146,13 +162,8 @@ public static class OneDriveEngine
             machineInstalled = isMachineInstalledOverride is not null && isMachineInstalledOverride();
             compliant = false;
         }
-        else if (probe.UnsafeError is not null)
-        {
-            residueDirExists = true;
-            residueError = probe.UnsafeError;
-            compliant = false;
-        }
-        else if (!probe.Exists)
+        else if (!versionProbe.Exists && versionProbe.UnsafeError is null
+                 && !logsProbe.Exists && logsProbe.UnsafeError is null)
         {
             clientRunning = isClientRunningOverride is not null && isClientRunningOverride();
             machineInstalled = isMachineInstalledOverride is not null && isMachineInstalledOverride();
@@ -160,32 +171,72 @@ public static class OneDriveEngine
         }
         else
         {
-            clientRunning = (isClientRunningOverride ?? IsOneDriveClientRunningInCurrentSession)();
-            machineInstalled = (isMachineInstalledOverride ?? IsMachineOneDriveInstalled)();
+            if (versionProbe.UnsafeError is not null)
+            {
+                versionDirExists = true;
+                versionError = versionProbe.UnsafeError;
+            }
 
-            if (machineInstalled)
+            if (logsProbe.UnsafeError is not null)
             {
-                residueBlockedReason = "Per-machine Microsoft OneDrive installation detected; refusing current-user residual cleanup.";
-                compliant = false;
+                logsDirExists = true;
+                logsError = logsProbe.UnsafeError;
             }
-            else if (clientRunning)
+
+            bool hasSafeVersionDir = versionProbe.Exists && versionProbe.UnsafeError is null;
+            bool hasSafeLogsDir = logsProbe.Exists && logsProbe.UnsafeError is null;
+
+            if (hasSafeVersionDir || hasSafeLogsDir)
             {
-                residueBlockedReason = "Microsoft OneDrive client process is running; refusing residual cleanup until it exits.";
-                compliant = false;
+                clientRunning = (isClientRunningOverride ?? IsOneDriveClientRunningInCurrentSession)();
+                machineInstalled = (isMachineInstalledOverride ?? IsMachineOneDriveInstalled)();
+
+                if (machineInstalled)
+                {
+                    residueBlockedReason = !hasSafeVersionDir && hasSafeLogsDir
+                        ? "Per-machine Microsoft OneDrive installation detected; refusing current-user OneDrive setup log cleanup."
+                        : "Per-machine Microsoft OneDrive installation detected; refusing current-user residual cleanup.";
+                }
+                else if (clientRunning)
+                {
+                    residueBlockedReason = !hasSafeVersionDir && hasSafeLogsDir
+                        ? "Microsoft OneDrive client process is running; refusing OneDrive setup log cleanup until it exits."
+                        : "Microsoft OneDrive client process is running; refusing residual cleanup until it exits.";
+                }
+                else
+                {
+                    if (hasSafeVersionDir)
+                    {
+                        var resScan = OneDriveResidueEngine.Scan(residueDirPath, residueManifestOverride);
+                        versionDirExists = resScan.VersionDirExists;
+                        versionEligibleFileCount = resScan.EligibleFileCount;
+                        versionEligibleBytes = resScan.EligibleBytes;
+                        versionPreservedCount = resScan.PreservedMismatchCount;
+                        if (resScan.Errors.Count > 0)
+                            versionError = string.Join("; ", resScan.Errors);
+                    }
+
+                    if (hasSafeLogsDir)
+                    {
+                        var logsScan = OneDriveResidueEngine.ScanSetupLogs(setupLogsDirPath);
+                        logsDirExists = logsScan.LogsDirExists;
+                        logsEligibleFileCount = logsScan.EligibleFileCount;
+                        logsEligibleBytes = logsScan.EligibleBytes;
+                        logsPreservedCount = logsScan.PreservedCount;
+                        if (logsScan.Errors.Count > 0)
+                            logsError = string.Join("; ", logsScan.Errors);
+                    }
+                }
             }
-            else
-            {
-                var resScan = OneDriveResidueEngine.Scan(residueDirPath, residueManifestOverride);
-                residueDirExists = resScan.VersionDirExists;
-                residueEligibleFileCount = resScan.EligibleFileCount;
-                residueEligibleBytes = resScan.EligibleBytes;
-                residuePreservedMismatchCount = resScan.PreservedMismatchCount;
-                if (resScan.Errors.Count > 0)
-                    residueError = string.Join("; ", resScan.Errors);
-                compliant = residueEligibleFileCount == 0 && residueError is null;
-            }
+
+            compliant = residueBlockedReason is null
+                && versionError is null
+                && logsError is null
+                && versionEligibleFileCount == 0
+                && logsEligibleFileCount == 0;
         }
 
+        string? residueError = JoinNonEmpty("; ", versionError, logsError);
         return new OneDriveState
         {
             UninstallKeyPresent = keyPresent,
@@ -200,13 +251,25 @@ public static class OneDriveEngine
             MachineInstalled = machineInstalled,
             Installed = installed,
             ResidueDirPath = residueDirPath,
-            ResidueDirExists = residueDirExists,
-            ResidueEligibleFileCount = residueEligibleFileCount,
-            ResidueEligibleBytes = residueEligibleBytes,
-            ResiduePreservedMismatchCount = residuePreservedMismatchCount,
+            ResidueDirExists = versionDirExists || logsDirExists,
+            ResidueEligibleFileCount = versionEligibleFileCount + logsEligibleFileCount,
+            ResidueEligibleBytes = versionEligibleBytes + logsEligibleBytes,
+            ResiduePreservedMismatchCount = versionPreservedCount + logsPreservedCount,
             ResidueBlockedReason = residueBlockedReason,
             ResidueError = residueError,
-            Compliant = compliant
+            Compliant = compliant,
+            ScanBreakdown = new OneDriveScanBreakdown
+            {
+                VersionDirExists = versionDirExists,
+                VersionEligibleFileCount = versionEligibleFileCount,
+                VersionEligibleBytes = versionEligibleBytes,
+                VersionError = versionError,
+                SetupLogsDirPath = setupLogsDirPath,
+                SetupLogsDirExists = logsDirExists,
+                SetupLogsEligibleFileCount = logsEligibleFileCount,
+                SetupLogsEligibleBytes = logsEligibleBytes,
+                SetupLogsError = logsError
+            }
         };
     }
 
@@ -263,6 +326,9 @@ public static class OneDriveEngine
         {
             if (before.ResidueDirExists && before.MachineInstalled)
             {
+                var blockedDirPath = before.ScanBreakdown is { VersionDirExists: false, VersionError: null, SetupLogsDirExists: true }
+                    ? before.ScanBreakdown.SetupLogsDirPath
+                    : before.ResidueDirPath;
                 return new AppliedOneDriveRecord
                 {
                     Changed = false,
@@ -271,7 +337,7 @@ public static class OneDriveEngine
                     Uninstalled = false,
                     ResidueCleaned = false,
                     SetupExePath = before.SetupExePath,
-                    ResidueDirPath = before.ResidueDirPath,
+                    ResidueDirPath = blockedDirPath,
                     ResidueSkippedReason = before.ResidueBlockedReason,
                     Before = before,
                     After = before,
@@ -357,6 +423,8 @@ public static class OneDriveEngine
         bool stillExeExists;
         bool stillSetupRunning;
 
+        var setupLogsDirPath = OneDriveResidueEngine.GetSetupLogsDirPath(localAppDataOverride, oneDriveExePathOverride);
+
         while (true)
         {
             stillSetupRunning = checkSetupRunning();
@@ -367,7 +435,10 @@ public static class OneDriveEngine
             if (uninstallDone)
             {
                 var postProbe = OneDriveResidueEngine.ProbeVersionDirectoryNoFollow(before.ResidueDirPath);
-                if (!postProbe.Exists || postProbe.UnsafeError is not null || !checkClientRunning())
+                var postLogsProbe = OneDriveResidueEngine.ProbeSetupLogsDirectoryNoFollow(setupLogsDirPath);
+                bool anyCleanupDir = postProbe.Exists || postLogsProbe.Exists;
+                bool anyUnsafe = postProbe.UnsafeError is not null || postLogsProbe.UnsafeError is not null;
+                if (!anyCleanupDir || anyUnsafe || !checkClientRunning())
                     break;
             }
 
@@ -387,9 +458,11 @@ public static class OneDriveEngine
                 $"Microsoft OneDrive uninstall verification failed (OneDriveSetup.exe exit code {exitCode}): still detected {string.Join(" and ", remaining)}.");
         }
 
-        // Uninstall is verified for current user; now safely clean verified residual 25.087.0506.0001 binaries if present.
+        // Uninstall is verified for current user; now safely clean verified residual 25.087.0506.0001 binaries and setup logs if present.
         var residueProbe = OneDriveResidueEngine.ProbeVersionDirectoryNoFollow(before.ResidueDirPath);
-        if (!residueProbe.Exists && residueProbe.UnsafeError is null)
+        var logsProbe = OneDriveResidueEngine.ProbeSetupLogsDirectoryNoFollow(setupLogsDirPath);
+        if (!residueProbe.Exists && residueProbe.UnsafeError is null
+            && !logsProbe.Exists && logsProbe.UnsafeError is null)
         {
             var afterClean = Scan(
                 oneDriveExePathOverride,
@@ -483,9 +556,13 @@ public static class OneDriveEngine
             || od.SetupExitCode.HasValue
             || (od.Before?.Installed ?? false);
         bool residueCleaned = od?.ResidueCleaned == true || (od?.ResidueRemovedFileCount ?? 0) > 0;
+        bool logsOnly = IsSetupLogsDirPath(od?.ResidueDirPath);
 
         if (!wasUninstalled && residueCleaned)
         {
+            var cleanupSummary = logsOnly
+                ? $"OneDrive setup log cleanup ({od!.ResidueRemovedFileCount} file(s), {od.ResidueRemovedBytes} bytes)"
+                : $"Orphaned OneDrive {OneDriveResidueEngine.ResidueVersion} binary cache / setup log cleanup ({od!.ResidueRemovedFileCount} file(s), {od.ResidueRemovedBytes} bytes)";
             return new RollbackItemResult
             {
                 Id = rec.Id,
@@ -499,7 +576,7 @@ public static class OneDriveEngine
                 CurrentUserInstalledNow = live.Installed,
                 WinGetId = null,
                 ReinstallCommand = null,
-                Note = $"Orphaned OneDrive {OneDriveResidueEngine.ResidueVersion} binary cache cleanup ({od!.ResidueRemovedFileCount} file(s), {od.ResidueRemovedBytes} bytes) is irreversible; Microsoft OneDrive was already uninstalled before Apply, so OneDrive reinstall is not required (local user data was never touched)."
+                Note = $"{cleanupSummary} is irreversible; Microsoft OneDrive was already uninstalled before Apply, so OneDrive reinstall is not required (local user data was never touched)."
             };
         }
 
@@ -515,7 +592,9 @@ public static class OneDriveEngine
         var noteText = live.Installed
             ? "Microsoft OneDrive is installed again for the current user."
             : residueCleaned
-                ? $"Uninstalled current-user Microsoft OneDrive requires explicit reinstall via WinGet (also cleaned {od!.ResidueRemovedFileCount} orphaned {OneDriveResidueEngine.ResidueVersion} cache file(s), {od.ResidueRemovedBytes} bytes; local user data was never deleted)."
+                ? logsOnly
+                    ? $"Uninstalled current-user Microsoft OneDrive requires explicit reinstall via WinGet (also cleaned {od!.ResidueRemovedFileCount} OneDrive setup log file(s), {od.ResidueRemovedBytes} bytes; local user data was never deleted)."
+                    : $"Uninstalled current-user Microsoft OneDrive requires explicit reinstall via WinGet (also cleaned {od!.ResidueRemovedFileCount} orphaned {OneDriveResidueEngine.ResidueVersion} cache / setup log file(s), {od.ResidueRemovedBytes} bytes; local user data was never deleted)."
                 : "Uninstalled current-user Microsoft OneDrive requires explicit reinstall via WinGet (local user data was never deleted).";
 
         return new RollbackItemResult
@@ -592,24 +671,33 @@ public static class OneDriveEngine
             isMachineInstalledOverride: isMachineInstalledOverride,
             residueManifestOverride: residueManifestOverride);
 
+        var setupLogsDirPath = OneDriveResidueEngine.GetSetupLogsDirPath(localAppDataOverride, oneDriveExePathOverride);
+        bool logsOnlyBefore = before.ScanBreakdown is { VersionDirExists: false, VersionError: null, SetupLogsDirExists: true };
+
         // Enforce strict preconditions right before any file deletion.
         var (stillKey, _, _) = FindCurrentUserUninstallEntry(hkcuRootOverride, uninstallSubKeyOverride);
         bool stillExe = OneDriveResidueEngine.PathExistsFailClosed(before.OneDriveExePath, returnFalseOnAncestorReparsePoint: true);
         if (stillKey || stillExe)
         {
-            const string msg = "Current-user Microsoft OneDrive installation detected concurrently; refusing residual cleanup.";
-            return BuildResidualFailureRecord(before, Rescan(), didUninstall, setupExitCode, msg);
+            var msg = logsOnlyBefore
+                ? "Current-user Microsoft OneDrive installation detected concurrently; refusing OneDrive setup log cleanup."
+                : "Current-user Microsoft OneDrive installation detected concurrently; refusing residual cleanup.";
+            return BuildResidualFailureRecord(before, Rescan(), didUninstall, setupExitCode, msg, logsOnlyBefore, logsOnlyBefore ? setupLogsDirPath : null);
         }
 
         if (checkSetupRunning())
         {
-            const string msg = "Current-session OneDriveSetup.exe is running; refusing residual cleanup.";
-            return BuildResidualFailureRecord(before, Rescan(), didUninstall, setupExitCode, msg);
+            var msg = logsOnlyBefore
+                ? "Current-session OneDriveSetup.exe is running; refusing OneDrive setup log cleanup."
+                : "Current-session OneDriveSetup.exe is running; refusing residual cleanup.";
+            return BuildResidualFailureRecord(before, Rescan(), didUninstall, setupExitCode, msg, logsOnlyBefore, logsOnlyBefore ? setupLogsDirPath : null);
         }
 
         if (checkMachineInstalled())
         {
-            const string skipMsg = "Per-machine Microsoft OneDrive installation detected; skipped current-user residual cleanup.";
+            var skipMsg = logsOnlyBefore
+                ? "Per-machine Microsoft OneDrive installation detected; skipped current-user OneDrive setup log cleanup."
+                : "Per-machine Microsoft OneDrive installation detected; skipped current-user residual cleanup.";
             return new AppliedOneDriveRecord
             {
                 Changed = didUninstall,
@@ -619,7 +707,7 @@ public static class OneDriveEngine
                 ResidueCleaned = false,
                 SetupExePath = before.SetupExePath,
                 SetupExitCode = setupExitCode,
-                ResidueDirPath = before.ResidueDirPath,
+                ResidueDirPath = logsOnlyBefore ? setupLogsDirPath : before.ResidueDirPath,
                 ResidueSkippedReason = skipMsg,
                 Before = before,
                 After = Rescan(),
@@ -630,15 +718,31 @@ public static class OneDriveEngine
 
         if (checkClientRunning())
         {
-            const string msg = "Microsoft OneDrive client process is running; refusing residual cleanup.";
-            return BuildResidualFailureRecord(before, Rescan(), didUninstall, setupExitCode, msg);
+            var msg = logsOnlyBefore
+                ? "Microsoft OneDrive client process is running; refusing OneDrive setup log cleanup."
+                : "Microsoft OneDrive client process is running; refusing residual cleanup.";
+            return BuildResidualFailureRecord(before, Rescan(), didUninstall, setupExitCode, msg, logsOnlyBefore, logsOnlyBefore ? setupLogsDirPath : null);
         }
 
         var clean = OneDriveResidueEngine.Clean(before.ResidueDirPath, residueManifestOverride);
+        var logsClean = OneDriveResidueEngine.CleanSetupLogs(setupLogsDirPath);
         var after = Rescan();
 
-        bool hasErrors = clean.FailedCount > 0 || clean.Errors.Count > 0;
-        bool residueCleaned = clean.RemovedFileCount > 0;
+        var combinedErrors = new List<string>(clean.Errors.Count + logsClean.Errors.Count);
+        combinedErrors.AddRange(clean.Errors);
+        combinedErrors.AddRange(logsClean.Errors);
+
+        int removedFileCount = clean.RemovedFileCount + logsClean.RemovedFileCount;
+        long removedBytes = clean.RemovedBytes + logsClean.RemovedBytes;
+        int preservedCount = clean.PreservedMismatchCount + logsClean.PreservedCount;
+        int failedCount = clean.FailedCount + logsClean.FailedCount;
+
+        bool versionHadActivity = clean.RemovedFileCount > 0 || clean.FailedCount > 0 || clean.Errors.Count > 0;
+        bool logsHadActivity = logsClean.RemovedFileCount > 0 || logsClean.FailedCount > 0 || logsClean.Errors.Count > 0;
+        bool logsOnly = !versionHadActivity && logsHadActivity;
+
+        bool hasErrors = failedCount > 0 || combinedErrors.Count > 0;
+        bool residueCleaned = removedFileCount > 0;
         bool changed = didUninstall || residueCleaned;
 
         string status = hasErrors
@@ -650,12 +754,15 @@ public static class OneDriveEngine
         string? reason = null;
         if (hasErrors)
         {
-            var errSummary = clean.Errors.Count > 0
-                ? string.Join("; ", clean.Errors)
-                : $"{clean.FailedCount} residual cleanup failure(s)";
+            var cleanupNoun = logsOnly ? "setup log cleanup" : "residual cleanup";
+            var errSummary = combinedErrors.Count > 0
+                ? string.Join("; ", combinedErrors)
+                : $"{failedCount} {cleanupNoun} failure(s)";
             reason = didUninstall
-                ? $"OneDrive was uninstalled, but residual cleanup failed: {errSummary}"
-                : $"Residual OneDrive cleanup failed: {errSummary}";
+                ? $"OneDrive was uninstalled, but {cleanupNoun} failed: {errSummary}"
+                : logsOnly
+                    ? $"OneDrive setup log cleanup failed: {errSummary}"
+                    : $"Residual OneDrive cleanup failed: {errSummary}";
         }
 
         return new AppliedOneDriveRecord
@@ -667,12 +774,12 @@ public static class OneDriveEngine
             ResidueCleaned = residueCleaned,
             SetupExePath = before.SetupExePath,
             SetupExitCode = setupExitCode,
-            ResidueDirPath = before.ResidueDirPath,
-            ResidueRemovedFileCount = clean.RemovedFileCount,
-            ResidueRemovedBytes = clean.RemovedBytes,
-            ResiduePreservedFileCount = clean.PreservedMismatchCount,
-            ResidueFailedCount = clean.FailedCount,
-            ResidueErrors = clean.Errors.Count > 0 ? clean.Errors : null,
+            ResidueDirPath = logsOnly ? setupLogsDirPath : before.ResidueDirPath,
+            ResidueRemovedFileCount = removedFileCount,
+            ResidueRemovedBytes = removedBytes,
+            ResiduePreservedFileCount = preservedCount,
+            ResidueFailedCount = failedCount,
+            ResidueErrors = combinedErrors.Count > 0 ? combinedErrors : null,
             Before = before,
             After = after,
             WinGetId = DefaultWinGetId,
@@ -685,11 +792,17 @@ public static class OneDriveEngine
         OneDriveState after,
         bool didUninstall,
         int? setupExitCode,
-        string errorMessage)
+        string errorMessage,
+        bool logsOnly = false,
+        string? residueDirPathOverride = null)
     {
         var fullReason = didUninstall
-            ? $"OneDrive was uninstalled, but residual cleanup failed: {errorMessage}"
-            : $"Residual OneDrive cleanup failed: {errorMessage}";
+            ? logsOnly
+                ? $"OneDrive was uninstalled, but setup log cleanup failed: {errorMessage}"
+                : $"OneDrive was uninstalled, but residual cleanup failed: {errorMessage}"
+            : logsOnly
+                ? $"OneDrive setup log cleanup failed: {errorMessage}"
+                : $"Residual OneDrive cleanup failed: {errorMessage}";
 
         return new AppliedOneDriveRecord
         {
@@ -700,7 +813,7 @@ public static class OneDriveEngine
             ResidueCleaned = false,
             SetupExePath = before.SetupExePath,
             SetupExitCode = setupExitCode,
-            ResidueDirPath = before.ResidueDirPath,
+            ResidueDirPath = residueDirPathOverride ?? before.ResidueDirPath,
             ResidueFailedCount = 1,
             ResidueErrors = [errorMessage],
             Before = before,
@@ -836,5 +949,14 @@ public static class OneDriveEngine
         }
 
         return false;
+    }
+
+    private static string? JoinNonEmpty(string separator, string? first, string? second)
+    {
+        if (string.IsNullOrWhiteSpace(first))
+            return string.IsNullOrWhiteSpace(second) ? null : second;
+        if (string.IsNullOrWhiteSpace(second))
+            return first;
+        return first + separator + second;
     }
 }

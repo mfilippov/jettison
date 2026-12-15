@@ -21,6 +21,10 @@ public sealed class DebloatEngine
     internal Func<SystemFolderState>? SystemFolderScanOverride { get; init; }
     internal Func<AppliedSystemFolderRecord>? SystemFolderApplyOverride { get; init; }
     internal Func<AppliedItemRecord, bool, bool, RollbackItemResult>? SystemFolderRollbackOverride { get; init; }
+    internal string? AccessibilityShortcutsDirOverride { get; init; }
+    internal Func<AccessibilityShortcutsState>? AccessibilityShortcutsScanOverride { get; init; }
+    internal Func<AppliedAccessibilityShortcutsRecord>? AccessibilityShortcutsApplyOverride { get; init; }
+    internal Func<AppliedItemRecord, bool, bool, RollbackItemResult>? AccessibilityShortcutsRollbackOverride { get; init; }
 
     public DebloatEngine(string? stateDir = null, string? catalogPath = null, string? profilesPath = null)
     {
@@ -217,7 +221,58 @@ public sealed class DebloatEngine
                                     : $"Run {od.SetupExePath} /uninstall (user data untouched)"
                 });
 
-                if (od.ResidueDirExists
+                if (od.ScanBreakdown is { } bd)
+                {
+                    if (bd.VersionDirExists
+                        || bd.VersionEligibleFileCount > 0
+                        || !string.IsNullOrWhiteSpace(bd.VersionError))
+                    {
+                        string residueAction;
+                        if (!string.IsNullOrWhiteSpace(bd.VersionError))
+                            residueAction = $"Blocked ({bd.VersionError})";
+                        else if (!string.IsNullOrWhiteSpace(od.ResidueBlockedReason))
+                            residueAction = $"Blocked ({od.ResidueBlockedReason})";
+                        else if (od.Installed)
+                            residueAction = $"After verified uninstall, irreversibly remove exact path/size/SHA-256 matched residual files in {OneDriveResidueEngine.ResidueVersion} (nonmatching files & user data untouched)";
+                        else if (bd.VersionEligibleFileCount > 0)
+                            residueAction = $"Irreversibly remove {bd.VersionEligibleFileCount} verified residual file(s) ({bd.VersionEligibleBytes} bytes); preserve nonmatching files & user data";
+                        else
+                            residueAction = "NoOp (0 eligible residual bytes; nonmatching files preserved)";
+
+                        targets.Add(new PlanTarget
+                        {
+                            ObjectType = $"OneDriveResidue ({OneDriveResidueEngine.ResidueVersion})",
+                            Target = od.ResidueDirPath,
+                            Action = residueAction
+                        });
+                    }
+
+                    if (bd.SetupLogsDirExists
+                        || bd.SetupLogsEligibleFileCount > 0
+                        || !string.IsNullOrWhiteSpace(bd.SetupLogsError)
+                        || od.Installed)
+                    {
+                        string logsAction;
+                        if (!string.IsNullOrWhiteSpace(bd.SetupLogsError))
+                            logsAction = $"Blocked ({bd.SetupLogsError})";
+                        else if (!string.IsNullOrWhiteSpace(od.ResidueBlockedReason))
+                            logsAction = $"Blocked ({od.ResidueBlockedReason})";
+                        else if (od.Installed)
+                            logsAction = @"After verified uninstall, irreversibly remove matching Windows Install/Uninstall/Update setup log files directly under setup\logs (nonmatching files, log directory & user data untouched)";
+                        else if (bd.SetupLogsEligibleFileCount > 0)
+                            logsAction = $"Irreversibly remove {bd.SetupLogsEligibleFileCount} OneDrive setup log file(s) ({bd.SetupLogsEligibleBytes} bytes); preserve nonmatching files, log directory & user data";
+                        else
+                            logsAction = "NoOp (0 eligible setup log files / 0 bytes; nonmatching files & log directory preserved)";
+
+                        targets.Add(new PlanTarget
+                        {
+                            ObjectType = "OneDriveSetupLogs (CurrentUser)",
+                            Target = bd.SetupLogsDirPath,
+                            Action = logsAction
+                        });
+                    }
+                }
+                else if (od.ResidueDirExists
                     || od.ResidueEligibleFileCount > 0
                     || !string.IsNullOrWhiteSpace(od.ResidueError)
                     || !string.IsNullOrWhiteSpace(od.ResidueBlockedReason))
@@ -228,9 +283,9 @@ public sealed class DebloatEngine
                     else if (!string.IsNullOrWhiteSpace(od.ResidueBlockedReason))
                         residueAction = $"Blocked ({od.ResidueBlockedReason})";
                     else if (od.Installed)
-                        residueAction = $"After verified uninstall, remove exact path/size/SHA-256 matched residual files in {OneDriveResidueEngine.ResidueVersion} (nonmatching files & user data untouched)";
+                        residueAction = $"After verified uninstall, irreversibly remove exact path/size/SHA-256 matched residual files in {OneDriveResidueEngine.ResidueVersion} (nonmatching files & user data untouched)";
                     else if (od.ResidueEligibleFileCount > 0)
-                        residueAction = $"Remove {od.ResidueEligibleFileCount} verified residual file(s) ({od.ResidueEligibleBytes} bytes); preserve nonmatching files & user data";
+                        residueAction = $"Irreversibly remove {od.ResidueEligibleFileCount} verified residual file(s) ({od.ResidueEligibleBytes} bytes); preserve nonmatching files & user data";
                     else
                         residueAction = "NoOp (0 eligible residual bytes; nonmatching files preserved)";
 
@@ -260,6 +315,42 @@ public sealed class DebloatEngine
                         _ => $"Error ({st.Note ?? "unable to inspect directory"})"
                     }
                 });
+            }
+            else if (item.Kind == AccessibilityShortcutsEngine.ItemKind && scan.AccessibilityShortcutsState is not null)
+            {
+                var st = scan.AccessibilityShortcutsState;
+                if (st.Files.Count > 0)
+                {
+                    foreach (var f in st.Files)
+                    {
+                        targets.Add(new PlanTarget
+                        {
+                            ObjectType = "StartMenuShortcut (CurrentUser)",
+                            Target = AccessibilityShortcutsEngine.DisplayFilePath(f.FileName),
+                            Action = f.Status switch
+                            {
+                                "ReadyToHide" => "Set Hidden attribute (record original attributes & SHA-256)",
+                                "AlreadyHidden" => "NoOp (already hidden)",
+                                "Missing" => "NoOp (shortcut absent)",
+                                "SkippedCustom" => $"NoOp ({f.Note ?? "custom user shortcut; skipped"})",
+                                "ReparsePoint" => $"Blocked ({f.Note ?? "reparse point detected; refusing to traverse"})",
+                                "HardLink" => $"Blocked ({f.Note ?? "hardlink detected; refusing to modify"})",
+                                _ => $"Blocked ({f.Note ?? f.Status})"
+                            }
+                        });
+                    }
+                }
+                else
+                {
+                    targets.Add(new PlanTarget
+                    {
+                        ObjectType = "StartMenuShortcut (CurrentUser)",
+                        Target = AccessibilityShortcutsEngine.DisplayDirectoryPath,
+                        Action = st.Status == "ReparsePoint"
+                            ? $"Blocked ({st.Note ?? "reparse point detected; refusing to traverse"})"
+                            : $"Error ({st.Note ?? "unable to inspect Start Menu Accessibility directory"})"
+                    });
+                }
             }
             else if (item.Kind == "appx" && scan.AppxState is not null)
             {
@@ -813,6 +904,54 @@ public sealed class DebloatEngine
                         Changed = false,
                         Reason = ex.Message,
                         SystemFolderRecord = new AppliedSystemFolderRecord
+                        {
+                            Changed = false,
+                            Status = "Failed",
+                            Reason = ex.Message
+                        }
+                    });
+                }
+            }
+            else if (item.Kind == AccessibilityShortcutsEngine.ItemKind)
+            {
+                try
+                {
+                    var accRec = AccessibilityShortcutsApplyOverride is not null
+                        ? AccessibilityShortcutsApplyOverride()
+                        : AccessibilityShortcutsDirOverride is null
+                            ? AccessibilityShortcutsEngine.Apply()
+                            : AccessibilityShortcutsEngine.ApplyDirectory(AccessibilityShortcutsDirOverride);
+                    if (accRec.Changed) anyChanged = true;
+                    itemRecords.Add(new AppliedItemRecord
+                    {
+                        Id = item.Id,
+                        Title = item.Title,
+                        Category = item.Category,
+                        Kind = AccessibilityShortcutsEngine.ItemKind,
+                        Scope = item.Scope,
+                        Status = accRec.Status,
+                        Changed = accRec.Changed,
+                        Reason = accRec.Reason,
+                        AccessibilityShortcutsRecord = accRec
+                    });
+                }
+                catch (Exception ex) when (ex is InvalidOperationException
+                                              or IOException
+                                              or Win32Exception
+                                              or UnauthorizedAccessException
+                                              or SecurityException)
+                {
+                    itemRecords.Add(new AppliedItemRecord
+                    {
+                        Id = item.Id,
+                        Title = item.Title,
+                        Category = item.Category,
+                        Kind = AccessibilityShortcutsEngine.ItemKind,
+                        Scope = item.Scope,
+                        Status = "Failed",
+                        Changed = false,
+                        Reason = ex.Message,
+                        AccessibilityShortcutsRecord = new AppliedAccessibilityShortcutsRecord
                         {
                             Changed = false,
                             Status = "Failed",
@@ -1409,6 +1548,37 @@ public sealed class DebloatEngine
                     });
                 }
             }
+            else if (rec.Kind == AccessibilityShortcutsEngine.ItemKind)
+            {
+                try
+                {
+                    var accRb = AccessibilityShortcutsRollbackOverride is not null
+                        ? AccessibilityShortcutsRollbackOverride(rec, dryRun, force)
+                        : AccessibilityShortcutsDirOverride is null
+                            ? AccessibilityShortcutsEngine.Rollback(rec, dryRun, force)
+                            : AccessibilityShortcutsEngine.RollbackDirectory(rec, AccessibilityShortcutsDirOverride, dryRun, force);
+                    if (accRb.Status == "Conflict") conflictCount++;
+                    reversedResults.Add(accRb);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException
+                                              or IOException
+                                              or Win32Exception
+                                              or UnauthorizedAccessException
+                                              or SecurityException)
+                {
+                    conflictCount++;
+                    reversedResults.Add(new RollbackItemResult
+                    {
+                        Id = rec.Id,
+                        Title = rec.Title,
+                        Category = rec.Category,
+                        Kind = AccessibilityShortcutsEngine.ItemKind,
+                        RollbackMethod = AccessibilityShortcutsEngine.RollbackMethodName,
+                        Status = "Failed",
+                        Note = ex.Message
+                    });
+                }
+            }
             else if (rec.Kind == "appx")
             {
                 if (!rec.Changed)
@@ -1843,7 +2013,8 @@ public sealed class DebloatEngine
             {
                 reasons.Add(od.ResidueBlockedReason ?? "Microsoft OneDrive client process is running; residual cleanup is pending until it exits");
             }
-            else if (!string.IsNullOrWhiteSpace(od.ResidueError))
+
+            if (!od.Installed && !string.IsNullOrWhiteSpace(od.ResidueError))
             {
                 reasons.Add(od.ResidueError);
             }
@@ -1913,6 +2084,62 @@ public sealed class DebloatEngine
                 RollbackNotes = item.RollbackNotes,
                 Source = item.Source,
                 SystemFolderState = st
+            };
+        }
+
+        if (item.Kind == AccessibilityShortcutsEngine.ItemKind)
+        {
+            AccessibilityShortcutsState st;
+            try
+            {
+                st = AccessibilityShortcutsScanOverride is not null
+                    ? AccessibilityShortcutsScanOverride()
+                    : AccessibilityShortcutsDirOverride is null
+                        ? AccessibilityShortcutsEngine.Scan()
+                        : AccessibilityShortcutsEngine.ScanDirectory(AccessibilityShortcutsDirOverride);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException
+                                          or IOException
+                                          or Win32Exception
+                                          or UnauthorizedAccessException
+                                          or SecurityException)
+            {
+                st = new AccessibilityShortcutsState
+                {
+                    Status = "Error",
+                    Compliant = false,
+                    Note = ex.Message
+                };
+            }
+
+            if (st.Status is "ReparsePoint" or "Error")
+            {
+                eligible = false;
+                if (!string.IsNullOrWhiteSpace(st.Note))
+                    reasons.Add(st.Note);
+            }
+            else if (st.Status != "ReadyToHide" && !string.IsNullOrWhiteSpace(st.Note))
+            {
+                reasons.Add(st.Note);
+            }
+
+            return new ItemScanResult
+            {
+                Id = item.Id,
+                Title = item.Title,
+                Category = item.Category,
+                Kind = item.Kind,
+                Risk = item.Risk,
+                Scope = item.Scope,
+                RequiresElevation = item.RequiresElevation,
+                Eligible = eligible,
+                EligibilityNotes = reasons,
+                Compliant = st.Compliant,
+                RebootRequirement = item.RebootRequirement,
+                RollbackMethod = item.RollbackMethod,
+                RollbackNotes = item.RollbackNotes,
+                Source = item.Source,
+                AccessibilityShortcutsState = st
             };
         }
 

@@ -15,7 +15,20 @@
       "id": "ui-safe",
       "title": "Safe UI & Explorer tweaks (HKCU only)",
       "description": "Reversible taskbar, Start, Spotlight, Explorer, Startup Delay, and Sticky Keys improvements. No Appx removal, no HKLM changes, no elevation required.",
-      "categories": ["ui"]
+      "items": [
+        "ui.hide-taskbar-search",
+        "ui.hide-taskview-button",
+        "ui.disable-start-bing-search",
+        "ui.show-file-extensions",
+        "ui.launch-explorer-this-pc",
+        "ui.enable-end-task-taskbar",
+        "ui.hide-desktop-spotlight-icon",
+        "ui.hide-start-recommended",
+        "ui.hide-explorer-gallery",
+        "ui.disable-phone-link-in-start",
+        "ui.disable-startup-delay",
+        "ui.disable-sticky-keys-shortcut"
+      ]
     },
     {
       "id": "privacy-safe",
@@ -96,25 +109,53 @@
     {
       "id": "local-only",
       "title": "Local Only",
-      "description": "Disables 5 backup and Wi-Fi sync tasks and removes six media extensions and the inbox SSH client. Use on a clean machine with a local account. Review media and SSH dependencies before applying.",
+      "description": "Disables 5 backup and Wi-Fi sync tasks and the Remote Desktop Connection client (mstsc) optional feature, and removes nine media/image extensions, Application Compatibility Enhancements, and the inbox SSH client. Use on a clean machine with a local account. Review media, image, legacy app compatibility, mstsc, and SSH dependencies before applying.",
       "categories": ["local-only"]
     },
     {
       "id": "recommended",
       "title": "Recommended full safe profile",
       "description": "All 48 curated low-risk reversible UI, privacy, Edge/WebView2, scheduled tasks, and safe consumer Appx removals. Keeps OneDrive, Search Indexer, Print Spooler, DiagTrack, SysMain, Xbox, Store, Defender, shared WebView2 updates, and Windows Update intact.",
-      "categories": ["ui", "privacy", "edge", "tasks", "appx"]
+      "categories": ["privacy", "edge", "tasks", "appx"],
+      "items": [
+        "ui.hide-taskbar-search",
+        "ui.hide-taskview-button",
+        "ui.disable-start-bing-search",
+        "ui.show-file-extensions",
+        "ui.launch-explorer-this-pc",
+        "ui.enable-end-task-taskbar",
+        "ui.hide-desktop-spotlight-icon",
+        "ui.hide-start-recommended",
+        "ui.hide-explorer-gallery",
+        "ui.disable-phone-link-in-start",
+        "ui.disable-startup-delay",
+        "ui.disable-sticky-keys-shortcut"
+      ]
     },
     {
       "id": "lean",
       "title": "Lean / Low-RAM profile (opt-in)",
       "description": "All 75 items: Recommended plus Game DVR, OneDrive policy + StartupApproved, DiagTrack/WerSvc, CrossDeviceResume/CDPSvc, WSearch/SysMain/DusmSvc services & paired maintenance tasks (IndexerAutomaticMaintenance, dusmtask, ResPriStaticDbSync/WsSwapAssessmentTask), DPS, Print Spooler, Health/Insights/PcaSvc (whesvc, wuqisvc, PcaSvc), AI/Maps/Inventory services, Clipboard History, and Optional Apps. Keeps Xbox, Store, Defender, shared WebView2 updates, and Windows Update intact.",
-      "categories": ["ui", "privacy", "edge", "tasks", "appx", "system", "appx-optional"]
+      "categories": ["privacy", "edge", "tasks", "appx", "system", "appx-optional"],
+      "items": [
+        "ui.hide-taskbar-search",
+        "ui.hide-taskview-button",
+        "ui.disable-start-bing-search",
+        "ui.show-file-extensions",
+        "ui.launch-explorer-this-pc",
+        "ui.enable-end-task-taskbar",
+        "ui.hide-desktop-spotlight-icon",
+        "ui.hide-start-recommended",
+        "ui.hide-explorer-gallery",
+        "ui.disable-phone-link-in-start",
+        "ui.disable-startup-delay",
+        "ui.disable-sticky-keys-shortcut"
+      ]
     },
     {
       "id": "all",
-      "title": "Everything (144 tweaks)",
-      "description": "Selects all 144 tweaks. Two protected task groups require LocalSystem. Includes Lean + legacy Media Player payload removal (reinstall required) + DISM Optional Features + Windows Capabilities (keeping Hello.Face) + Hardening (incl. real start2.bin Start Menu pin cleanup, lmhosts, synced-theme/PI SQM tasks & high-risk DisableSearch UI policy) + Dev & Power tweaks + Xbox apps/services/task + Media/Notepad/Paint removal + current-user OneDrive uninstall + Local Only (5 cloud/Wi-Fi sync tasks, six media/codec extensions, inbox SSH client). Keeps Store, Windows Update, shared WebView2 updates, Hello.Face, and Defender intact.",
+      "title": "Everything (150 tweaks)",
+      "description": "Selects all 150 tweaks. Two protected task groups require LocalSystem. Includes Lean + hiding the five built-in current-user Start menu Accessibility shortcuts (leaving OS tools, hotkeys, and sign-in untouched) + legacy Media Player payload removal (reinstall required) + DISM Optional Features + Windows Capabilities (keeping Hello.Face) + Hardening (incl. real start2.bin Start Menu pin cleanup, lmhosts, synced-theme/PI SQM tasks & high-risk DisableSearch UI policy) + Dev & Power tweaks + Xbox apps/services/task + Media/Notepad/Paint removal + current-user OneDrive uninstall + Local Only (5 cloud/Wi-Fi sync tasks, nine media/image extensions, Application Compatibility Enhancements, inbox SSH client, and mstsc Remote Desktop Connection client optional feature). Keeps Store, Windows Update, shared WebView2 updates, Hello.Face, and Defender intact.",
       "categories": ["ui", "privacy", "edge", "tasks", "features", "capabilities", "hardening", "dev", "appx", "system", "appx-optional", "appx-xbox", "appx-media", "onedrive", "local-only"]
     }
   ]

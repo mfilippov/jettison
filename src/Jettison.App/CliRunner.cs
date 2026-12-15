@@ -220,6 +220,22 @@ public static class CliRunner
                         }
                         else if (r.SystemFolderState is { } folder)
                             Console.WriteLine($"    {SystemFolderEngine.DisplayPath(r.Id)}: {folder.Note}");
+                        else if (r.AccessibilityShortcutsState is { } acc)
+                        {
+                            Console.WriteLine($"    {AccessibilityShortcutsEngine.DisplayDirectoryPath}: {acc.Note}");
+                            foreach (var f in acc.Files)
+                            {
+                                var detail = f.Status switch
+                                {
+                                    "ReadyToHide" => $"Visible -> set Hidden (sha256={f.Sha256?[..Math.Min(12, f.Sha256.Length)]}...)",
+                                    "AlreadyHidden" => "Already hidden",
+                                    "Missing" => "Absent",
+                                    "SkippedCustom" => $"Skipped custom ({f.Note})",
+                                    _ => $"{f.Status} ({f.Note})"
+                                };
+                                Console.WriteLine($"    {AccessibilityShortcutsEngine.DisplayFilePath(f.FileName)} : {detail}");
+                            }
+                        }
                         else if (r.StartPinsState is not null)
                         {
                             var sp = r.StartPinsState;
@@ -228,11 +244,11 @@ public static class CliRunner
                         else if (r.OneDriveState is not null)
                         {
                             var od = r.OneDriveState;
-                            Console.WriteLine($"    OneDrive Installed={od.Installed} | SetupRunning={od.SetupRunning} | UninstallKey={od.UninstallKeyPresent} ({od.InstalledVersion ?? "n/a"}) | OneDriveExe={od.OneDriveExeExists} | SetupExe={od.SetupExePath} (Exists={od.SetupExeExists}) | Residue={od.ResidueEligibleFileCount} files ({od.ResidueEligibleBytes}B)");
+                            Console.WriteLine($"    OneDrive Installed={od.Installed} | SetupRunning={od.SetupRunning} | UninstallKey={od.UninstallKeyPresent} ({od.InstalledVersion ?? "n/a"}) | OneDriveExe={od.OneDriveExeExists} | SetupExe={od.SetupExePath} (Exists={od.SetupExeExists}) | Residue/SetupLogs={od.ResidueEligibleFileCount} files ({od.ResidueEligibleBytes}B)");
                             if (!string.IsNullOrWhiteSpace(od.ResidueBlockedReason))
-                                Console.WriteLine($"    ResidueBlocked: {od.ResidueBlockedReason}");
+                                Console.WriteLine($"    CleanupBlocked: {od.ResidueBlockedReason}");
                             if (!string.IsNullOrWhiteSpace(od.ResidueError))
-                                Console.WriteLine($"    ResidueError: {od.ResidueError}");
+                                Console.WriteLine($"    CleanupError: {od.ResidueError}");
                         }
                         else if (r.AppxState is not null)
                         {
@@ -277,7 +293,14 @@ public static class CliRunner
                         if (r.Status == "SkippedIneligible")
                             Console.WriteLine($"    Skipped: {r.Reason}");
                         if (r.OneDriveRecord is { } odRec && (odRec.ResidueRemovedFileCount > 0 || odRec.ResidueFailedCount > 0))
-                            Console.WriteLine($"    OneDrive residue: removed {odRec.ResidueRemovedFileCount} file(s) ({odRec.ResidueRemovedBytes}B), preserved={odRec.ResiduePreservedFileCount}, failed={odRec.ResidueFailedCount}");
+                        {
+                            var cleanupLabel = OneDriveEngine.IsSetupLogsDirPath(odRec.ResidueDirPath)
+                                ? "OneDrive setup logs"
+                                : "OneDrive residue";
+                            Console.WriteLine($"    {cleanupLabel}: removed {odRec.ResidueRemovedFileCount} file(s) ({odRec.ResidueRemovedBytes}B), preserved={odRec.ResiduePreservedFileCount}, failed={odRec.ResidueFailedCount}");
+                        }
+                        if (r.AccessibilityShortcutsRecord is { Changed: true } accRec)
+                            Console.WriteLine($"    Accessibility shortcuts: marked Hidden={accRec.HiddenCount}, already hidden={accRec.AlreadyHiddenCount}, absent={accRec.MissingCount}, custom skipped={accRec.SkippedCustomCount}");
                         if (r.Status == "Failed" && !string.IsNullOrWhiteSpace(r.Reason))
                             Console.Error.WriteLine($"    ERROR ({r.Id}): {r.Reason}");
                     }
@@ -315,7 +338,7 @@ public static class CliRunner
                             else
                                 Console.WriteLine($"    Reinstall: {r.ReinstallCommand} | AppDataBefore={r.AppDataExistedBefore} AppDataNow={r.AppDataExistsNow}");
                         }
-                        else if (r.Status == "NotReversible" && !string.IsNullOrWhiteSpace(r.Note))
+                        else if (r.Status is "Conflict" or "Failed" or "NotReversible" && !string.IsNullOrWhiteSpace(r.Note))
                         {
                             Console.WriteLine($"    Note: {r.Note}");
                         }
