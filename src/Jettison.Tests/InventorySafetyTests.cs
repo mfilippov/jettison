@@ -441,6 +441,41 @@ public sealed class InventorySafetyTests
         Assert.False(ScheduledTaskEngine.StatesEquivalent("Missing", "Disabled"));
     }
 
+    [Theory]
+    [InlineData("Ready", true)]
+    [InlineData("Unknown", false)]
+    [InlineData("Missing", false)]
+    public void TaskLookupRetryRequiresKnownExactTarget(string state, bool succeeds)
+    {
+        void Execute() => ScheduledTaskEngine.SetTaskStatesBatchInternal(
+            [(@"\JettisonSynthetic\", "FakeTask", false)],
+            runPowerShell: (script, timeout, context) =>
+            {
+                var mocks = $$"""
+                    $script:calls = 0
+                    function Disable-ScheduledTask {
+                        [CmdletBinding()] param($TaskPath, $TaskName)
+                        $script:calls++
+                        if ($script:calls -eq 1) {
+                            $PSCmdlet.ThrowTerminatingError([System.Management.Automation.ErrorRecord]::new(
+                                [Exception]::new('lookup failed'), 'HRESULT 0x80070002',
+                                [System.Management.Automation.ErrorCategory]::ObjectNotFound, $null))
+                        }
+                    }
+                    function Stop-ScheduledTask {}
+                    function Get-ScheduledTask($TaskPath, $TaskName) {
+                        if ($script:calls -eq 1 -and '{{state}}' -eq 'Missing') { return }
+                        $live = if ($script:calls -eq 1) { '{{state}}' } else { 'Disabled' }
+                        [pscustomobject]@{TaskPath=$TaskPath;TaskName=$TaskName;State=$live}
+                    }
+                    """;
+                return ScheduledTaskEngine.RunPowerShell(mocks + Environment.NewLine + script, timeout, context);
+            });
+
+        if (succeeds) Execute();
+        else Assert.Throws<InvalidOperationException>(Execute);
+    }
+
     [Fact]
     public void ScheduledTaskSetTaskStatesBatch_FailsClosedOnMalformedVerificationOrStateMismatch()
     {

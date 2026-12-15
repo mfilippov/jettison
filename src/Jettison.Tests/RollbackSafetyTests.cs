@@ -104,6 +104,7 @@ public sealed class RollbackSafetyTests : IDisposable
 
             Assert.Equal(2, rb.ConflictCount);
             var item = Assert.Single(rb.Items);
+            Assert.False(item.CanForce);
             Assert.Equal("Conflict", item.Status);
             Assert.NotNull(item.Operations);
             Assert.Equal(2, item.Operations!.Count);

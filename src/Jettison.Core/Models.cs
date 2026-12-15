@@ -584,6 +584,7 @@ public sealed class ApplyReport
 
 public sealed class RollbackOpResult
 {
+    public bool ForceBlocked { get; set; }
     public string FullPath { get; set; } = "";
     public string Status { get; set; } = "";
     public bool ConflictOverridden { get; set; }
@@ -602,6 +603,7 @@ public sealed class RollbackOpResult
 
 public sealed class RollbackItemResult
 {
+    public bool CanForce { get; set; }
     public string Id { get; set; } = "";
     public string Title { get; set; } = "";
     public string Category { get; set; } = "";
@@ -616,6 +618,7 @@ public sealed class RollbackItemResult
     public bool ProvisionedRemoved { get; set; }
     public bool CurrentUserInstalledNow { get; set; }
     public bool ProvisionedInstalledNow { get; set; }
+    public bool ProvisioningUnknown { get; set; }
     public bool StagedForOfflineRegister { get; set; }
     public string? StoreId { get; set; }
     public string? WinGetId { get; set; }

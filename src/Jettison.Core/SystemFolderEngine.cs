@@ -544,7 +544,7 @@ public static class SystemFolderEngine
             return MakeRollbackResult(
                 rec,
                 "Conflict",
-                $"System target directory attributes changed externally after Apply (expected 0x{afterAttrs:X}, actual 0x{liveAttrs:X}); refusing to overwrite without --force.");
+                $"System target directory attributes changed externally after Apply (expected 0x{afterAttrs:X}, actual 0x{liveAttrs:X}); refusing to overwrite without --force.", canForce: true);
         }
 
         bool overridden = !matchesApplied && force;
@@ -707,9 +707,10 @@ public static class SystemFolderEngine
            && string.Equals(liveFileId, snap.FileId, StringComparison.OrdinalIgnoreCase)
            && liveCreationTime == snap.CreationTimeUtcTicks!.Value;
 
-    private static RollbackItemResult MakeRollbackResult(AppliedItemRecord rec, string status, string note)
+    private static RollbackItemResult MakeRollbackResult(AppliedItemRecord rec, string status, string note, bool canForce = false)
         => new()
         {
+            CanForce = canForce,
             Id = rec.Id,
             Title = rec.Title,
             Category = rec.Category,

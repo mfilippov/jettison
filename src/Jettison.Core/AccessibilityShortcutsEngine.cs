@@ -488,7 +488,9 @@ public static class AccessibilityShortcutsEngine
                 var note = hasHardConflict
                     ? "One or more Accessibility shortcuts are missing, edited, or replaced by an unsafe entry; refusing to modify even with --force."
                     : "One or more Accessibility shortcut attributes changed externally after Apply; refusing to overwrite without --force.";
-                return MakeRollbackResult(rec, "Conflict", note, opResults);
+                var conflict = MakeRollbackResult(rec, "Conflict", note, opResults);
+                conflict.CanForce = !hasHardConflict;
+                return conflict;
             }
 
             if (toRestore.Count == 0)

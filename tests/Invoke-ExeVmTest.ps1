@@ -302,6 +302,29 @@ $env:PATH = "$env:DOTNET_ROOT;$env:PATH"
     Assert-Check 'Offline guest executes Release test suite' ($suite.ExitCode -eq 0 -and
         $suite.Output -match 'Passed!\s+- Failed:\s+0, Passed:\s+[1-9]\d*, Skipped:\s+0,')
 
+    # Synthetic snapshot, no live task or feature is modified or deleted.
+    $fixture = Invoke-GuestPs @'
+$ErrorActionPreference = 'Stop'
+$missing = 'C:\Windows\Temp\exe-test\state\missing'
+$null = New-Item -ItemType Directory -Path $missing -Force
+$report = @{
+    Action='Apply'; SchemaVersion=1; RunId='missing'; OS=@{}; Timestamp=[DateTimeOffset]::Now.ToString('o')
+    Items=@(
+        @{Id='review.task'; Kind='scheduled-task'; Changed=$true; TaskOperations=@(
+            @{FullPath='\JettisonReviewAbsentTask'; TaskName='JettisonReviewAbsentTask'; TaskPath='\'
+              Changed=$true; ExistedBefore=$true; OriginalState='Ready'; AppliedState='Disabled'})}
+        @{Id='review.feature'; Kind='optional-feature'; Changed=$true; FeatureOperations=@(
+            @{FeatureName='JettisonReviewAbsentFeature'; Changed=$true; ExistedBefore=$true
+              OriginalState='Enabled'; AppliedState='Disabled'})}
+    )
+}
+[IO.File]::WriteAllText("$missing\snapshot.json", ($report | ConvertTo-Json -Depth 8))
+'@ -AsTester
+    $absent = Run-GuestExe '--rollback --dry-run --run-id missing --state-dir C:\Windows\Temp\exe-test\state --json-out C:\Windows\Temp\exe-test\missing.json' -AllowNonZero
+    $result = Download-GuestJson 'C:\Windows\Temp\exe-test\missing.json' 'missing.json'
+    Assert-Check 'Missing task and feature both prevent successful rollback' ($absent.ExitCode -eq 2 -and
+        $result.ConflictCount -eq 2 -and @($result.Items | Where-Object { $_.Status -eq 'Conflict' }).Count -eq 2) $absent.Output
+
 
     $scope = '--state-dir C:\Windows\Temp\exe-test\ownership --run-id owner'
     $original = Run-GuestExe "--apply --item ui.hide-taskview-button $scope"
@@ -324,6 +347,8 @@ $env:PATH = "$env:DOTNET_ROOT;$env:PATH"
     Assert-Check 'Tester restores their own snapshot' ($restored.Output -match '=> Restored')
 
     # Simulate interruption after the startup type was restored but before the service restarted.
+    # Use the guest agent for service setup and observation. Jettison still
+    # applies and rolls back from the tester session below.
     $pcaBefore = Invoke-GuestPs @'
 $ErrorActionPreference = 'Stop'
 $mode = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\PcaSvc').Start
@@ -331,15 +356,21 @@ if ($mode -notin @(2,3)) { throw "Unexpected PcaSvc mode $mode" }
 Start-Service PcaSvc
 (Get-Service PcaSvc).WaitForStatus('Running', [timespan]::FromSeconds(20))
 Write-Output "READY=$mode"
-'@ -AsTester
-    if ($pcaBefore.Output -notmatch 'READY=([23])') { throw $pcaBefore.Output }
-    $mode = if ($Matches[1] -eq '2') { 'auto' } else { 'demand' }
+'@
+    if ($pcaBefore.Output -notmatch 'READY=([23])') { throw "Missing PcaSvc setup result (exit $($pcaBefore.ExitCode)): $($pcaBefore.Output)" }
+    $originalMode = $Matches[1]
+    $mode = if ($originalMode -eq '2') { 'auto' } else { 'demand' }
     $pcaArgs = '--run-id pca-retry --state-dir C:\Windows\Temp\exe-test\pca'
     $null = Run-GuestExe "--apply --item system.disable-health-and-insights-services $pcaArgs"
-    $partial = Invoke-GuestPs "sc.exe config PcaSvc start= $mode; (Get-Service PcaSvc).Status.ToString()" -AsTester
-    Assert-Check 'PcaSvc has original startup type but remains stopped' ($partial.Output -match 'Stopped')
+    $partial = Invoke-GuestPs @"
+sc.exe config PcaSvc start= $mode
+if (`$LASTEXITCODE -ne 0) { throw 'Could not restore PcaSvc startup type' }
+`$start = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\PcaSvc' -ErrorAction Stop).Start
+Write-Output "MODE=`$start STATE=`$((Get-Service PcaSvc -ErrorAction Stop).Status)"
+"@
+    Assert-Check 'PcaSvc has original startup type but remains stopped' ($partial.Output -match "MODE=$originalMode STATE=Stopped") $partial.Output
     $retry = Run-GuestExe "--rollback $pcaArgs"
-    $state = Invoke-GuestPs "(Get-Service PcaSvc).Status.ToString()" -AsTester
+    $state = Invoke-GuestPs "(Get-Service PcaSvc).Status.ToString()"
     Assert-Check 'Retry starts PcaSvc even with matching registry value' ($retry.Output -match '=> Restored' -and $state.Output.Trim() -eq 'Running')
 }
 

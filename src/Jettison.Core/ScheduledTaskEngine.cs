@@ -215,12 +215,27 @@ public static class ScheduledTaskEngine
         sb.AppendLine("$WarningPreference = 'SilentlyContinue'");
         sb.AppendLine("$InformationPreference = 'SilentlyContinue'");
         sb.AppendLine("$ErrorActionPreference = 'Stop'");
+        // Keep the encoded command small for multi-task batches. Retry a failed
+        // lookup once, only if the exact task still exists in a known state.
+        sb.AppendLine("""
+            function Invoke-TaskUpdate($path, $name, $enable, $update) {
+                try { & $update } catch {
+                    if ($_.FullyQualifiedErrorId -notlike 'HRESULT 0x80070002,*') { throw }
+                    Start-Sleep -Milliseconds 250
+                    $found = @(Get-ScheduledTask -TaskPath $path -TaskName $name -ErrorAction Stop)
+                    if ($found.Count -ne 1 -or $found[0].TaskPath -ne $path -or $found[0].TaskName -ne $name) { throw }
+                    $current = [string]$found[0].State
+                    if ($current -notin 'Ready','Queued','Running','Disabled') { throw }
+                    if (($current -eq 'Disabled') -eq $enable) { & $update }
+                }
+            }
+            """);
         foreach (var (path, name, enable) in changes)
         {
             var ep = EscapePs(NormalizeTaskPath(path));
             var en = EscapePs(name);
             var cmd = enable ? "Enable-ScheduledTask" : "Disable-ScheduledTask";
-            sb.AppendLine($"{cmd} -TaskPath '{ep}' -TaskName '{en}' -ErrorAction Stop | Out-Null");
+            sb.AppendLine($"Invoke-TaskUpdate '{ep}' '{en}' ${enable} {{ {cmd} -TaskPath '{ep}' -TaskName '{en}' -ErrorAction Stop | Out-Null }}");
             if (!enable)
                 sb.AppendLine($"Stop-ScheduledTask -TaskPath '{ep}' -TaskName '{en}' -ErrorAction SilentlyContinue | Out-Null");
         }
@@ -323,6 +338,8 @@ public static class ScheduledTaskEngine
         // Unknown, Unavailable, Error, or unrecognized states never match a target state.
         return false;
     }
+
+    internal static bool HasKnownState(string state) => StatesEquivalent(state, "Disabled") || StatesEquivalent(state, "Ready");
 
     private static bool IsEnabledState(string state) =>
         state.Equals("Ready", StringComparison.OrdinalIgnoreCase)

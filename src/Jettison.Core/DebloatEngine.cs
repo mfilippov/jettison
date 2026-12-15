@@ -747,7 +747,7 @@ public sealed class DebloatEngine
                             TaskPath = t.TaskPath,
                             TaskName = t.TaskName,
                             FullPath = t.FullPath,
-                            Status = "Applied",
+                            Status = "PendingVerification",
                             Changed = true,
                             ExistedBefore = true,
                             OriginalState = t.CurrentState,
@@ -760,13 +760,17 @@ public sealed class DebloatEngine
                 if (toChange.Count > 0)
                 {
                     Checkpoint(item, r => r.TaskOperations = taskRecords);
-                    if (item.Scope == "LocalSystem" && !os.IsLocalSystem)
+                    try
                     {
-                        // Keep the original states in the snapshot even on partial failure.
-                        try { ProtectedTaskBatch.Apply(item.Id, toChange); }
-                        catch (Exception e) { taskError = e.Message; }
+                        if (item.Scope == "LocalSystem" && !os.IsLocalSystem)
+                            ProtectedTaskBatch.Apply(item.Id, toChange);
+                        else
+                            SetTasks(toChange);
+                        foreach (var op in taskRecords.Where(o => o.Changed))
+                            op.Status = "Applied";
                     }
-                    else ScheduledTaskEngine.SetTaskStatesBatch(toChange);
+                    // A partial batch needs live comparison during rollback.
+                    catch (Exception e) { taskError = e.Message; }
                 }
 
                 itemRecords.Add(new AppliedItemRecord
@@ -1393,6 +1397,7 @@ public sealed class DebloatEngine
                         {
                             FullPath = op.FullPath,
                             Status = "Conflict",
+                            ForceBlocked = true,
                             ExpectedKind = op.AppliedKind,
                             ExpectedValue = op.AppliedValue,
                             ActualExists = live.ValueExists,
@@ -1597,6 +1602,13 @@ public sealed class DebloatEngine
                         continue;
                     }
 
+                    if (!ScheduledTaskEngine.HasKnownState(t.OriginalState))
+                    {
+                        itemHasFailure = true;
+                        opResults.Add(new RollbackOpResult { FullPath = t.FullPath, Status = "Failed",
+                            Message = "The original task state is unknown. Cannot safely restore it." });
+                        continue;
+                    }
                     bool existsNow = liveTaskLookup.TryGetValue(t.FullPath, out var liveTask);
                     string actualState = existsNow ? liveTask!.State : "Missing";
                     bool matchesApplied = existsNow && ScheduledTaskEngine.StatesEquivalent(actualState, t.AppliedState);
@@ -1609,13 +1621,17 @@ public sealed class DebloatEngine
                         continue;
                     }
 
-                    if (!existsNow)
+                    if (!existsNow || !ScheduledTaskEngine.HasKnownState(actualState))
                     {
+                        itemHasConflict = true;
+                        conflictCount++;
                         opResults.Add(new RollbackOpResult
                         {
                             FullPath = t.FullPath,
-                            Status = "SkippedUnchanged",
-                            Message = "Scheduled task no longer exists on this system."
+                            Status = "Conflict",
+                            ForceBlocked = true, ActualExists = existsNow,
+                            Message = existsNow ? "The current task state is unknown." :
+                                "Scheduled task no longer exists. The snapshot cannot recreate it."
                         });
                         continue;
                     }
@@ -1677,7 +1693,7 @@ public sealed class DebloatEngine
                         if (rec.Scope == "LocalSystem" && !os.IsLocalSystem)
                             ProtectedTaskBatch.Apply(rec.Id, batchRestore);
                         else
-                            ScheduledTaskEngine.SetTaskStatesBatch(batchRestore);
+                            SetTasks(batchRestore);
                     }
                     catch (Exception ex) when (ex is InvalidOperationException
                                                   or TimeoutException
@@ -1749,21 +1765,6 @@ public sealed class DebloatEngine
                         continue;
                     }
 
-                    if (!os.IsElevated)
-                    {
-                        opResults.Add(new RollbackOpResult
-                        {
-                            FullPath = f.FeatureName,
-                            Status = "WillRestore",
-                            RestoredExisted = true,
-                            RestoredKind = "OptionalFeature",
-                            RestoredValue = f.OriginalState,
-                            Message = "Run as Administrator to inspect or restore Windows Optional Features."
-                        });
-                        itemRestored = true;
-                        continue;
-                    }
-
                     bool existsNow = liveFeatureLookup.TryGetValue(f.FeatureName, out var liveFeat);
                     string actualState = existsNow ? liveFeat!.State : "NotPresent";
                     bool matchesApplied = existsNow && OptionalFeatureEngine.StatesEquivalent(actualState, f.AppliedState);
@@ -1778,11 +1779,14 @@ public sealed class DebloatEngine
 
                     if (!existsNow)
                     {
+                        itemHasConflict = true;
+                        conflictCount++;
                         opResults.Add(new RollbackOpResult
                         {
                             FullPath = f.FeatureName,
-                            Status = "SkippedUnchanged",
-                            Message = "Optional feature no longer exists on this system."
+                            Status = "Conflict",
+                            ForceBlocked = true,
+                            Message = "Optional feature no longer exists. The snapshot cannot recreate it."
                         });
                         continue;
                     }
@@ -2098,6 +2102,7 @@ public sealed class DebloatEngine
                         ProvisionedRemoved = rec.ProvisionedRemoved,
                         CurrentUserInstalledNow = live.CurrentUserInstalled,
                         ProvisionedInstalledNow = live.ProvisionedInstalled,
+                        ProvisioningUnknown = live.ProvisioningUnknown,
                         StagedForOfflineRegister = live.StagedForAllUsers,
                         StoreId = rec.StoreId,
                         WinGetId = rec.WinGetId,
@@ -2112,6 +2117,8 @@ public sealed class DebloatEngine
         }
 
         reversedResults.Reverse();
+        foreach (var item in reversedResults.Where(r => r.Kind is "registry" or "scheduled-task" or "optional-feature"))
+            item.CanForce = item.Operations?.Any(o => o.Status == "Conflict" && !o.ForceBlocked) == true;
 
         if (!dryRun && restartExplorer && reversedResults.Any(r => r.Status is "Restored" or "RestoredForced"))
             RestartExplorerProcess();

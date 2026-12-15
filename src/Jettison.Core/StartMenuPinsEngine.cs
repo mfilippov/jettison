@@ -351,7 +351,7 @@ public static class StartMenuPinsEngine
             conflict = "Start layout changed after Apply or could not be verified.";
 
         if (conflict != null)
-            return MakeRollbackResult(rec, "Conflict", conflict);
+            return MakeRollbackResult(rec, "Conflict", conflict, canForce: true);
 
         bool anyNeedsRestore = userNeedsRestore || defaultNeedsRestore || policyNeedsRestore || markerNeedsRestore;
         if (!anyNeedsRestore)
@@ -446,8 +446,9 @@ public static class StartMenuPinsEngine
         return MakeRollbackResult(rec, "Restored", note);
     }
 
-    private static RollbackItemResult MakeRollbackResult(AppliedItemRecord rec, string status, string note) => new()
+    private static RollbackItemResult MakeRollbackResult(AppliedItemRecord rec, string status, string note, bool canForce = false) => new()
     {
+        CanForce = canForce,
         Id = rec.Id,
         Title = rec.Title,
         Category = rec.Category,
