@@ -25,6 +25,9 @@ $version = ($csprojXml.Project.PropertyGroup.Version | Where-Object { $_ } | For
 if (-not $version) {
     throw "Could not read <Version> from $proj"
 }
+if ($env:GITHUB_REF -like 'refs/tags/v*' -and $env:GITHUB_REF -cne "refs/tags/v$version") {
+    throw "Release tag '$env:GITHUB_REF' does not match project version v$version."
+}
 
 $dotnet = (Get-Command dotnet.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source)
 if (-not $dotnet -and (Test-Path "$root\.dotnet\dotnet.exe")) {
