@@ -18,6 +18,8 @@ public sealed class DebloatEngine
     public bool IncludeSystemTasks { get; init; }
     internal string? SystemFolderPathOverride { get; init; }
     internal bool? IsElevatedOverride { get; init; }
+    internal Func<IEnumerable<string>, IReadOnlyDictionary<string, string?>?, Dictionary<string, AppxItemState>> QueryPackages { get; init; } = AppxEngine.QueryBatch;
+    internal Action<string, bool, bool> RemovePackage { get; init; } = AppxEngine.RemovePackage;
     internal Func<SystemFolderState>? SystemFolderScanOverride { get; init; }
     internal Func<AppliedSystemFolderRecord>? SystemFolderApplyOverride { get; init; }
     internal Func<AppliedItemRecord, bool, bool, RollbackItemResult>? SystemFolderRollbackOverride { get; init; }
@@ -384,7 +386,8 @@ public sealed class DebloatEngine
                     {
                         ObjectType = "AppxProvisionedPackage (NewUsers)",
                         Target = a.ProvisionedPackageName ?? item.PackageName ?? "",
-                        Action = a.ProvisionedInstalled ? "Remove-AppxProvisionedPackage -Online" : "NoOp (not provisioned)"
+                        Action = a.ProvisioningUnknown ? "Unknown (run as administrator to check provisioning)" :
+                            a.ProvisionedInstalled ? "Remove-AppxProvisionedPackage -Online" : "NoOp (not provisioned)"
                     });
                 }
             }
@@ -403,6 +406,7 @@ public sealed class DebloatEngine
                 Eligible = scan.Eligible,
                 EligibilityNotes = scan.EligibilityNotes,
                 WillChange = willChange,
+                AppxRemoval = willChange ? AppxRemoval.Needed(item, scan.AppxState) : default,
                 RebootRequirement = item.RebootRequirement,
                 RollbackMethod = item.RollbackMethod,
                 RollbackNotes = item.RollbackNotes,
@@ -436,7 +440,8 @@ public sealed class DebloatEngine
         string? runId = null,
         bool restartExplorer = false,
         Action<string, int, int>? progress = null,
-        Func<AppliedOneDriveRecord>? oneDriveApplyOverride = null)
+        Func<AppliedOneDriveRecord>? oneDriveApplyOverride = null,
+        PlanReport? confirmedPlan = null)
     {
         var os = GetEffectiveOsInfo();
         var items = ResolveItems(profileId, categories, itemIds);
@@ -474,6 +479,17 @@ public sealed class DebloatEngine
         }
 
         var appxBeforeAll = QueryAppxForItems(items);
+        if (confirmedPlan is not null)
+        {
+            var approved = confirmedPlan.Items.ToDictionary(x => x.Id, StringComparer.OrdinalIgnoreCase);
+            foreach (var item in items.Where(i => i.Kind == "appx" && !string.IsNullOrWhiteSpace(i.PackageName)))
+            {
+                if (!appxBeforeAll.TryGetValue(item.PackageName!, out var live) ||
+                    !approved.TryGetValue(item.Id, out var row) ||
+                    !row.AppxRemoval.Covers(AppxRemoval.Needed(item, live)))
+                    throw new InvalidOperationException($"Package state changed for {item.Id}. Review a new plan before applying.");
+            }
+        }
         var tasksBeforeAll = QueryScheduledTasksForItems(items);
         var (featuresBeforeAll, _) = QueryOptionalFeaturesForItems(items, os);
         var (capsBeforeAll, _) = QueryCapabilitiesForItems(items, os);
@@ -829,9 +845,7 @@ public sealed class DebloatEngine
             }
             else if (item.Kind == "appx" && !string.IsNullOrWhiteSpace(item.PackageName))
             {
-                var before = appxBeforeAll.TryGetValue(item.PackageName, out var st)
-                    ? st
-                    : new AppxItemState { PackageName = item.PackageName };
+                var before = appxBeforeAll[item.PackageName];
 
                 bool needUser = item.RemoveCurrentUser && before.CurrentUserInstalled;
                 bool needProv = item.RemoveProvisioned && before.ProvisionedInstalled;
@@ -847,7 +861,7 @@ public sealed class DebloatEngine
                         r.CurrentUserRemoved = needUser;
                         r.ProvisionedRemoved = needProv;
                     });
-                    AppxEngine.RemovePackage(item.PackageName, needUser, needProv);
+                    RemovePackage(item.PackageName, needUser, needProv);
                 }
 
                 bool itemChanged = needUser || needProv;
@@ -1060,7 +1074,7 @@ public sealed class DebloatEngine
                 r => r.PackageName!,
                 r => r.Before?.CurrentUserFamilyName,
                 StringComparer.OrdinalIgnoreCase);
-            var afterMap = AppxEngine.QueryBatch(appxRecords.Select(r => r.PackageName!), knownPfns);
+            var afterMap = QueryPackages(appxRecords.Select(r => r.PackageName!), knownPfns);
             var itemSpecMap = items.ToDictionary(i => i.Id, StringComparer.OrdinalIgnoreCase);
 
             // Handle online Store background-update race (e.g. MSTeams stub finishing an update mid-batch):
@@ -1069,17 +1083,17 @@ public sealed class DebloatEngine
             foreach (var rec in appxRecords)
             {
                 var spec = itemSpecMap[rec.Id];
-                var after = afterMap.TryGetValue(rec.PackageName!, out var aft)
-                    ? aft
-                    : new AppxItemState { PackageName = rec.PackageName! };
-                bool userLeft = spec.RemoveCurrentUser && after.CurrentUserInstalled;
-                bool provLeft = spec.RemoveProvisioned && after.ProvisionedInstalled;
+                var after = afterMap[rec.PackageName!];
+                var (userLeft, provLeft) = AppxRemoval.Retry(rec, after);
+                if (!new AppxRemoval(rec.CurrentUserRemoved, rec.ProvisionedRemoved).Covers(AppxRemoval.Needed(spec, after)))
+                {
+                    rec.Status = "Failed";
+                    rec.After = after;
+                    rec.Reason = "A new package installation appeared outside the original removal scope. Review a new plan.";
+                    continue;
+                }
                 if (userLeft || provLeft)
                 {
-                    // A Store update may have introduced a scope absent in the first query.
-                    rec.CurrentUserRemoved |= userLeft;
-                    rec.ProvisionedRemoved |= provLeft;
-                    rec.Changed = anyChanged = true;
                     rec.Status = "PendingVerification";
                     journal.Save(new ApplyReport
                     {
@@ -1087,7 +1101,7 @@ public sealed class DebloatEngine
                         OS = os, SnapshotPath = snapPath, SnapshotAction = "Incomplete",
                         AnyChanged = true, Items = itemRecords
                     });
-                    AppxEngine.RemovePackage(rec.PackageName!, userLeft, provLeft);
+                    RemovePackage(rec.PackageName!, userLeft, provLeft);
                     raced.Add(rec);
                 }
                 else
@@ -1098,13 +1112,11 @@ public sealed class DebloatEngine
 
             if (raced.Count > 0)
             {
-                var recheckMap = AppxEngine.QueryBatch(raced.Select(r => r.PackageName!), knownPfns);
+                var recheckMap = QueryPackages(raced.Select(r => r.PackageName!), knownPfns);
                 foreach (var rec in raced)
                 {
                     var spec = itemSpecMap[rec.Id];
-                    var after = recheckMap.TryGetValue(rec.PackageName!, out var aft)
-                        ? aft
-                        : new AppxItemState { PackageName = rec.PackageName! };
+                    var after = recheckMap[rec.PackageName!];
                     rec.After = after;
                     if (spec.RemoveCurrentUser && after.CurrentUserInstalled)
                         throw new InvalidOperationException($"Failed to remove current-user Appx package {rec.PackageName}.");
@@ -1224,6 +1236,14 @@ public sealed class DebloatEngine
         else
         {
             liveAppx = AppxEngine.QueryBatch(appxItems.Select(r => r.PackageName!), knownPfns);
+        }
+
+        foreach (var item in snapItems.Where(r => r.Kind == "appx" && r.Changed))
+        {
+            if (item.PackageName is null || !liveAppx.TryGetValue(item.PackageName, out var state))
+                throw new InvalidOperationException($"Missing Appx inventory for {item.Id}.");
+            if (item.ProvisionedRemoved && state.ProvisioningUnknown)
+                throw new UnauthorizedAccessException("Run rollback as administrator to verify Appx provisioning.");
         }
 
         bool hasTaskItems = snapItems.Any(r => r.Kind == "scheduled-task" && (r.TaskOperations?.Any(t => t.Changed) ?? false));
@@ -1960,9 +1980,7 @@ public sealed class DebloatEngine
                 }
                 else
                 {
-                    var live = rec.PackageName is not null && liveAppx.TryGetValue(rec.PackageName, out var l)
-                        ? l
-                        : new AppxItemState { PackageName = rec.PackageName ?? "" };
+                    var live = liveAppx[rec.PackageName!];
 
                     bool checkCurrentUser = rec.CurrentUserRemoved || !rec.ProvisionedRemoved;
                     bool missingCurrentUser = checkCurrentUser && !live.CurrentUserInstalled;
@@ -2195,13 +2213,13 @@ public sealed class DebloatEngine
         return (doc, valid, unknown);
     }
 
-    private static Dictionary<string, AppxItemState> QueryAppxForItems(IEnumerable<CatalogItem> items)
+    private Dictionary<string, AppxItemState> QueryAppxForItems(IEnumerable<CatalogItem> items)
     {
         var pkgs = items
             .Where(i => i.Kind == "appx" && !string.IsNullOrWhiteSpace(i.PackageName))
             .Select(i => i.PackageName!)
             .ToList();
-        return pkgs.Count == 0 ? new Dictionary<string, AppxItemState>(StringComparer.OrdinalIgnoreCase) : AppxEngine.QueryBatch(pkgs);
+        return pkgs.Count == 0 ? new Dictionary<string, AppxItemState>(StringComparer.OrdinalIgnoreCase) : QueryPackages(pkgs, null);
     }
 
     private static List<ScheduledTaskLiveInfo> QueryScheduledTasksForItems(IEnumerable<CatalogItem> items)
@@ -2589,11 +2607,9 @@ public sealed class DebloatEngine
 
         if (item.Kind == "appx" && !string.IsNullOrWhiteSpace(item.PackageName))
         {
-            var st = appxStates.TryGetValue(item.PackageName, out var s)
-                ? s
-                : new AppxItemState { PackageName = item.PackageName };
+            var st = appxStates[item.PackageName];
             bool userOk = !item.RemoveCurrentUser || !st.CurrentUserInstalled;
-            bool provOk = !item.RemoveProvisioned || !st.ProvisionedInstalled;
+            bool provOk = !item.RemoveProvisioned || (!st.ProvisioningUnknown && !st.ProvisionedInstalled);
 
             return new ItemScanResult
             {

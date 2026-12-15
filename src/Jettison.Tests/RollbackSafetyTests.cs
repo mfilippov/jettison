@@ -435,6 +435,12 @@ public sealed class RollbackSafetyTests : IDisposable
 
         var engine = new DebloatEngine(stateDir: _stateDir);
 
+        Assert.Throws<InvalidOperationException>(() => engine.Rollback(
+            runId: "appx-prov-01", dryRun: true, appxQueryOverride: (_, _) => new()));
+        Assert.Throws<UnauthorizedAccessException>(() => engine.Rollback(
+            runId: "appx-prov-01", dryRun: true, appxQueryOverride: (names, _) =>
+                names.ToDictionary(name => name, name => new AppxItemState { PackageName = name, ProvisioningUnknown = true })));
+
         // Case 1: Current user reinstalled app, but machine provisioning is still missing
         var rbUserReinstalled = engine.Rollback(
             runId: "appx-prov-01",

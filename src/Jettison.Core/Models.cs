@@ -155,6 +155,7 @@ public sealed class RegistryOpScanResult
 
 public sealed class AppxItemState
 {
+    public bool ProvisioningUnknown { get; set; }
     public string PackageName { get; set; } = "";
     public bool CurrentUserInstalled { get; set; }
     public string? CurrentUserFullName { get; set; }
@@ -476,6 +477,8 @@ public sealed class PlanTarget
 
 public sealed class PlanItemResult
 {
+    // Runtime authorization from this preview. Never infer it from localized target text.
+    [JsonIgnore] internal AppxRemoval AppxRemoval { get; set; }
     public string Id { get; set; } = "";
     public string Title { get; set; } = "";
     public string Category { get; set; } = "";

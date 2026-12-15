@@ -1123,6 +1123,7 @@ public sealed class MainViewModel : ObservableObject
         {
             var report = await Task.Run(() => _engine.Apply(
                 itemIds: capturedIds,
+                confirmedPlan: plan.Report,
                 runId: runId,
                 restartExplorer: restartExplorer,
                 progress: (title, cur, total) =>
