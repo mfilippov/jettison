@@ -51,11 +51,23 @@ public sealed class CatalogItemVm : ObservableObject
         _ => Scan.Scope
     };
     public string Risk => Scan.Risk.ToUpperInvariant();
-    public bool IsMediumRisk => Scan.Risk.Equals("medium", StringComparison.OrdinalIgnoreCase);
+    public bool IsMediumRisk => string.Equals(Scan.Risk, "medium", StringComparison.OrdinalIgnoreCase);
+    public bool IsHighRisk => string.Equals(Scan.Risk, "high", StringComparison.OrdinalIgnoreCase);
+    public string RiskBadgeText => IsHighRisk
+        ? AppStrings.Current.HighRiskBadge
+        : IsMediumRisk
+            ? AppStrings.Current.MediumRiskBadge
+            : "";
+    public string RiskBadgeToolTip => IsHighRisk
+        ? AppStrings.Current.HighRiskToolTip
+        : IsMediumRisk
+            ? AppStrings.Current.MediumRiskToolTip
+            : "";
     public string RebootRequirement => Scan.RebootRequirement;
     public string RollbackMethod => Scan.RollbackMethod;
     public string RollbackLabel => Scan.RollbackMethod switch
     {
+        OneDriveEngine.IrreversibleCacheRollbackMethod => AppStrings.Current.IsRussian ? "Безвозвратная очистка" : "Irreversible cleanup",
         "RestoreRegistrySnapshot" => AppStrings.Current.RollbackRegistry,
         "RestoreSystemFolderAttributes" => AppStrings.Current.IsRussian ? "Возврат атрибутов папки" : "Restore folder attributes",
         "RestoreTaskState" or "RestoreScheduledTaskSnapshot" => AppStrings.Current.RollbackTask,
@@ -135,6 +147,8 @@ public sealed class CatalogItemVm : ObservableObject
         Notify(nameof(ScopeLabel));
         Notify(nameof(RollbackLabel));
         Notify(nameof(StatusText));
+        Notify(nameof(RiskBadgeText));
+        Notify(nameof(RiskBadgeToolTip));
     }
 
     public Brush StatusBackground => !Eligible
@@ -231,7 +245,7 @@ public sealed class CatalogItemVm : ObservableObject
                 var a = Scan.AppxState;
                 lines.Add($"Package: {a.PackageName}");
                 lines.Add($"CurrentUser: {(a.CurrentUserInstalled ? $"Installed ({a.CurrentUserVersion})" : "Not installed")}");
-                lines.Add($"Provisioned (new users): {(a.ProvisionedInstalled ? $"Installed ({a.ProvisionedVersion})" : "Not provisioned")}");
+                lines.Add($"Provisioned (new users): {(a.ProvisioningUnknown ? "Unknown (run as administrator to check provisioning)" : a.ProvisionedInstalled ? $"Installed ({a.ProvisionedVersion})" : "Not provisioned")}");
                 lines.Add($"Local AppData: {(a.AppDataExists ? $"Present ({a.AppDataPath})" : "Absent")}");
             }
             lines.Add($"Rollback: {RollbackNotes}");
@@ -285,9 +299,12 @@ public sealed class RollbackItemVm
             }
             if (Item.Kind == "appx")
             {
+                if (Item.Status == "SkippedUnchanged")
+                    return AppStrings.Current.IsRussian ? "Пакет не изменялся." : "Package was unchanged.";
                 if (Item.ProvisionedRemoved && !Item.ProvisionedInstalledNow && Item.Note is not null)
                     return Item.Note;
-                return $"Package={Item.PackageName} | CurrentUserNow={Item.CurrentUserInstalledNow} | ProvisionedNow={Item.ProvisionedInstalledNow} | AppDataBefore={Item.AppDataExistedBefore} -> Now={Item.AppDataExistsNow}";
+                var provisioning = Item.ProvisioningUnknown ? "Unknown" : Item.ProvisionedInstalledNow.ToString();
+                return $"Package={Item.PackageName} | CurrentUserNow={Item.CurrentUserInstalledNow} | ProvisionedNow={provisioning} | AppDataBefore={Item.AppDataExistedBefore} -> Now={Item.AppDataExistsNow}";
             }
             if (Item.Kind == "onedrive-uninstall")
             {
@@ -647,7 +664,10 @@ public sealed class MainViewModel : ObservableObject
     public bool HasRollbackConflicts => HasMatchingPreview && CountRollbackConflicts(SelectedRunPreview!) > 0;
     public bool HasRollbackFailures => HasMatchingPreview && CountFailedRollbackItems(SelectedRunPreview!) > 0;
     public bool CanRollbackSafe => IsIdle && HasMatchingPreview;
-    public bool CanRollbackForce => CanRollbackSafe && HasRollbackConflicts;
+    public bool CanRollbackForce => CanRollbackSafe && HasOverridableConflict(SelectedRunPreview!);
+
+    private static bool HasOverridableConflict(RollbackReport report) =>
+        report.Items.Any(i => i.CanForce);
     public bool RollbackRestartExplorer { get => _rollbackRestartExplorer; set => SetField(ref _rollbackRestartExplorer, value); }
 
     public string RollbackBannerGlyph
@@ -823,6 +843,8 @@ public sealed class MainViewModel : ObservableObject
             throw new InvalidOperationException("Wait for the current operation to finish before exporting an audit report.");
         if (_lastScanReport is null)
             throw new InvalidOperationException("Run a scan first before exporting an audit report.");
+
+        CliCommandParser.ValidateOutputPathSafety(filePath, "audit report export", _engine.StateDir);
 
         if (filePath.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
         {
@@ -1247,7 +1269,7 @@ public sealed class MainViewModel : ObservableObject
         {
             return null;
         }
-        if (force && CountRollbackConflicts(preview) == 0)
+        if (force && !HasOverridableConflict(preview))
             return null;
 
         var runId = preview.RunId;

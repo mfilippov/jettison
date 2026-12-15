@@ -91,8 +91,14 @@ public sealed class AppStrings : INotifyPropertyChanged
     public string ClearSearchToolTip => T("Clear search", "Очистить поиск");
 
     // Catalog Cards & Empty State
-    public string OptInBadge => T("Opt-in", "Опция");
-    public string OptInToolTip => T("Opt-in medium-impact tweak (fully reversible)", "Опциональный твик среднего влияния (полностью обратимый)");
+    public string MediumRiskBadge => T("Medium risk", "Средний риск");
+    public string MediumRiskToolTip => T(
+        "Medium-impact opt-in change. Check the recovery method and details before applying.",
+        "Опциональное изменение среднего риска. Перед применением проверьте способ восстановления и подробности.");
+    public string HighRiskBadge => T("High risk", "Высокий риск");
+    public string HighRiskToolTip => T(
+        "High-impact opt-in change. Check the recovery method and details before applying.",
+        "Опциональное изменение высокого риска. Перед применением проверьте способ восстановления и подробности.");
     public string AdminRequiredToolTip => T("Requires Administrator elevation", "Требуются права администратора");
     public string DetailsHeader => T("Details & targets", "Детали и цели");
     public string EmptyCatalogTitle => T("No tweaks match the current filter.", "Нет твиков по текущему фильтру.");
@@ -430,16 +436,16 @@ public sealed class AppStrings : INotifyPropertyChanged
         $"Не удалось загрузить предпросмотр отката для «{runId}»: {error} Откат отключён до успешной проверки снимка.");
 
     public string FormatRollbackBannerConflicts(int conflicts, int willRestore, int reinstall) => T(
-        $"{conflicts} conflict(s) detected (modified externally after Apply). Safe Rollback preserves conflicts; Force Rollback overwrites them. ({willRestore} clean to restore, {reinstall} item(s) require reinstall.)",
-        $"Обнаружено конфликтов: {conflicts} (изменено извне после применения). Безопасный откат сохранит их; принудительный перезапишет. (Готово к откату: {willRestore}, требуют переустановки: {reinstall}.)");
+        $"{conflicts} conflict(s). Force can overwrite external edits but cannot recreate missing tasks or features. Ready to restore {willRestore}. Reinstallation required for {reinstall}.",
+        $"Конфликтов {conflicts}. Принудительный откат может перезаписать правки, но не воссоздаст отсутствующие задания или компоненты. Готово к откату {willRestore}, требуют переустановки {reinstall}.");
 
     public string FormatRollbackBannerFailures(int failed, int willRestore, int reinstall) => T(
         $"{failed} item(s) failed rollback inspection (I/O or permission error; Force Rollback will not fix these). ({willRestore} ready to restore, {reinstall} item(s) require reinstall.)",
         $"Ошибок проверки отката: {failed} (ошибка ввода-вывода или доступа; принудительный откат их не исправит). (Готово к откату: {willRestore}, требуют переустановки: {reinstall}.)");
 
     public string FormatRollbackBannerConflictsAndFailures(int conflicts, int failed, int willRestore, int reinstall) => T(
-        $"{conflicts} conflict(s) detected and {failed} item(s) failed inspection. Safe Rollback preserves conflicts; Force Rollback overwrites conflicts only (not I/O or permission failures). ({willRestore} clean to restore, {reinstall} item(s) require reinstall.)",
-        $"Обнаружено конфликтов: {conflicts}, ошибок проверки: {failed}. Безопасный откат сохранит конфликты; принудительный перезапишет только конфликты (не ошибки ввода-вывода/доступа). (Готово к откату: {willRestore}, требуют переустановки: {reinstall}.)");
+        $"{conflicts} conflict(s) and {failed} failed checks. Force cannot fix access errors or recreate missing tasks or features. Ready to restore {willRestore}. Reinstallation required for {reinstall}.",
+        $"Конфликтов {conflicts}, ошибок проверки {failed}. Принудительный откат не исправит ошибки доступа и не воссоздаст отсутствующие задания или компоненты. Готово к откату {willRestore}, требуют переустановки {reinstall}.");
 
     public string FormatRollbackBannerClean(int willRestore, int reinstall) => T(
         $"Clean rollback ready: {willRestore} item(s) will be restored with 0 conflicts; {reinstall} item(s) marked ReinstallRequired.",

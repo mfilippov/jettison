@@ -47,7 +47,17 @@ public partial class MainWindow : Window
                 int userSeparator = _vm.OsBanner.LastIndexOf("  ·  ", StringComparison.Ordinal);
                 if (userSeparator >= 0) _vm.OsBanner = _vm.OsBanner[..userSeparator];
                 await Task.Delay(350);
-                RenderWindowToPng(_screenshotOutPath);
+                try
+                {
+                    Jettison.Core.CliCommandParser.ValidateOutputPathSafety(_screenshotOutPath, "--ui-screenshot");
+                    RenderWindowToPng(_screenshotOutPath);
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine(ex.Message);
+                    Application.Current.Shutdown(1);
+                    return;
+                }
                 Close();
             }
         };
@@ -85,6 +95,8 @@ public partial class MainWindow : Window
                 _vm.SetThemeMode(args[i + 1]);
             else if (args[i].Equals("--ui-lang", StringComparison.OrdinalIgnoreCase))
                 _vm.SetLanguage(args[i + 1]);
+            else if (args[i].Equals("--ui-search", StringComparison.OrdinalIgnoreCase))
+                _vm.SearchText = args[i + 1];
             else if (args[i].Equals("--ui-section", StringComparison.OrdinalIgnoreCase))
             {
                 var sec = args[i + 1].ToLowerInvariant();
@@ -132,7 +144,7 @@ public partial class MainWindow : Window
             Brush? bg = Background;
             if (bg is null || (bg is SolidColorBrush scb && scb.Color.A == 0))
             {
-                bg = _vm.CurrentForcedDarkMode == true
+                bg = (_vm.CurrentForcedDarkMode ?? WindowBackdropHelper.IsSystemDarkMode())
                     ? new SolidColorBrush(Color.FromRgb(32, 32, 32))
                     : new SolidColorBrush(Color.FromRgb(243, 243, 243));
             }
@@ -372,10 +384,10 @@ public partial class MainWindow : Window
             if (apply is null) return;
 
             int applied = apply.Items.Count(i => i.Status == "Applied");
-            int already = apply.Items.Count(i => i.Status == "AlreadyCompliant");
+            int already = apply.Items.Count(i => i.Status is "AlreadyCompliant" or "SkippedByPlan");
             int skipped = apply.Items.Count(i => i.Status is "SkippedIneligible" or "SkippedMdmManaged");
             var failedItems = apply.Items.Where(i => i.Status == "Failed").ToList();
-            var summary = $"Apply {(failedItems.Count > 0 ? "completed with errors" : "complete")} (RunId: {apply.RunId}).\nApplied: {applied}\nAlready compliant: {already}";
+            var summary = $"Apply {(failedItems.Count > 0 ? "completed with errors" : "complete")} (RunId: {apply.RunId}).\nApplied: {applied}\nNo action needed in plan: {already}";
             if (skipped > 0)
                 summary += $"\nSkipped: {skipped}\n" + string.Join("\n", apply.Items
                     .Where(i => i.Status is "SkippedIneligible" or "SkippedMdmManaged")
@@ -417,7 +429,7 @@ public partial class MainWindow : Window
             if (failedItems.Count > 0 && conflicts > 0)
             {
                 msg = $"Rollback for '{report.RunId}' completed with {conflicts} conflict(s) skipped and {failedItems.Count} failed item(s) (Restored: {restored}).\n"
-                    + "External edits were preserved; 'Force Rollback' can overwrite conflicts only, not I/O or permission failures.\n\n"
+                    + "Review the affected items. Force cannot recreate missing tasks or features.\n\n"
                     + "Failed:\n" + string.Join("\n", failedItems.Select(f => $"  • {f.Id}: {f.Note ?? "Rollback failed."}"));
                 icon = MessageBoxImage.Warning;
             }
@@ -429,7 +441,7 @@ public partial class MainWindow : Window
             }
             else if (conflicts > 0)
             {
-                msg = $"Rollback for '{report.RunId}' completed with {conflicts} conflict(s) skipped (external edits were preserved).\nUse 'Force Rollback' if you want to overwrite those values.";
+                msg = $"Rollback for '{report.RunId}' skipped {conflicts} conflict(s).\nReview the details. Force cannot recreate missing tasks or features.";
                 icon = MessageBoxImage.Warning;
             }
             else

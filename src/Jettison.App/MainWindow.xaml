@@ -359,10 +359,16 @@
                                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"
                                                                 VerticalAlignment="Center" Margin="10,0,0,0">
                                                         <Border Padding="7,2" CornerRadius="10" Margin="0,0,6,0"
+                                                                Background="#33C42B1C"
+                                                                Visibility="{Binding IsHighRisk, Converter={StaticResource BoolToVis}}"
+                                                                ToolTip="{Binding RiskBadgeToolTip}">
+                                                            <TextBlock Text="{Binding RiskBadgeText}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                                                        </Border>
+                                                        <Border Padding="7,2" CornerRadius="10" Margin="0,0,6,0"
                                                                 Background="#33CA5010"
                                                                 Visibility="{Binding IsMediumRisk, Converter={StaticResource BoolToVis}}"
-                                                                ToolTip="{Binding DataContext.Loc.OptInToolTip, RelativeSource={RelativeSource AncestorType=Window}}">
-                                                            <TextBlock Text="{Binding DataContext.Loc.OptInBadge, RelativeSource={RelativeSource AncestorType=Window}}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource SystemFillColorCautionBrush}" />
+                                                                ToolTip="{Binding RiskBadgeToolTip}">
+                                                            <TextBlock Text="{Binding RiskBadgeText}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource SystemFillColorCautionBrush}" />
                                                         </Border>
                                                         <TextBlock Text="&#xE83D;" FontFamily="{StaticResource FluentIconFont}"
                                                                    FontSize="12" Opacity="0.6" VerticalAlignment="Center" Margin="0,0,7,0"

@@ -57,7 +57,7 @@ internal static class WindowBackdropHelper
         catch { }
     }
 
-    private static bool IsSystemDarkMode()
+    internal static bool IsSystemDarkMode()
     {
         try
         {
