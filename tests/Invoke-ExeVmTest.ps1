@@ -1,6 +1,8 @@
 ﻿# Full end-to-end verification of the single-file self-contained trimmed Jettison.exe
 # inside a clean offline Windows 11 ARM64 VM (NO .NET runtime installed in the guest!).
-# Uploads ONLY dist\win-arm64\Jettison.exe and verifies:
+# -CheckRecovery instead runs isolated recovery probes and uploads a private
+# Release test runner. Do not prime PcaSvc before the profile persistence test.
+# The default run uploads only dist\win-arm64\Jettison.exe and verifies:
 #   1. CLI --scan / --plan / --apply (registry + scheduled-task + appx items)
 #   2. Real Windows reboot + persistence (all items compliant post-reboot)
 #   3. Idempotent re-apply + HKCU & HKLM external edit conflict detection (exit 2)
@@ -21,10 +23,14 @@ param(
     [int]$QgaPort = 4544,
     [int]$QmpPort = 4545,
     [switch]$KeepOverlay,
-    [switch]$CheckAllStartup
+    [switch]$CheckAllStartup,
+    [switch]$CheckRecovery
 )
 $ErrorActionPreference = 'Stop'
 
+if ($CheckRecovery -and $CheckAllStartup) {
+    throw 'Use separate disposable VMs for -CheckRecovery and -CheckAllStartup.'
+}
 if ($CheckAllStartup -and ($Profile -ine 'all')) {
     throw "-CheckAllStartup requires -Profile all (got -Profile '$Profile')."
 }
@@ -278,6 +284,65 @@ function Wait-GuestAfterReboot(
     throw "Timed out waiting for tester logon after reboot."
 }
 
+function Invoke-RecoveryGuestCheck {
+    $bundle = & "$PSScriptRoot\New-GuestTestBundle.ps1" -OutDir $OutDir
+    Write-Output "Uploading private offline test runner..."
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $invoker -QgaPort $QgaPort -Upload $bundle -GuestPath 'C:\Tools\runner.zip' -TimeoutSec 480 | Out-Null
+    if ($LASTEXITCODE) { throw "Could not transfer test runner" }
+    $suite = Invoke-GuestPs @'
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.Compression.ZipFile]::ExtractToDirectory('C:\Tools\runner.zip','C:\Tools\recovery')
+Set-Location C:\Tools\recovery
+$env:DOTNET_ROOT = (Get-Location).Path
+$env:PATH = "$env:DOTNET_ROOT;$env:PATH"
+& .\dotnet.exe .\runner\vstest.console.dll .\suite\Jettison.Tests.dll /Logger:trx /ResultsDirectory:C:\Windows\Temp\exe-test\results
+'@ -AsTester -TimeoutSec 480 -AllowNonZero
+    Write-Output $suite.Output
+    Assert-Check 'Offline guest executes Release test suite' ($suite.ExitCode -eq 0 -and
+        $suite.Output -match 'Passed!\s+- Failed:\s+0, Passed:\s+[1-9]\d*, Skipped:\s+0,')
+
+
+    $scope = '--state-dir C:\Windows\Temp\exe-test\ownership --run-id owner'
+    $original = Run-GuestExe "--apply --item ui.hide-taskview-button $scope"
+    Assert-Check 'Tester created a current-user change' ($original.Output -match '=> Applied')
+    $root = 'C:\Windows\Temp\exe-test\ownership'
+    $snapshot = "$root\owner\snapshot.json"
+    $before = Invoke-GuestPs "(Get-FileHash '$snapshot').Hash" -AsTester
+    $collision = Run-GuestExe "--rollback --dry-run $scope --json-out $snapshot" -AllowNonZero
+    $after = Invoke-GuestPs "(Get-FileHash '$snapshot').Hash" -AsTester
+    Assert-Check 'Dry-run cannot overwrite snapshot' ($collision.ExitCode -ne 0 -and $before.Output -match '[0-9a-f]{64}' -and $before.Output -eq $after.Output) $collision.Output
+    $null = Run-GuestExe "--apply --item ui.hide-taskview-button --state-dir $root --run-id newer"
+    $null = Run-GuestExe "--apply --item ui.hide-taskview-button $scope"
+    $report = 'C:\Windows\Temp\exe-test\implicit.json'
+    $null = Run-GuestExe "--rollback --dry-run --state-dir $root --json-out $report"
+    $implicit = Download-GuestJson $report 'implicit.json'
+    Assert-Check 'Retrying owner does not displace newer run' ($implicit.DryRun -and $implicit.RunId -eq 'newer')
+    $foreign = Run-GuestExe "--rollback --force $scope" -AsSystem -AllowNonZero
+    Assert-Check 'SYSTEM cannot force rollback of tester HKCU' ($foreign.ExitCode -eq 1 -and $foreign.Output -match 'snapshot ownership') $foreign.Output
+    $restored = Run-GuestExe "--rollback $scope"
+    Assert-Check 'Tester restores their own snapshot' ($restored.Output -match '=> Restored')
+
+    # Simulate interruption after the startup type was restored but before the service restarted.
+    $pcaBefore = Invoke-GuestPs @'
+$ErrorActionPreference = 'Stop'
+$mode = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\PcaSvc').Start
+if ($mode -notin @(2,3)) { throw "Unexpected PcaSvc mode $mode" }
+Start-Service PcaSvc
+(Get-Service PcaSvc).WaitForStatus('Running', [timespan]::FromSeconds(20))
+Write-Output "READY=$mode"
+'@ -AsTester
+    if ($pcaBefore.Output -notmatch 'READY=([23])') { throw $pcaBefore.Output }
+    $mode = if ($Matches[1] -eq '2') { 'auto' } else { 'demand' }
+    $pcaArgs = '--run-id pca-retry --state-dir C:\Windows\Temp\exe-test\pca'
+    $null = Run-GuestExe "--apply --item system.disable-health-and-insights-services $pcaArgs"
+    $partial = Invoke-GuestPs "sc.exe config PcaSvc start= $mode; (Get-Service PcaSvc).Status.ToString()" -AsTester
+    Assert-Check 'PcaSvc has original startup type but remains stopped' ($partial.Output -match 'Stopped')
+    $retry = Run-GuestExe "--rollback $pcaArgs"
+    $state = Invoke-GuestPs "(Get-Service PcaSvc).Status.ToString()" -AsTester
+    Assert-Check 'Retry starts PcaSvc even with matching registry value' ($retry.Output -match '=> Restored' -and $state.Output.Trim() -eq 'Running')
+}
+
 function Invoke-AllStartupGuestCheck {
     Write-Output "=== Standalone Mode (-CheckAllStartup): Scan & Plan (-Profile all) ==="
     $rScan1 = Run-GuestExe "--scan --profile all --include-system --json-out C:\Windows\Temp\exe-test\01-scan.json" -TimeoutSec 300
@@ -486,7 +551,11 @@ try {
     $noRun = Invoke-GuestPs "Test-Path 'C:\ProgramData\Jettison\runs\must-not-exist'"
     Assert-Check 'Invalid CLI requests create no run' ($noRun.Output.Trim() -eq 'False')
 
-    if ($CheckAllStartup) {
+    if ($CheckRecovery) {
+        Invoke-RecoveryGuestCheck
+        $sw.Stop()
+        Write-Output "=== ALL $script:Passed RECOVERY CHECKS PASSED ==="
+    } elseif ($CheckAllStartup) {
         Invoke-AllStartupGuestCheck
         $sw.Stop()
         Write-Output ""
