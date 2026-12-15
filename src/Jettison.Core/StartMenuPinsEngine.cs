@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace Jettison.Core;
 
@@ -83,7 +84,8 @@ public static class StartMenuPinsEngine
         string? userBinOverride = null,
         string? defaultBinOverride = null,
         bool skipProcessRestart = false,
-        bool skipRegistry = false)
+        bool skipRegistry = false,
+        Action<AppliedStartPinsRecord>? beforeChange = null)
     {
         if (!isElevated && userBinOverride is null)
             throw new UnauthorizedAccessException("Clearing Start Menu pins for current & new users requires Administrator elevation.");
@@ -106,7 +108,8 @@ public static class StartMenuPinsEngine
 
         var blankBytes = LoadBlankTemplateBytes();
         Directory.CreateDirectory(runDir);
-        if (File.Exists(Path.Combine(runDir, "snapshot.json")))
+        var snapshotPath = Path.Combine(runDir, "snapshot.json");
+        if (File.Exists(snapshotPath) && !IsActiveIncompleteJournalWithoutStartPins(runDir, snapshotPath, beforeChange is not null))
             throw new InvalidOperationException("Choose a new run ID to preserve the existing Start backup.");
         string? defaultBackup = null;
         string? defaultSha = null;
@@ -128,6 +131,32 @@ public static class StartMenuPinsEngine
         var policySnap = skipRegistry ? new RegistryValueSnapshot() : RegistryEngine.ReadState(PolicyHive, PolicySubKey, PolicyValueName);
         var markerSnap = skipRegistry ? new RegistryValueSnapshot() : RegistryEngine.ReadState(MarkerHive, MarkerSubKey, MarkerValueName);
 
+        AppliedStartPinsRecord CreateRecord(string status) => new()
+        {
+            UserStartBinPath = before.UserStartBinPath,
+            DefaultStartBinPath = before.DefaultStartBinPath,
+            BackupFilePath = backupPath,
+            Changed = true,
+            Status = status,
+            UserBinExistedBefore = before.UserStartBinExists,
+            OriginalUserBinSize = before.UserStartBinSize,
+            OriginalUserBinSha256 = before.UserStartBinSha256,
+            DefaultBinExistedBefore = before.DefaultStartBinExists,
+            DefaultBinWritten = true,
+            DefaultBackupFilePath = defaultBackup,
+            OriginalDefaultBinSha256 = defaultSha,
+            PolicyKeyExistedBefore = policySnap.KeyExists,
+            PolicyExistingAncestor = policySnap.ExistingAncestorSubKey,
+            PolicyValueExistedBefore = policySnap.ValueExists,
+            PolicyOriginalKind = policySnap.Kind,
+            PolicyOriginalValue = policySnap.ValueSerialized,
+            MarkerKeyExistedBefore = markerSnap.KeyExists,
+            MarkerExistingAncestor = markerSnap.ExistingAncestorSubKey,
+            MarkerValueExistedBefore = markerSnap.ValueExists,
+            MarkerOriginalKind = markerSnap.Kind,
+            MarkerOriginalValue = markerSnap.ValueSerialized
+        };
+
         // Stage both files before touching either live layout. Default may be read-only.
         var userDir = Path.GetDirectoryName(before.UserStartBinPath);
         if (!string.IsNullOrEmpty(userDir)) Directory.CreateDirectory(userDir);
@@ -143,6 +172,7 @@ public static class StartMenuPinsEngine
             if (ComputeFileSha256(before.DefaultStartBinPath) != defaultSha ||
                 ComputeFileSha256(before.UserStartBinPath) != before.UserStartBinSha256)
                 throw new IOException("Start layout changed during Apply. Retry with a new run ID.");
+            beforeChange?.Invoke(CreateRecord("PendingVerification"));
             File.Move(defaultTemp, before.DefaultStartBinPath, overwrite: before.DefaultStartBinExists);
             try
             {
@@ -167,31 +197,7 @@ public static class StartMenuPinsEngine
             RegistryEngine.WriteValue(MarkerHive, MarkerSubKey, MarkerValueName, "DWord", "1");
         }
 
-        return new AppliedStartPinsRecord
-        {
-            UserStartBinPath = before.UserStartBinPath,
-            DefaultStartBinPath = before.DefaultStartBinPath,
-            BackupFilePath = backupPath,
-            Changed = true,
-            Status = "Applied",
-            UserBinExistedBefore = before.UserStartBinExists,
-            OriginalUserBinSize = before.UserStartBinSize,
-            OriginalUserBinSha256 = before.UserStartBinSha256,
-            DefaultBinExistedBefore = before.DefaultStartBinExists,
-            DefaultBinWritten = true,
-            DefaultBackupFilePath = defaultBackup,
-            OriginalDefaultBinSha256 = defaultSha,
-            PolicyKeyExistedBefore = policySnap.KeyExists,
-            PolicyExistingAncestor = policySnap.ExistingAncestorSubKey,
-            PolicyValueExistedBefore = policySnap.ValueExists,
-            PolicyOriginalKind = policySnap.Kind,
-            PolicyOriginalValue = policySnap.ValueSerialized,
-            MarkerKeyExistedBefore = markerSnap.KeyExists,
-            MarkerExistingAncestor = markerSnap.ExistingAncestorSubKey,
-            MarkerValueExistedBefore = markerSnap.ValueExists,
-            MarkerOriginalKind = markerSnap.Kind,
-            MarkerOriginalValue = markerSnap.ValueSerialized
-        };
+        return CreateRecord("Applied");
     }
 
     public static RollbackItemResult Rollback(
@@ -322,6 +328,26 @@ public static class StartMenuPinsEngine
             """;
         var result = ScheduledTaskEngine.RunPowerShell(script, 30_000, "Start layout export");
         return result.ExitCode == 0 && result.StdOut.Trim() == "empty";
+    }
+
+    private static bool IsActiveIncompleteJournalWithoutStartPins(string runDir, string snapshotPath, bool hasCallback)
+    {
+        if (!hasCallback)
+            return false;
+        if (File.Exists(Path.Combine(runDir, "start2.bin.bak")) || File.Exists(Path.Combine(runDir, "default-start2.bin.bak")))
+            return false;
+        try
+        {
+            var snap = JsonSerializer.Deserialize(File.ReadAllText(snapshotPath), JettisonJsonContext.Default.ApplyReport);
+            return snap is not null
+                   && string.Equals(snap.SnapshotAction, "Incomplete", StringComparison.Ordinal)
+                   && !snap.Items.Any(i => string.Equals(i.Kind, "start-pins", StringComparison.OrdinalIgnoreCase)
+                                           && (i.Changed || i.StartPinsRecord is not null));
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static void StopStartMenuHost()

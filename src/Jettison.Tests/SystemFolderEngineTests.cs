@@ -545,7 +545,8 @@ public sealed class SystemFolderEngineTests
                 SystemFolderRollbackOverride = (_, _, _) => throw new IOException("simulated inetpub rollback error")
             };
             var rbFailReport = rbFailEngine.Rollback(runId: "rb-fail-run");
-            Assert.Equal(1, rbFailReport.ConflictCount);
+            Assert.Equal(0, rbFailReport.ConflictCount);
+            Assert.Equal(1, CliCommandParser.GetRollbackExitCode(rbFailReport));
             Assert.Equal("Restored", rbFailReport.Items[0].Status);
             Assert.Equal("Failed", rbFailReport.Items[1].Status);
             Assert.Equal("simulated inetpub rollback error", rbFailReport.Items[1].Note);

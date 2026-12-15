@@ -269,10 +269,10 @@ public static class SystemFolderEngine
         };
     }
 
-    public static AppliedSystemFolderRecord Apply(string id)
-        => ApplyPath(GetFolderPath(id));
+    public static AppliedSystemFolderRecord Apply(string id, Action<AppliedSystemFolderRecord>? beforeChange = null)
+        => ApplyPath(GetFolderPath(id), beforeChange);
 
-    internal static AppliedSystemFolderRecord ApplyPath(string targetPath)
+    internal static AppliedSystemFolderRecord ApplyPath(string targetPath, Action<AppliedSystemFolderRecord>? beforeChange = null)
     {
         var extPath = ToExtendedPath(targetPath);
         using var handle = CreateFileW(
@@ -388,6 +388,16 @@ public static class SystemFolderEngine
 
         // Only add FileAttributes.Hidden on the open handle; never add SYSTEM or alter timestamps.
         uint desiredAttrs = beforeAttrs | FILE_ATTRIBUTE_HIDDEN;
+        beforeChange?.Invoke(new AppliedSystemFolderRecord
+        {
+            Changed = true,
+            Status = "PendingVerification",
+            BeforeAttributes = beforeAttrs,
+            AfterAttributes = desiredAttrs,
+            VolumeSerialNumber = volSerial,
+            FileId = fileId,
+            CreationTimeUtcTicks = beforeBasic.CreationTime
+        });
         var update = new FILE_BASIC_INFO
         {
             CreationTime = 0,

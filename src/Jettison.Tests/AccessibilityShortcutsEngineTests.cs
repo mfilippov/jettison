@@ -694,7 +694,8 @@ public sealed class AccessibilityShortcutsEngineTests
                 AccessibilityShortcutsRollbackOverride = (_, _, _) => throw new IOException("simulated shortcut rollback error")
             };
             var rbFail = rbFailEngine.Rollback(runId: "acc-rb-fail");
-            Assert.Equal(1, rbFail.ConflictCount);
+            Assert.Equal(0, rbFail.ConflictCount);
+            Assert.Equal(1, CliCommandParser.GetRollbackExitCode(rbFail));
             Assert.Equal("Restored", rbFail.Items[0].Status);
             Assert.Equal("Failed", rbFail.Items[1].Status);
             Assert.Equal("simulated shortcut rollback error", rbFail.Items[1].Note);

@@ -286,7 +286,8 @@ public static class OneDriveEngine
         string? localAppDataOverride = null,
         Func<bool>? isClientRunningOverride = null,
         Func<bool>? isMachineInstalledOverride = null,
-        IReadOnlyList<OneDriveResidueManifestEntry>? residueManifestOverride = null)
+        IReadOnlyList<OneDriveResidueManifestEntry>? residueManifestOverride = null,
+        Action<AppliedOneDriveRecord>? beforeChange = null)
     {
         var checkSetupRunning = isSetupRunningOverride ?? IsOneDriveSetupRunningInCurrentSession;
         var checkClientRunning = isClientRunningOverride ?? IsOneDriveClientRunningInCurrentSession;
@@ -374,6 +375,7 @@ public static class OneDriveEngine
                 }
             }
 
+            beforeChange?.Invoke(new AppliedOneDriveRecord { Changed = true, Before = before, Status = "PendingVerification" });
             return ExecuteVerifiedResidualCleanup(
                 before,
                 didUninstall: false,
@@ -412,6 +414,7 @@ public static class OneDriveEngine
             };
         }
 
+        beforeChange?.Invoke(new AppliedOneDriveRecord { Changed = true, Before = before, Status = "PendingVerification" });
         const string uninstallArg = "/uninstall";
         int exitCode = runSetupOverride is not null
             ? runSetupOverride(before.SetupExePath, uninstallArg)

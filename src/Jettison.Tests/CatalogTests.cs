@@ -377,7 +377,19 @@ public sealed class CatalogTests
             Assert.False(before.Compliant);
             Assert.Equal(origSha, before.UserStartBinSha256);
 
-            var applied = StartMenuPinsEngine.Apply(runDir, isElevated: true, userBinOverride: userBin, defaultBinOverride: defaultBin, skipProcessRestart: true, skipRegistry: true);
+            using var journal = new ApplyJournal(tempRoot, "run");
+            journal.Save(new ApplyReport { RunId = "run", SnapshotAction = "Incomplete" });
+            bool saved = false;
+            var applied = StartMenuPinsEngine.Apply(runDir, isElevated: true, userBinOverride: userBin,
+                defaultBinOverride: defaultBin, skipProcessRestart: true, skipRegistry: true,
+                beforeChange: pending =>
+                {
+                    Assert.Equal(originalBytes, File.ReadAllBytes(userBin));
+                    Assert.Equal(originalBytes, File.ReadAllBytes(pending.BackupFilePath!));
+                    Assert.True(pending.Changed);
+                    saved = true;
+                });
+            Assert.True(saved);
             Assert.True(applied.Changed);
             Assert.Equal("Applied", applied.Status);
             Assert.True(applied.DefaultBinWritten);

@@ -94,6 +94,59 @@ public sealed class RegistryAndEngineTests : IDisposable
     }
 
     [Fact]
+    public void Plan_SharedRegistryTargetCountsOnce_AndCanStillBeSelectedSeparately()
+    {
+        WriteTestCatalog($@"{_regRoot}\Existing", $@"{_regRoot}\Absent");
+        var engine = new DebloatEngine(stateDir: _stateDir, catalogPath: _catalogPath);
+        var first = engine.Catalog.Items.Single(i => i.Id == "test.existing");
+        var second = engine.Catalog.Items.Single(i => i.Id == "test.absent");
+        second.Operations = first.Operations;
+        foreach (var order in new[] { new[] { first.Id, second.Id }, new[] { second.Id, first.Id } })
+        {
+            var plan = engine.Plan(itemIds: order);
+            Assert.Equal(1, plan.WillChangeItems);
+            Assert.True(plan.Items[0].WillChange);
+            Assert.False(plan.Items[1].WillChange);
+            Assert.Contains(order[0], Assert.Single(plan.Items[1].Targets).Action);
+            Assert.Equal(1, engine.Plan(itemIds: [order[1]]).WillChangeItems);
+        }
+    }
+
+    [Fact]
+    public void InterruptedApply_RestoresFirstWriteFromDisk_AndRejectsRetry()
+    {
+        var key = $@"{_regRoot}\Existing";
+        RegistryEngine.WriteValue("HKCU", key, "Mode", "DWord", "2");
+        WriteTestCatalog(key, $@"{_regRoot}\Absent");
+        var engine = new DebloatEngine(stateDir: _stateDir, catalogPath: _catalogPath);
+        Assert.Throws<OperationCanceledException>(() => engine.Apply(runId: "interrupted",
+            progress: (_, index, _) => { if (index == 2) throw new OperationCanceledException(); }));
+        Assert.Equal("0", RegistryEngine.ReadState("HKCU", key, "Mode").ValueSerialized);
+        var restarted = new DebloatEngine(stateDir: _stateDir, catalogPath: _catalogPath);
+        Assert.True(Assert.Single(restarted.ListRuns()).Incomplete);
+        Assert.Throws<InvalidOperationException>(() => restarted.Apply(runId: "interrupted"));
+        Assert.Equal(0, restarted.Rollback("interrupted").ConflictCount);
+        Assert.Equal("2", RegistryEngine.ReadState("HKCU", key, "Mode").ValueSerialized);
+    }
+
+    [Fact]
+    public void ExistingSnapshot_RejectsAdditionalChangesAndExternalDrift()
+    {
+        var key = $@"{_regRoot}\Existing";
+        var absent = $@"{_regRoot}\Absent";
+        WriteTestCatalog(key, absent);
+        var engine = new DebloatEngine(stateDir: _stateDir, catalogPath: _catalogPath);
+        var original = engine.Apply(itemIds: ["test.existing"], runId: "saved");
+        var bytes = File.ReadAllBytes(original.SnapshotPath);
+        Assert.Throws<InvalidOperationException>(() => engine.Apply(itemIds: ["test.absent"], runId: "saved"));
+        Assert.False(RegistryEngine.ReadState("HKCU", absent, "Flag").ValueExists);
+        RegistryEngine.WriteValue("HKCU", key, "Mode", "DWord", "3");
+        Assert.Throws<InvalidOperationException>(() => engine.Apply(itemIds: ["test.existing"], runId: "saved"));
+        Assert.Equal("3", RegistryEngine.ReadState("HKCU", key, "Mode").ValueSerialized);
+        Assert.Equal(bytes, File.ReadAllBytes(original.SnapshotPath));
+    }
+
+    [Fact]
     public void FullLifecycle_Apply_ReApply_ConflictRollback_DryRun_ForcedRollback_AndIneligible()
     {
         // Seed existing value for item 1; item 2 starts absent (multi-level); item 3 is ineligible (minBuild 999999)
@@ -152,7 +205,7 @@ public sealed class RegistryAndEngineTests : IDisposable
         // 6. Forced Rollback overrides conflict and leaves already-restored item idempotent
         var rbForce = engine.Rollback(runId: "unit-01", force: true, dryRun: false);
         Assert.Equal(0, rbForce.ConflictCount);
-        Assert.Equal("Restored", rbForce.Items.Single(i => i.Id == "test.existing").Status);
+        Assert.Equal("RestoredForced", rbForce.Items.Single(i => i.Id == "test.existing").Status);
         Assert.Equal("RestoredForced", rbForce.Items.Single(i => i.Id == "test.existing").Operations![0].Status);
         Assert.Equal("AlreadyRestored", rbForce.Items.Single(i => i.Id == "test.absent").Status);
         Assert.Equal("2", RegistryEngine.ReadState("HKCU", existingKey, "Mode").ValueSerialized);

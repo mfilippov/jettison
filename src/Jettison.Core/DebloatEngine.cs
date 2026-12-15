@@ -117,25 +117,38 @@ public sealed class DebloatEngine
         var (liveFeatures, featuresUnavailable) = QueryOptionalFeaturesForItems(items, os);
         var (liveCaps, capsUnavailable) = QueryCapabilitiesForItems(items, os);
         var planItems = new List<PlanItemResult>(items.Count);
+        var plannedWrites = new Dictionary<string, (string Kind, string Value, string Owner)>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var item in items)
         {
             var scan = ScanItem(item, os, appxStates, liveTasks, liveFeatures, featuresUnavailable, liveCaps, capsUnavailable, oneDriveScanOverride);
             var targets = new List<PlanTarget>();
+            bool willChange = !scan.Compliant && scan.Eligible;
 
             if (item.Kind == "registry" && scan.Operations is not null)
             {
+                willChange = false;
                 foreach (var o in scan.Operations)
                 {
+                    string action = o.ManagedByMdm
+                        ? $"Skipped (managed by MDM provider {o.MdmProvider})"
+                        : o.Compliant ? "NoOp (already compliant)" : $"Set {o.DesiredKind}={o.DesiredValue}";
+                    if (scan.Eligible && !o.ManagedByMdm && !o.Compliant)
+                    {
+                        if (plannedWrites.TryGetValue(o.Path, out var previous) &&
+                            previous.Kind == o.DesiredKind && previous.Value == o.DesiredValue)
+                            action = $"Covered by {previous.Owner}";
+                        else
+                        {
+                            plannedWrites[o.Path] = (o.DesiredKind, o.DesiredValue, item.Id);
+                            willChange = true;
+                        }
+                    }
                     targets.Add(new PlanTarget
                     {
                         ObjectType = "RegistryValue",
                         Target = o.Path,
-                        Action = o.ManagedByMdm
-                            ? $"Skipped (managed by MDM provider {o.MdmProvider})"
-                            : o.Compliant
-                                ? "NoOp (already compliant)"
-                                : $"Set {o.DesiredKind}={o.DesiredValue}"
+                        Action = action
                     });
                 }
             }
@@ -388,7 +401,7 @@ public sealed class DebloatEngine
                 MinBuild = item.MinBuild,
                 Eligible = scan.Eligible,
                 EligibilityNotes = scan.EligibilityNotes,
-                WillChange = !scan.Compliant && scan.Eligible,
+                WillChange = willChange,
                 RebootRequirement = item.RebootRequirement,
                 RollbackMethod = item.RollbackMethod,
                 RollbackNotes = item.RollbackNotes,
@@ -429,11 +442,34 @@ public sealed class DebloatEngine
         if (items.Any(i => i.RequiresElevation) && !os.IsElevated)
             throw new UnauthorizedAccessException("Selected items require an elevated Administrator session (HKLM policies or provisioned Appx).");
 
-        runId = string.IsNullOrWhiteSpace(runId) ? $"run-{DateTime.Now:yyyyMMdd-HHmmss}" : runId;
-        var runPath = Path.Combine(StateDir, runId);
-        var snapPath = Path.Combine(runPath, "snapshot.json");
-        bool existingSnap = File.Exists(snapPath);
-        Directory.CreateDirectory(runPath);
+        if (items.Count == 0 || itemIds is { Count: 0 })
+            throw new ArgumentException("Apply requires a nonempty selection.");
+        runId = string.IsNullOrWhiteSpace(runId) ? $"run-{DateTime.Now:yyyyMMdd-HHmmss-fff}" : runId;
+        using var journal = new ApplyJournal(StateDir, runId);
+        var runPath = journal.RunDir;
+        var snapPath = journal.SnapshotPath;
+        if (journal.Existing)
+        {
+            var saved = LoadSnapshot(runId).Snapshot;
+            if (saved.SnapshotAction == "Incomplete" ||
+                !saved.Items.Select(x => x.Id).SequenceEqual(items.Select(x => x.Id), StringComparer.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Run is incomplete or has a different selection. Use a new run ID.");
+            // A retry must be read-only even if the machine changes during this check.
+            var plan = Plan(profileId, categories, itemIds);
+            if (plan.WillChangeItems != 0)
+                throw new InvalidOperationException("This run already has a snapshot. Use a new run ID for additional changes.");
+            return new ApplyReport
+            {
+                Profile = profileId, RunId = runId, OS = os, Timestamp = DateTimeOffset.Now.ToString("o"),
+                SnapshotPath = snapPath, SnapshotAction = "PreservedExisting",
+                Items = plan.Items.Select(p => new AppliedItemRecord
+                {
+                    Id = p.Id, Category = p.Category, Title = p.Title, Kind = p.Kind, Scope = p.Scope,
+                    Status = p.Eligible ? "AlreadyCompliant" : "SkippedIneligible",
+                    Reason = p.Eligible ? null : string.Join(", ", p.EligibilityNotes)
+                }).ToList()
+            };
+        }
 
         var appxBeforeAll = QueryAppxForItems(items);
         var tasksBeforeAll = QueryScheduledTasksForItems(items);
@@ -442,9 +478,42 @@ public sealed class DebloatEngine
         var itemRecords = new List<AppliedItemRecord>(items.Count);
         bool anyChanged = false;
 
+        AppliedItemRecord? lastPending = null;
+        // A pending operation may or may not have reached Windows. Rollback compares
+        // live state with both sides of each operation before restoring anything.
+        void Checkpoint(CatalogItem item, Action<AppliedItemRecord> fill)
+        {
+            var pending = new AppliedItemRecord
+            {
+                Id = item.Id, Title = item.Title, Category = item.Category, Kind = item.Kind,
+                Scope = item.Scope, Changed = true, Status = "PendingVerification"
+            };
+            fill(pending);
+            journal.Save(new ApplyReport
+            {
+                Profile = profileId, RunId = runId, Timestamp = DateTimeOffset.Now.ToString("o"),
+                OS = os, SnapshotPath = snapPath, SnapshotAction = "Incomplete",
+                AnyChanged = true, Items = [.. itemRecords, pending]
+            });
+            lastPending = pending;
+        }
+
+        bool KeepPendingForRollback(Exception error)
+        {
+            if (lastPending is null) return false;
+            // Verification may fail after the write. Keep the original operation
+            // in the final snapshot so live rollback checks can still use it.
+            lastPending.Status = "Failed";
+            lastPending.Reason = error.Message;
+            itemRecords.Add(lastPending);
+            anyChanged = true;
+            return true;
+        }
+
         for (int idx = 0; idx < items.Count; idx++)
         {
             var item = items[idx];
+            lastPending = null;
             progress?.Invoke(item.Title, idx + 1, items.Count);
 
             var (eligible, reasons) = CheckSelection(item, os, capsBeforeAll);
@@ -523,6 +592,16 @@ public sealed class DebloatEngine
                     {
                         bool pca = before.ValueExists && PcaService.IsTarget(item.Id, op.Hive, subKey,
                             op.ValueName, op.ValueKind, desiredSer, before.Kind, before.ValueSerialized);
+                        var pending = new AppliedRegistryOpRecord
+                        {
+                            Hive = op.Hive, SubKey = subKey, FullPath = fullPath, ValueName = op.ValueName,
+                            Changed = true, Status = "PendingVerification", KeyExistedBefore = before.KeyExists,
+                            ExistingAncestorSubKey = before.ExistingAncestorSubKey, ValueExistedBefore = before.ValueExists,
+                            OriginalKind = before.Kind, OriginalValue = before.ValueSerialized,
+                            AppliedKind = op.ValueKind, AppliedValue = desiredSer
+                        };
+                        opRecords.Add(pending);
+                        Checkpoint(item, r => r.Operations = opRecords);
                         if (pca)
                             PcaService.Configure("4");
                         else
@@ -535,23 +614,10 @@ public sealed class DebloatEngine
 
                         itemChanged = true;
                         anyChanged = true;
-                        opRecords.Add(new AppliedRegistryOpRecord
-                        {
-                            Hive = op.Hive,
-                            SubKey = subKey,
-                            FullPath = fullPath,
-                            ValueName = op.ValueName,
-                            Status = "Applied",
-                            Changed = true,
-                            KeyExistedBefore = before.KeyExists,
-                            ExistingAncestorSubKey = before.ExistingAncestorSubKey,
-                            ValueExistedBefore = before.ValueExists,
-                            OriginalKind = before.Kind,
-                            OriginalValue = before.ValueSerialized,
-                            AppliedKind = after.Kind,
-                            AppliedValue = after.ValueSerialized,
-                            PcaServiceStopped = pcaServiceStopped
-                        });
+                        pending.Status = "Applied";
+                        pending.AppliedKind = after.Kind;
+                        pending.AppliedValue = after.ValueSerialized;
+                        pending.PcaServiceStopped = pcaServiceStopped;
                     }
                 }
 
@@ -620,6 +686,7 @@ public sealed class DebloatEngine
                 string? taskError = null;
                 if (toChange.Count > 0)
                 {
+                    Checkpoint(item, r => r.TaskOperations = taskRecords);
                     if (item.Scope == "LocalSystem" && !os.IsLocalSystem)
                     {
                         // Keep the original states in the snapshot even on partial failure.
@@ -683,6 +750,7 @@ public sealed class DebloatEngine
 
                 if (toChange.Count > 0)
                 {
+                    Checkpoint(item, r => r.FeatureOperations = featRecords);
                     OptionalFeatureEngine.SetFeatureStatesBatch(toChange);
                 }
 
@@ -740,6 +808,7 @@ public sealed class DebloatEngine
 
                 if (toRemove.Count > 0)
                 {
+                    Checkpoint(item, r => r.CapabilityOperations = capRecords);
                     WindowsCapabilityEngine.RemoveCapabilitiesBatch(toRemove);
                 }
 
@@ -766,6 +835,15 @@ public sealed class DebloatEngine
 
                 if (needUser || needProv)
                 {
+                    Checkpoint(item, r =>
+                    {
+                        r.PackageName = item.PackageName;
+                        r.StoreId = item.StoreId;
+                        r.WinGetId = item.WinGetId;
+                        r.Before = before;
+                        r.CurrentUserRemoved = needUser;
+                        r.ProvisionedRemoved = needProv;
+                    });
                     AppxEngine.RemovePackage(item.PackageName, needUser, needProv);
                 }
 
@@ -792,7 +870,8 @@ public sealed class DebloatEngine
             }
             else if (item.Kind == "start-pins")
             {
-                var spRec = StartMenuPinsEngine.Apply(runPath, os.IsElevated);
+                var spRec = StartMenuPinsEngine.Apply(runPath, os.IsElevated,
+                    beforeChange: sp => Checkpoint(item, r => r.StartPinsRecord = sp));
                 if (spRec.Changed) anyChanged = true;
                 itemRecords.Add(new AppliedItemRecord
                 {
@@ -812,7 +891,7 @@ public sealed class DebloatEngine
                 {
                     var odRec = oneDriveApplyOverride is not null
                         ? oneDriveApplyOverride()
-                        : OneDriveEngine.Apply();
+                        : OneDriveEngine.Apply(beforeChange: od => Checkpoint(item, r => r.OneDriveRecord = od));
                     if (odRec.Changed) anyChanged = true;
                     itemRecords.Add(new AppliedItemRecord
                     {
@@ -835,6 +914,7 @@ public sealed class DebloatEngine
                                               or UnauthorizedAccessException
                                               or SecurityException)
                 {
+                    if (KeepPendingForRollback(ex)) continue;
                     itemRecords.Add(new AppliedItemRecord
                     {
                         Id = item.Id,
@@ -864,8 +944,9 @@ public sealed class DebloatEngine
                     var folderRec = SystemFolderApplyOverride is not null
                         ? SystemFolderApplyOverride()
                         : SystemFolderPathOverride is null
-                            ? SystemFolderEngine.Apply(item.Id)
-                            : SystemFolderEngine.ApplyPath(SystemFolderPathOverride);
+                            ? SystemFolderEngine.Apply(item.Id, beforeChange: SaveFolder)
+                            : SystemFolderEngine.ApplyPath(SystemFolderPathOverride, beforeChange: SaveFolder);
+                    void SaveFolder(AppliedSystemFolderRecord f) => Checkpoint(item, r => r.SystemFolderRecord = f);
                     if (folderRec.Changed) anyChanged = true;
                     var itemStatus = folderRec.Status switch
                     {
@@ -893,6 +974,7 @@ public sealed class DebloatEngine
                                               or UnauthorizedAccessException
                                               or SecurityException)
                 {
+                    if (KeepPendingForRollback(ex)) continue;
                     itemRecords.Add(new AppliedItemRecord
                     {
                         Id = item.Id,
@@ -919,8 +1001,10 @@ public sealed class DebloatEngine
                     var accRec = AccessibilityShortcutsApplyOverride is not null
                         ? AccessibilityShortcutsApplyOverride()
                         : AccessibilityShortcutsDirOverride is null
-                            ? AccessibilityShortcutsEngine.Apply()
-                            : AccessibilityShortcutsEngine.ApplyDirectory(AccessibilityShortcutsDirOverride);
+                            ? AccessibilityShortcutsEngine.Apply(beforeChange: SaveShortcuts)
+                            : AccessibilityShortcutsEngine.ApplyDirectory(AccessibilityShortcutsDirOverride, beforeChange: SaveShortcuts);
+                    void SaveShortcuts(AppliedAccessibilityShortcutsRecord a) =>
+                        Checkpoint(item, r => r.AccessibilityShortcutsRecord = a);
                     if (accRec.Changed) anyChanged = true;
                     itemRecords.Add(new AppliedItemRecord
                     {
@@ -941,6 +1025,7 @@ public sealed class DebloatEngine
                                               or UnauthorizedAccessException
                                               or SecurityException)
                 {
+                    if (KeepPendingForRollback(ex)) continue;
                     itemRecords.Add(new AppliedItemRecord
                     {
                         Id = item.Id,
@@ -988,6 +1073,17 @@ public sealed class DebloatEngine
                 bool provLeft = spec.RemoveProvisioned && after.ProvisionedInstalled;
                 if (userLeft || provLeft)
                 {
+                    // A Store update may have introduced a scope absent in the first query.
+                    rec.CurrentUserRemoved |= userLeft;
+                    rec.ProvisionedRemoved |= provLeft;
+                    rec.Changed = anyChanged = true;
+                    rec.Status = "PendingVerification";
+                    journal.Save(new ApplyReport
+                    {
+                        Profile = profileId, RunId = runId, Timestamp = DateTimeOffset.Now.ToString("o"),
+                        OS = os, SnapshotPath = snapPath, SnapshotAction = "Incomplete",
+                        AnyChanged = true, Items = itemRecords
+                    });
                     AppxEngine.RemovePackage(rec.PackageName!, userLeft, provLeft);
                     raced.Add(rec);
                 }
@@ -1011,6 +1107,7 @@ public sealed class DebloatEngine
                         throw new InvalidOperationException($"Failed to remove current-user Appx package {rec.PackageName}.");
                     if (spec.RemoveProvisioned && after.ProvisionedInstalled)
                         throw new InvalidOperationException($"Failed to remove provisioned Appx package {rec.PackageName}.");
+                    rec.Status = "Applied";
                 }
             }
         }
@@ -1028,14 +1125,11 @@ public sealed class DebloatEngine
             HasFailures = failedCount > 0,
             FailedCount = failedCount,
             SnapshotPath = snapPath,
-            SnapshotAction = existingSnap ? "PreservedExisting" : "Created",
+            SnapshotAction = "Created",
             Items = itemRecords
         };
 
-        if (!existingSnap)
-        {
-            File.WriteAllText(snapPath, JsonSerializer.Serialize(report, JettisonJsonContext.Default.ApplyReport));
-        }
+        journal.Save(report);
 
         if (restartExplorer && anyChanged)
             RestartExplorerProcess();
@@ -1050,10 +1144,35 @@ public sealed class DebloatEngine
         bool restartExplorer = false,
         IReadOnlyCollection<string>? itemIds = null,
         IReadOnlyCollection<string>? categories = null,
-        Func<AppliedItemRecord, RollbackItemResult>? oneDriveRollbackOverride = null)
+        Func<AppliedItemRecord, RollbackItemResult>? oneDriveRollbackOverride = null,
+        Func<string, string, string, string?>? mdmProviderLookupOverride = null,
+        Func<IEnumerable<string>, IReadOnlyDictionary<string, string?>?, Dictionary<string, AppxItemState>>? appxQueryOverride = null)
     {
+        static string AggregateOpItemStatus(
+            bool hasFailure,
+            bool hasConflict,
+            bool hasRestored,
+            bool hasForced,
+            bool hasAlreadyRestored,
+            bool isDryRun)
+        {
+            if (hasFailure) return "Failed";
+            if (hasConflict) return "Conflict";
+            if (hasRestored)
+                return isDryRun
+                    ? (hasForced ? "WillRestoreForced" : "WillRestore")
+                    : (hasForced ? "RestoredForced" : "Restored");
+            if (hasAlreadyRestored) return "AlreadyRestored";
+            return "SkippedUnchanged";
+        }
+
         var os = GetEffectiveOsInfo();
         var (resolvedRunId, snap) = LoadSnapshot(runId);
+        using var rollbackGuard = dryRun ? null : new ApplyJournal(StateDir, resolvedRunId);
+        if (!dryRun && snap.SnapshotAction == "Incomplete")
+            snap = LoadSnapshot(resolvedRunId).Snapshot;
+        if (itemIds is { Count: 0 } || categories is { Count: 0 })
+            throw new ArgumentException("Rollback filters cannot be empty.");
 
         IEnumerable<AppliedItemRecord> selected = snap.Items;
         if (itemIds is { Count: > 0 })
@@ -1080,25 +1199,44 @@ public sealed class DebloatEngine
             throw new UnauthorizedAccessException("Rollback of HKLM entries, Scheduled Tasks, Start Menu pins, Windows Optional Features, or system folder attributes requires an elevated Administrator session.");
 
         // Batch-query live Appx, ScheduledTask & OptionalFeature states once
-        var appxItems = snapItems.Where(r => r.Kind == "appx" && !string.IsNullOrWhiteSpace(r.PackageName)).ToList();
-        var knownPfns = appxItems.ToDictionary(r => r.PackageName!, r => r.Before?.CurrentUserFamilyName, StringComparer.OrdinalIgnoreCase);
-        var liveAppx = AppxEngine.QueryBatch(appxItems.Select(r => r.PackageName!), knownPfns);
+        var appxItems = snapItems.Where(r => r.Kind == "appx" && r.Changed && !string.IsNullOrWhiteSpace(r.PackageName)).ToList();
+        var knownPfns = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var a in appxItems)
+        {
+            var pfn = a.Before?.CurrentUserFamilyName;
+            if (!knownPfns.TryGetValue(a.PackageName!, out var existing) || string.IsNullOrWhiteSpace(existing))
+                knownPfns[a.PackageName!] = pfn;
+        }
+        Dictionary<string, AppxItemState> liveAppx;
+        if (appxItems.Count == 0)
+        {
+            liveAppx = new Dictionary<string, AppxItemState>(StringComparer.OrdinalIgnoreCase);
+        }
+        else if (appxQueryOverride is not null)
+        {
+            var rawAppx = appxQueryOverride(appxItems.Select(r => r.PackageName!), knownPfns);
+            liveAppx = new Dictionary<string, AppxItemState>(rawAppx, StringComparer.OrdinalIgnoreCase);
+        }
+        else
+        {
+            liveAppx = AppxEngine.QueryBatch(appxItems.Select(r => r.PackageName!), knownPfns);
+        }
 
-        bool hasTaskItems = snapItems.Any(r => r.Kind == "scheduled-task" && r.TaskOperations is { Count: > 0 });
+        bool hasTaskItems = snapItems.Any(r => r.Kind == "scheduled-task" && (r.TaskOperations?.Any(t => t.Changed) ?? false));
         var liveTasks = hasTaskItems ? ScheduledTaskEngine.QueryAll() : [];
         var liveTaskLookup = liveTasks.ToDictionary(
             t => ScheduledTaskEngine.NormalizeTaskPath(t.TaskPath) + t.TaskName,
             t => t,
             StringComparer.OrdinalIgnoreCase);
 
-        bool hasFeatureItems = snapItems.Any(r => r.Kind == "optional-feature" && r.FeatureOperations is { Count: > 0 });
+        bool hasFeatureItems = snapItems.Any(r => r.Kind == "optional-feature" && (r.FeatureOperations?.Any(f => f.Changed) ?? false));
         var liveFeatures = (hasFeatureItems && os.IsElevated) ? OptionalFeatureEngine.QueryAll() : [];
         var liveFeatureLookup = liveFeatures.ToDictionary(
             f => f.FeatureName,
             f => f,
             StringComparer.OrdinalIgnoreCase);
 
-        bool hasCapItems = snapItems.Any(r => r.Kind == "windows-capability" && r.CapabilityOperations is { Count: > 0 });
+        bool hasCapItems = snapItems.Any(r => r.Kind == "windows-capability" && (r.CapabilityOperations?.Any(c => c.Changed) ?? false));
         var liveCaps = (hasCapItems && os.IsElevated) ? WindowsCapabilityEngine.QueryAll() : [];
         var liveCapLookup = liveCaps.ToDictionary(
             c => c.Name,
@@ -1116,8 +1254,12 @@ public sealed class DebloatEngine
             {
                 var ops = rec.Operations ?? [];
                 var opResultsRev = new List<RollbackOpResult>(ops.Count);
+                bool itemHasFailure = false;
                 bool itemHasConflict = false;
                 bool itemRestored = false;
+                bool itemForced = false;
+                bool itemAlreadyRestored = false;
+                var itemNotesRev = new List<string>();
 
                 for (int j = ops.Count - 1; j >= 0; j--)
                 {
@@ -1128,7 +1270,63 @@ public sealed class DebloatEngine
                         continue;
                     }
 
-                    var live = RegistryEngine.ReadState(op.Hive, op.SubKey, op.ValueName);
+                    RegistryValueSnapshot live;
+                    try
+                    {
+                        live = RegistryEngine.ReadState(op.Hive, op.SubKey, op.ValueName);
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException
+                                                  or IOException
+                                                  or Win32Exception
+                                                  or UnauthorizedAccessException
+                                                  or SecurityException)
+                    {
+                        itemHasFailure = true;
+                        itemNotesRev.Add($"{op.FullPath}: {ex.Message}");
+                        opResultsRev.Add(new RollbackOpResult
+                        {
+                            FullPath = op.FullPath,
+                            Status = "Failed",
+                            ExpectedKind = op.AppliedKind,
+                            ExpectedValue = op.AppliedValue,
+                            Message = ex.Message
+                        });
+                        continue;
+                    }
+
+                    string? mdmProvider;
+                    bool isMdmManaged;
+                    if (mdmProviderLookupOverride is not null)
+                    {
+                        mdmProvider = mdmProviderLookupOverride(op.Hive, op.SubKey, op.ValueName);
+                        isMdmManaged = !string.IsNullOrWhiteSpace(mdmProvider);
+                    }
+                    else
+                    {
+                        isMdmManaged = RegistryEngine.TryGetMdmPolicyManagerProvider(op.Hive, op.SubKey, op.ValueName, out mdmProvider);
+                    }
+
+                    if (isMdmManaged)
+                    {
+                        var providerName = mdmProvider!.Trim();
+                        var msg = $"Policy ownership changed after Apply: {op.FullPath} is now managed by MDM provider '{providerName}'; preserving managed entry and refusing to modify even with --force.";
+                        itemHasConflict = true;
+                        conflictCount++;
+                        itemNotesRev.Add(msg);
+                        opResultsRev.Add(new RollbackOpResult
+                        {
+                            FullPath = op.FullPath,
+                            Status = "Conflict",
+                            ExpectedKind = op.AppliedKind,
+                            ExpectedValue = op.AppliedValue,
+                            ActualExists = live.ValueExists,
+                            ActualKind = live.Kind,
+                            ActualValue = live.ValueSerialized,
+                            Message = msg
+                        });
+                        continue;
+                    }
+
                     bool matchesApplied = RegistryEngine.ValuesEqual(live.ValueExists, live.Kind, live.ValueSerialized, true, op.AppliedKind, op.AppliedValue);
                     bool matchesOriginal = RegistryEngine.ValuesEqual(live.ValueExists, live.Kind, live.ValueSerialized, op.ValueExistedBefore, op.OriginalKind, op.OriginalValue);
 
@@ -1136,8 +1334,35 @@ public sealed class DebloatEngine
                     {
                         var deleted = new List<string>();
                         if (!dryRun && !op.KeyExistedBefore && live.KeyExists)
-                            deleted = RegistryEngine.RemoveValueAndPruneEmptyKeys(op.Hive, op.SubKey, op.ValueName, true, op.ExistingAncestorSubKey);
+                        {
+                            try
+                            {
+                                deleted = RegistryEngine.RemoveValueAndPruneEmptyKeys(op.Hive, op.SubKey, op.ValueName, true, op.ExistingAncestorSubKey);
+                            }
+                            catch (Exception ex) when (ex is InvalidOperationException
+                                                          or IOException
+                                                          or Win32Exception
+                                                          or UnauthorizedAccessException
+                                                          or SecurityException)
+                            {
+                                itemHasFailure = true;
+                                itemNotesRev.Add($"{op.FullPath}: {ex.Message}");
+                                opResultsRev.Add(new RollbackOpResult
+                                {
+                                    FullPath = op.FullPath,
+                                    Status = "Failed",
+                                    ExpectedKind = op.AppliedKind,
+                                    ExpectedValue = op.AppliedValue,
+                                    ActualExists = live.ValueExists,
+                                    ActualKind = live.Kind,
+                                    ActualValue = live.ValueSerialized,
+                                    Message = ex.Message
+                                });
+                                continue;
+                            }
+                        }
 
+                        itemAlreadyRestored = true;
                         opResultsRev.Add(new RollbackOpResult
                         {
                             FullPath = op.FullPath,
@@ -1170,6 +1395,7 @@ public sealed class DebloatEngine
                     if (dryRun)
                     {
                         itemRestored = true;
+                        if (overridden) itemForced = true;
                         opResultsRev.Add(new RollbackOpResult
                         {
                             FullPath = op.FullPath,
@@ -1182,42 +1408,67 @@ public sealed class DebloatEngine
                         continue;
                     }
 
-                    var deletedKeys = new List<string>();
-                    bool pca = op.PcaServiceStopped.HasValue && op.ValueExistedBefore &&
-                        PcaService.IsTarget(rec.Id, op.Hive, op.SubKey, op.ValueName, op.AppliedKind,
-                            op.AppliedValue, op.OriginalKind, op.OriginalValue);
-                    if (pca)
-                        PcaService.Configure(op.OriginalValue!);
-                    else if (op.ValueExistedBefore)
-                        RegistryEngine.WriteValue(op.Hive, op.SubKey, op.ValueName, op.OriginalKind, op.OriginalValue);
-                    else
-                        deletedKeys = RegistryEngine.RemoveValueAndPruneEmptyKeys(op.Hive, op.SubKey, op.ValueName, !op.KeyExistedBefore, op.ExistingAncestorSubKey);
-
-                    var after = RegistryEngine.ReadState(op.Hive, op.SubKey, op.ValueName);
-                    if (!RegistryEngine.ValuesEqual(after.ValueExists, after.Kind, after.ValueSerialized, op.ValueExistedBefore, op.OriginalKind, op.OriginalValue))
-                        throw new InvalidOperationException($"Rollback verification failed for {op.FullPath}");
-
-                    if (pca && op.PcaServiceStopped == true && !PcaService.TryStartIfStopped())
-                        throw new InvalidOperationException("PcaSvc startup mode restored but its running state could not be confirmed.");
-
-                    itemRestored = true;
-                    opResultsRev.Add(new RollbackOpResult
+                    try
                     {
-                        FullPath = op.FullPath,
-                        Status = overridden ? "RestoredForced" : "Restored",
-                        ConflictOverridden = overridden,
-                        RestoredExisted = op.ValueExistedBefore,
-                        RestoredKind = op.OriginalKind,
-                        RestoredValue = op.OriginalValue,
-                        DeletedEmptyKey = deletedKeys.Count > 0,
-                        DeletedKeys = deletedKeys
-                    });
+                        var deletedKeys = new List<string>();
+                        bool pca = op.PcaServiceStopped.HasValue && op.ValueExistedBefore &&
+                            PcaService.IsTarget(rec.Id, op.Hive, op.SubKey, op.ValueName, op.AppliedKind,
+                                op.AppliedValue, op.OriginalKind, op.OriginalValue);
+                        if (pca)
+                            PcaService.Configure(op.OriginalValue!);
+                        else if (op.ValueExistedBefore)
+                            RegistryEngine.WriteValue(op.Hive, op.SubKey, op.ValueName, op.OriginalKind, op.OriginalValue);
+                        else
+                            deletedKeys = RegistryEngine.RemoveValueAndPruneEmptyKeys(op.Hive, op.SubKey, op.ValueName, !op.KeyExistedBefore, op.ExistingAncestorSubKey);
+
+                        var after = RegistryEngine.ReadState(op.Hive, op.SubKey, op.ValueName);
+                        if (!RegistryEngine.ValuesEqual(after.ValueExists, after.Kind, after.ValueSerialized, op.ValueExistedBefore, op.OriginalKind, op.OriginalValue))
+                            throw new InvalidOperationException($"Rollback verification failed for {op.FullPath}");
+
+                        if (pca && op.PcaServiceStopped == true && !PcaService.TryStartIfStopped())
+                            throw new InvalidOperationException("PcaSvc startup mode restored but its running state could not be confirmed.");
+
+                        itemRestored = true;
+                        if (overridden) itemForced = true;
+                        opResultsRev.Add(new RollbackOpResult
+                        {
+                            FullPath = op.FullPath,
+                            Status = overridden ? "RestoredForced" : "Restored",
+                            ConflictOverridden = overridden,
+                            RestoredExisted = op.ValueExistedBefore,
+                            RestoredKind = op.OriginalKind,
+                            RestoredValue = op.OriginalValue,
+                            DeletedEmptyKey = deletedKeys.Count > 0,
+                            DeletedKeys = deletedKeys
+                        });
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException
+                                                  or IOException
+                                                  or Win32Exception
+                                                  or UnauthorizedAccessException
+                                                  or SecurityException)
+                    {
+                        itemHasFailure = true;
+                        itemNotesRev.Add($"{op.FullPath}: {ex.Message}");
+                        opResultsRev.Add(new RollbackOpResult
+                        {
+                            FullPath = op.FullPath,
+                            Status = "Failed",
+                            ConflictOverridden = overridden,
+                            ExpectedKind = op.AppliedKind,
+                            ExpectedValue = op.AppliedValue,
+                            ActualExists = live.ValueExists,
+                            ActualKind = live.Kind,
+                            ActualValue = live.ValueSerialized,
+                            Message = ex.Message
+                        });
+                    }
                 }
 
                 opResultsRev.Reverse();
-                string itemStatus = itemHasConflict
-                    ? "Conflict"
-                    : itemRestored ? (dryRun ? "WillRestore" : "Restored") : "AlreadyRestored";
+                itemNotesRev.Reverse();
+                string itemStatus = AggregateOpItemStatus(
+                    itemHasFailure, itemHasConflict, itemRestored, itemForced, itemAlreadyRestored, dryRun);
 
                 reversedResults.Add(new RollbackItemResult
                 {
@@ -1226,7 +1477,8 @@ public sealed class DebloatEngine
                     Category = rec.Category,
                     Kind = "registry",
                     Status = itemStatus,
-                    Operations = opResultsRev
+                    Operations = opResultsRev,
+                    Note = itemNotesRev.Count > 0 ? string.Join(" ", itemNotesRev) : null
                 });
             }
             else if (rec.Kind == "scheduled-task")
@@ -1234,8 +1486,12 @@ public sealed class DebloatEngine
                 var taskOps = rec.TaskOperations ?? [];
                 var opResults = new List<RollbackOpResult>(taskOps.Count);
                 var batchRestore = new List<(string TaskPath, string TaskName, bool Enable)>();
+                bool itemHasFailure = false;
                 bool itemHasConflict = false;
                 bool itemRestored = false;
+                bool itemForced = false;
+                bool itemAlreadyRestored = false;
+                string? itemNote = null;
 
                 foreach (var t in taskOps)
                 {
@@ -1252,6 +1508,7 @@ public sealed class DebloatEngine
 
                     if (matchesOriginal && !matchesApplied)
                     {
+                        itemAlreadyRestored = true;
                         opResults.Add(new RollbackOpResult { FullPath = t.FullPath, Status = "AlreadyRestored" });
                         continue;
                     }
@@ -1289,6 +1546,7 @@ public sealed class DebloatEngine
                     if (dryRun)
                     {
                         itemRestored = true;
+                        if (overridden) itemForced = true;
                         opResults.Add(new RollbackOpResult
                         {
                             FullPath = t.FullPath,
@@ -1304,6 +1562,7 @@ public sealed class DebloatEngine
                     bool restoreEnable = !t.OriginalState.Equals("Disabled", StringComparison.OrdinalIgnoreCase);
                     batchRestore.Add((t.TaskPath, t.TaskName, restoreEnable));
                     itemRestored = true;
+                    if (overridden) itemForced = true;
                     opResults.Add(new RollbackOpResult
                     {
                         FullPath = t.FullPath,
@@ -1317,15 +1576,35 @@ public sealed class DebloatEngine
 
                 if (!dryRun && batchRestore.Count > 0)
                 {
-                    if (rec.Scope == "LocalSystem" && !os.IsLocalSystem)
-                        ProtectedTaskBatch.Apply(rec.Id, batchRestore);
-                    else
-                        ScheduledTaskEngine.SetTaskStatesBatch(batchRestore);
+                    try
+                    {
+                        if (rec.Scope == "LocalSystem" && !os.IsLocalSystem)
+                            ProtectedTaskBatch.Apply(rec.Id, batchRestore);
+                        else
+                            ScheduledTaskEngine.SetTaskStatesBatch(batchRestore);
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException
+                                                  or TimeoutException
+                                                  or IOException
+                                                  or Win32Exception
+                                                  or UnauthorizedAccessException
+                                                  or SecurityException)
+                    {
+                        itemHasFailure = true;
+                        itemNote = ex.Message;
+                        foreach (var opRes in opResults)
+                        {
+                            if (opRes.Status is "Restored" or "RestoredForced")
+                            {
+                                opRes.Status = "Failed";
+                                opRes.Message = ex.Message;
+                            }
+                        }
+                    }
                 }
 
-                string itemStatus = itemHasConflict
-                    ? "Conflict"
-                    : itemRestored ? (dryRun ? "WillRestore" : "Restored") : "AlreadyRestored";
+                string itemStatus = AggregateOpItemStatus(
+                    itemHasFailure, itemHasConflict, itemRestored, itemForced, itemAlreadyRestored, dryRun);
 
                 reversedResults.Add(new RollbackItemResult
                 {
@@ -1334,7 +1613,8 @@ public sealed class DebloatEngine
                     Category = rec.Category,
                     Kind = "scheduled-task",
                     Status = itemStatus,
-                    Operations = opResults
+                    Operations = opResults,
+                    Note = itemNote
                 });
             }
             else if (rec.Kind == "optional-feature")
@@ -1358,8 +1638,12 @@ public sealed class DebloatEngine
                 }
                 var opResults = new List<RollbackOpResult>(featOps.Count);
                 var batchRestore = new List<(string FeatureName, bool Enable)>();
+                bool itemHasFailure = false;
                 bool itemHasConflict = false;
                 bool itemRestored = false;
+                bool itemForced = false;
+                bool itemAlreadyRestored = false;
+                string? itemNote = null;
 
                 foreach (var f in featOps)
                 {
@@ -1391,6 +1675,7 @@ public sealed class DebloatEngine
 
                     if (matchesOriginal && !matchesApplied)
                     {
+                        itemAlreadyRestored = true;
                         opResults.Add(new RollbackOpResult { FullPath = f.FeatureName, Status = "AlreadyRestored" });
                         continue;
                     }
@@ -1428,6 +1713,7 @@ public sealed class DebloatEngine
                     if (dryRun)
                     {
                         itemRestored = true;
+                        if (overridden) itemForced = true;
                         opResults.Add(new RollbackOpResult
                         {
                             FullPath = f.FeatureName,
@@ -1443,6 +1729,7 @@ public sealed class DebloatEngine
                     bool restoreEnable = OptionalFeatureEngine.IsEnabledState(f.OriginalState);
                     batchRestore.Add((f.FeatureName, restoreEnable));
                     itemRestored = true;
+                    if (overridden) itemForced = true;
                     opResults.Add(new RollbackOpResult
                     {
                         FullPath = f.FeatureName,
@@ -1456,12 +1743,32 @@ public sealed class DebloatEngine
 
                 if (!dryRun && batchRestore.Count > 0)
                 {
-                    OptionalFeatureEngine.SetFeatureStatesBatch(batchRestore);
+                    try
+                    {
+                        OptionalFeatureEngine.SetFeatureStatesBatch(batchRestore);
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException
+                                                  or TimeoutException
+                                                  or IOException
+                                                  or Win32Exception
+                                                  or UnauthorizedAccessException
+                                                  or SecurityException)
+                    {
+                        itemHasFailure = true;
+                        itemNote = ex.Message;
+                        foreach (var opRes in opResults)
+                        {
+                            if (opRes.Status is "Restored" or "RestoredForced")
+                            {
+                                opRes.Status = "Failed";
+                                opRes.Message = ex.Message;
+                            }
+                        }
+                    }
                 }
 
-                string itemStatus = itemHasConflict
-                    ? "Conflict"
-                    : itemRestored ? (dryRun ? "WillRestore" : "Restored") : "AlreadyRestored";
+                string itemStatus = AggregateOpItemStatus(
+                    itemHasFailure, itemHasConflict, itemRestored, itemForced, itemAlreadyRestored, dryRun);
 
                 reversedResults.Add(new RollbackItemResult
                 {
@@ -1470,7 +1777,8 @@ public sealed class DebloatEngine
                     Category = rec.Category,
                     Kind = "optional-feature",
                     Status = itemStatus,
-                    Operations = opResults
+                    Operations = opResults,
+                    Note = itemNote
                 });
             }
             else if (rec.Kind == "windows-capability")
@@ -1507,15 +1815,58 @@ public sealed class DebloatEngine
             }
             else if (rec.Kind == "start-pins")
             {
-                var spRb = StartMenuPinsEngine.Rollback(rec, dryRun, force: force);
-                if (spRb.Status == "Conflict") conflictCount++;
-                reversedResults.Add(spRb);
+                try
+                {
+                    var spRb = StartMenuPinsEngine.Rollback(rec, dryRun, force: force);
+                    if (spRb.Status == "Conflict") conflictCount++;
+                    reversedResults.Add(spRb);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException
+                                              or IOException
+                                              or Win32Exception
+                                              or UnauthorizedAccessException
+                                              or SecurityException)
+                {
+                    reversedResults.Add(new RollbackItemResult
+                    {
+                        Id = rec.Id,
+                        Title = rec.Title,
+                        Category = rec.Category,
+                        Kind = "start-pins",
+                        RollbackMethod = "RestoreStartPinsBackup",
+                        Status = "Failed",
+                        Note = ex.Message
+                    });
+                }
             }
             else if (rec.Kind == "onedrive-uninstall")
             {
-                reversedResults.Add(oneDriveRollbackOverride is not null
-                    ? oneDriveRollbackOverride(rec)
-                    : OneDriveEngine.Rollback(rec));
+                try
+                {
+                    var odRb = oneDriveRollbackOverride is not null
+                        ? oneDriveRollbackOverride(rec)
+                        : OneDriveEngine.Rollback(rec);
+                    if (odRb.Status == "Conflict") conflictCount++;
+                    reversedResults.Add(odRb);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException
+                                              or TimeoutException
+                                              or IOException
+                                              or Win32Exception
+                                              or UnauthorizedAccessException
+                                              or SecurityException)
+                {
+                    reversedResults.Add(new RollbackItemResult
+                    {
+                        Id = rec.Id,
+                        Title = rec.Title,
+                        Category = rec.Category,
+                        Kind = "onedrive-uninstall",
+                        RollbackMethod = "ReinstallRequired",
+                        Status = "Failed",
+                        Note = ex.Message
+                    });
+                }
             }
             else if (rec.Kind == "system-folder")
             {
@@ -1535,7 +1886,6 @@ public sealed class DebloatEngine
                                               or UnauthorizedAccessException
                                               or SecurityException)
                 {
-                    conflictCount++;
                     reversedResults.Add(new RollbackItemResult
                     {
                         Id = rec.Id,
@@ -1566,7 +1916,6 @@ public sealed class DebloatEngine
                                               or UnauthorizedAccessException
                                               or SecurityException)
                 {
-                    conflictCount++;
                     reversedResults.Add(new RollbackItemResult
                     {
                         Id = rec.Id,
@@ -1598,6 +1947,50 @@ public sealed class DebloatEngine
                         ? l
                         : new AppxItemState { PackageName = rec.PackageName ?? "" };
 
+                    bool checkCurrentUser = rec.CurrentUserRemoved || !rec.ProvisionedRemoved;
+                    bool missingCurrentUser = checkCurrentUser && !live.CurrentUserInstalled;
+                    bool missingProvisioned = rec.ProvisionedRemoved && !live.ProvisionedInstalled;
+
+                    string? wingetCmd = !string.IsNullOrWhiteSpace(rec.WinGetId)
+                        ? $"winget install --id {rec.WinGetId} --source msstore --accept-package-agreements --accept-source-agreements"
+                        : null;
+
+                    string status;
+                    string? reinstallCommand;
+                    string note;
+                    if (missingCurrentUser && missingProvisioned)
+                    {
+                        status = "ReinstallRequired";
+                        reinstallCommand = wingetCmd;
+                        note = "Removed current-user and provisioned Appx package requires explicit reinstall; Store/WinGet reinstalls for the current user only, while restoring machine provisioning for new users requires Add-AppxProvisionedPackage -Online with an offline package bundle/license. Local AppData state is reported separately.";
+                    }
+                    else if (missingCurrentUser)
+                    {
+                        status = "ReinstallRequired";
+                        reinstallCommand = wingetCmd;
+                        note = rec.ProvisionedRemoved
+                            ? "Machine provisioning for new users is present, but the removed current-user Appx package is still absent and requires explicit reinstall from Store/WinGet; local AppData state is reported separately."
+                            : "Removed current-user Appx package requires explicit reinstall from Store/WinGet; local AppData state is reported separately.";
+                    }
+                    else if (missingProvisioned)
+                    {
+                        status = "ProvisioningRequired";
+                        reinstallCommand = null;
+                        note = rec.CurrentUserRemoved
+                            ? "Package is reinstalled for the current user, but machine provisioning for new users was removed and is still missing. Store/WinGet reinstalls for the current user only; restoring provisioning for new users requires Add-AppxProvisionedPackage -Online with an offline package bundle/license. Local AppData state is reported separately."
+                            : "Removed provisioned Appx package for new users is still missing. Store/WinGet installs for the current user only; restoring provisioning for new users requires Add-AppxProvisionedPackage -Online with an offline package bundle/license. Local AppData state is reported separately.";
+                    }
+                    else
+                    {
+                        status = "Reinstalled";
+                        reinstallCommand = null;
+                        note = rec.CurrentUserRemoved && rec.ProvisionedRemoved
+                            ? "Package is present again for both the current user and machine provisioning (new users); local AppData state is reported separately."
+                            : rec.ProvisionedRemoved
+                                ? "Provisioned package for new users is present again; local AppData state is reported separately."
+                                : "Package is reinstalled for the current user; local AppData state is reported separately.";
+                    }
+
                     reversedResults.Add(new RollbackItemResult
                     {
                         Id = rec.Id,
@@ -1605,7 +1998,7 @@ public sealed class DebloatEngine
                         Category = rec.Category,
                         Kind = "appx",
                         PackageName = rec.PackageName,
-                        Status = live.CurrentUserInstalled ? "Reinstalled" : "ReinstallRequired",
+                        Status = status,
                         RollbackMethod = "ReinstallRequired",
                         CurrentUserRemoved = rec.CurrentUserRemoved,
                         ProvisionedRemoved = rec.ProvisionedRemoved,
@@ -1614,13 +2007,11 @@ public sealed class DebloatEngine
                         StagedForOfflineRegister = live.StagedForAllUsers,
                         StoreId = rec.StoreId,
                         WinGetId = rec.WinGetId,
-                        ReinstallCommand = !string.IsNullOrWhiteSpace(rec.WinGetId)
-                            ? $"winget install --id {rec.WinGetId} --source msstore --accept-package-agreements --accept-source-agreements"
-                            : null,
+                        ReinstallCommand = reinstallCommand,
                         AppDataPath = live.AppDataPath,
                         AppDataExistedBefore = rec.Before?.AppDataExists ?? false,
                         AppDataExistsNow = live.AppDataExists,
-                        Note = "Removed Appx/provisioned package requires explicit reinstall from Store/WinGet; local AppData state is reported separately."
+                        Note = note
                     });
                 }
             }
@@ -1659,6 +2050,7 @@ public sealed class DebloatEngine
                 if (snap is null) continue;
                 list.Add(new RunSummary
                 {
+                    Incomplete = snap.SnapshotAction == "Incomplete",
                     RunId = snap.RunId,
                     Timestamp = snap.Timestamp,
                     Profile = snap.Profile,
@@ -1684,7 +2076,7 @@ public sealed class DebloatEngine
                 ?? throw new FileNotFoundException($"No saved runs found in {StateDir}.");
             runId = latest.RunId;
         }
-        var snapPath = Path.Combine(StateDir, runId, "snapshot.json");
+        var snapPath = Path.Combine(ApplyJournal.RunPath(StateDir, runId), "snapshot.json");
         if (!File.Exists(snapPath))
             throw new FileNotFoundException($"Snapshot not found: {snapPath}");
 

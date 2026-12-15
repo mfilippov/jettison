@@ -167,9 +167,10 @@ public static class AccessibilityShortcutsEngine
         };
     }
 
-    public static AppliedAccessibilityShortcutsRecord Apply() => ApplyDirectory(GetAccessibilityDirPath());
+    public static AppliedAccessibilityShortcutsRecord Apply(Action<AppliedAccessibilityShortcutsRecord>? beforeChange = null)
+        => ApplyDirectory(GetAccessibilityDirPath(), beforeChange);
 
-    internal static AppliedAccessibilityShortcutsRecord ApplyDirectory(string dirPath)
+    internal static AppliedAccessibilityShortcutsRecord ApplyDirectory(string dirPath, Action<AppliedAccessibilityShortcutsRecord>? beforeChange = null)
     {
         var open = TryOpenVerifiedDirectory(dirPath, lockLeafNoDelete: true);
         using var dirHandle = open.Handle;
@@ -260,11 +261,46 @@ public static class AccessibilityShortcutsEngine
             }
 
             var modifiedSoFar = new List<(SafeFileHandle Handle, uint BeforeAttrs)>(staged.Count);
+            var includedPending = new HashSet<AppliedAccessibilityShortcutEntry>(ReferenceEqualityComparer.Instance);
             try
             {
                 foreach (var (handle, entry, beforeAttrs) in staged)
                 {
                     uint desired = (beforeAttrs & ModifiableAttributeMask) | FILE_ATTRIBUTE_HIDDEN;
+                    includedPending.Add(entry);
+                    if (beforeChange is not null)
+                    {
+                        var snapshotFiles = new List<AppliedAccessibilityShortcutEntry>(entries.Count);
+                        foreach (var item in entries)
+                        {
+                            if (!item.Modified)
+                            {
+                                snapshotFiles.Add(CloneEntry(item));
+                            }
+                            else if (includedPending.Contains(item))
+                            {
+                                var clone = CloneEntry(item);
+                                if (ReferenceEquals(item, entry))
+                                {
+                                    clone.Status = "PendingVerification";
+                                    clone.AfterAttributes = desired;
+                                }
+                                snapshotFiles.Add(clone);
+                            }
+                        }
+
+                        beforeChange(new AppliedAccessibilityShortcutsRecord
+                        {
+                            Changed = true,
+                            Status = "PendingVerification",
+                            HiddenCount = includedPending.Count,
+                            AlreadyHiddenCount = alreadyHidden,
+                            MissingCount = missing,
+                            SkippedCustomCount = skippedCustom,
+                            Files = snapshotFiles
+                        });
+                    }
+
                     if (!TrySetAttributes(handle, desired, out int setErr))
                         throw new Win32Exception(setErr, $"Failed to set Hidden attribute on '{entry.FileName}' (Win32 error {setErr}).");
                     if (!TryGetBasicInfo(handle, out var after, out int vErr))
@@ -814,6 +850,19 @@ public static class AccessibilityShortcutsEngine
             ? "No built-in Accessibility shortcuts need hiding."
             : $"No built-in Accessibility shortcuts need hiding ({string.Join(", ", parts)}).";
     }
+
+    private static AppliedAccessibilityShortcutEntry CloneEntry(AppliedAccessibilityShortcutEntry entry)
+        => new()
+        {
+            FileName = entry.FileName,
+            ExistedBefore = entry.ExistedBefore,
+            Modified = entry.Modified,
+            Status = entry.Status,
+            SizeBytes = entry.SizeBytes,
+            Sha256 = entry.Sha256,
+            BeforeAttributes = entry.BeforeAttributes,
+            AfterAttributes = entry.AfterAttributes
+        };
 
     private static uint NormalizeForWrite(uint attrs)
         => (attrs & ModifiableAttributeMask) is var masked && masked == 0 ? FILE_ATTRIBUTE_NORMAL : masked;
