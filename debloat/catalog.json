@@ -638,10 +638,10 @@
     },
     {
       "id": "privacy.disable-ai-copilot-recall",
-      "title": "Disable Windows Copilot and Windows Recall snapshot capture via policy",
+      "title": "Disable Windows Copilot and Windows Recall via policy (may delete saved Recall snapshots)",
       "category": "privacy",
       "kind": "registry",
-      "risk": "low",
+      "risk": "high",
       "scope": "CurrentUser+Machine",
       "requiresElevation": true,
       "supportedEditions": ["All"],
@@ -649,7 +649,7 @@
       "minBuild": 22621,
       "rebootRequirement": "RebootRecommended",
       "rollbackMethod": "RestoreRegistrySnapshot",
-      "rollbackNotes": "Removes created Copilot/WindowsAI policy values and empty policy keys (or restores prior values) with conflict detection.",
+      "rollbackNotes": "Setting AllowRecallEnablement=0 can cause Windows to permanently delete existing saved Recall snapshots on supported systems. Rollback restores or removes the Copilot/WindowsAI policy registry values and empty policy keys with conflict detection, but cannot recover deleted Recall snapshots.",
       "source": {
         "repo": "Raphire/Win11Debloat",
         "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",

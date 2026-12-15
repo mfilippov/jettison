@@ -32,8 +32,8 @@
     },
     {
       "id": "privacy-safe",
-      "title": "Safe privacy, widgets, AI & update policies",
-      "description": "Reversible ad/suggestion/widgets/telemetry/Copilot/Recall/Click-to-Do/Notepad AI/Paint AI/Settings Home/Delivery Optimization P2P/NoAutoReboot policies.",
+      "title": "Privacy, widgets, AI & update policies",
+      "description": "Includes Recall policies that may permanently delete saved snapshots. Restoring the policy cannot recover them.",
       "categories": ["privacy"]
     },
     {
@@ -114,8 +114,8 @@
     },
     {
       "id": "recommended",
-      "title": "Recommended full safe profile",
-      "description": "48 curated low-risk items: 39 snapshot-reversible settings (12 safe UI tweaks selected by ID, 15 privacy, 5 Edge/WebView2, 7 scheduled tasks) plus 9 safe consumer Appx removals that require Microsoft Store or WinGet reinstallation to restore. Keeps OneDrive, Search Indexer, Print Spooler, DiagTrack, SysMain, Xbox, Store, Defender, shared WebView2 updates, and Windows Update intact.",
+      "title": "Recommended profile",
+      "description": "48 items including 38 reversible settings, one policy that may permanently delete saved Recall snapshots, and 9 apps requiring reinstallation. Keeps OneDrive, Search Indexer, Print Spooler, DiagTrack, SysMain, Xbox, Store, Defender, shared WebView2 updates, and Windows Update intact.",
       "categories": ["privacy", "edge", "tasks", "appx"],
       "items": [
         "ui.hide-taskbar-search",

@@ -1636,15 +1636,26 @@ public static class CliDispatcher
                 {
                     var report = backend.Plan(cmd.Profile, catList, idList);
                     WriteJsonIfRequested(cmd.JsonOut, DebloatEngine.SerializeJson(report), writeTextFile);
+                    var summary = PlanImpactSummary.FromPlan(report);
                     stdout.WriteLine($"=== Jettison PLAN (Items={report.TotalItems}, WillChange={report.WillChangeItems}) ===");
                     stdout.WriteLine($"OS: {report.OS.EditionId} ({report.OS.DisplayVersion}) | Arch: {report.OS.Architecture} | Build: {report.OS.BuildString}");
+                    var totalsLine = $"Totals: SnapshotRollback={summary.SnapshotRollbackChanges}, ReinstallRequired={summary.ReinstallChanges}";
+                    if (summary.IrreversibleCleanupChanges > 0)
+                        totalsLine += $", IrreversibleCleanup={summary.IrreversibleCleanupChanges}";
+                    if (summary.IrreversibleDataEffectChanges > 0)
+                        totalsLine += $", IrreversibleDataEffect={summary.IrreversibleDataEffectChanges}";
+                    stdout.WriteLine(totalsLine);
+                    if (summary.RecallDataDeletionChanges > 0)
+                        stdout.WriteLine($"WARNING: {PlanImpactSummary.RecallDataDeletionCliWarning}");
                     foreach (var p in report.Items)
                     {
                         stdout.WriteLine($"- [{p.Category,-7}] {p.Id}: {p.Title}");
                         stdout.WriteLine($"    Scope: {p.Scope} | Eligible: {p.Eligible} | WillChange: {p.WillChange} | Reboot: {p.RebootRequirement} | Rollback: {p.RollbackMethod}");
                         foreach (var note in p.EligibilityNotes)
                             stdout.WriteLine($"    {note}");
-                        if (p.WillChange && p.Id is "capabilities.remove-legacy-player" or "dev.unpin-store")
+                        if (PlanImpactSummary.HasPendingRecallDataDeletion(p))
+                            stdout.WriteLine($"    WARNING: {p.RollbackNotes}");
+                        else if (p.WillChange && p.Id is "capabilities.remove-legacy-player" or "dev.unpin-store")
                             stdout.WriteLine($"    {p.RollbackNotes}");
                         foreach (var t in p.Targets)
                             stdout.WriteLine($"    Target [{t.ObjectType}] {t.Target} => {t.Action}");
@@ -1657,9 +1668,21 @@ public static class CliDispatcher
                     var resolved = backend.ResolveItems(cmd.Profile, catList, idList);
                     if (resolved.Count == 0)
                         throw new InvalidOperationException("The specified selection filters matched 0 catalog items; nothing to apply.");
+                    bool emittedPreApplyWarning = false;
                     foreach (var item in resolved)
-                        if (item.Id is "capabilities.remove-legacy-player" or "dev.unpin-store")
+                    {
+                        if (PlanImpactSummary.HasRecallDataDeletionPolicy(item))
+                        {
+                            stdout.WriteLine($"WARNING: {item.Id} ({item.Title}): {PlanImpactSummary.RecallDataDeletionCliWarning}");
+                            emittedPreApplyWarning = true;
+                        }
+                        else if (item.Id is "capabilities.remove-legacy-player" or "dev.unpin-store")
+                        {
                             stdout.WriteLine($"    {item.Title}: {item.RollbackNotes}");
+                        }
+                    }
+                    if (emittedPreApplyWarning)
+                        stdout.Flush();
                     var report = backend.Apply(cmd.Profile, catList, idList, cmd.RunId, cmd.RestartExplorer);
                     WriteJsonIfRequested(cmd.JsonOut, DebloatEngine.SerializeJson(report), writeTextFile);
                     int failedCount = CliCommandParser.CountApplyFailures(report);
@@ -1706,7 +1729,7 @@ public static class CliDispatcher
                             foreach (var o in r.Operations.Where(x => string.Equals(x.Status, "Conflict", StringComparison.OrdinalIgnoreCase)))
                                 stdout.WriteLine(o.ExpectedKind is null && !string.IsNullOrWhiteSpace(o.Message)
                                     ? $"    CONFLICT {o.FullPath}: {o.Message}"
-                                    : $"    CONFLICT {o.FullPath}: expected {o.ExpectedKind}={o.ExpectedValue}, actual exists={o.ActualExists} {o.ActualKind}={o.ActualValue}");
+                                    : $"    CONFLICT {o.FullPath}: expected {o.ExpectedKind}={o.ExpectedValue}, actual exists={o.ActualExists} {o.ActualKind}={o.ActualValue} {o.Message}".TrimEnd());
                             foreach (var o in r.Operations.Where(x => string.Equals(x.Status, "Failed", StringComparison.OrdinalIgnoreCase)))
                                 stderr.WriteLine($"    ERROR {o.FullPath}: {o.Message ?? "Operation failed."}");
                             if (string.Equals(r.Status, "Failed", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(r.Note))
