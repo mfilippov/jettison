@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Check snapshot targets before rollback, protect shared settings during partial restores and report blocked shortcut batches accurately. Distinguish a disabled feature from a removed payload when restoring it.
+- Warn about irreversible Recall data loss before applying policies and exclude that item from automatic selection. Preserve explicit selections across elevation, keep history available after scan errors and verify reinstall results for the current user.
+- Preserve disabled or missing AI Fabric services and disable Legacy Media Player before removing its package in either selection order. Check release tags against the project version and limit VM conflict tests to changed targets. See the [review and verification results](docs/independent-review-6b048e2.md).
+
 - Restrict changes to the approved desktop plan, including cleanup-only OneDrive operations. Protect recovery data when saving presets, audit reports and screenshots.
 - Report missing recovery targets as conflicts and distinguish unverified Appx provisioning from absence. Preserve historical preset IDs for rollback.
 - Keep rollback data after a partially completed task batch, report the failed item and continue with the remaining items.
