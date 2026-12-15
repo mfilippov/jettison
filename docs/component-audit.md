@@ -171,6 +171,42 @@ After reboot, `--scan --profile all --include-system` reported 140 compliant and
 
 Selective rollback of the two protected items and all nine local-only items from that run with `--include-system` restored the nine tasks to Ready without conflicts. No temporary Jettison tasks remained before or after rollback. The six media extensions and SSH client returned `ReinstallRequired` with individual commands. This test did not reinstall them or roll back the other 129 items.
 
+### Interactive review after applying all 140 items
+
+On the interactive Windows 11 Pro ARM64 26300.9457 demo overlay, a CLI apply and a GUI apply overlapped. After reboot the scan reported 140 compliant, and none of the 35 Appx names in the catalog remained registered for the user or provisioned for new users. An Installed apps view opened during apply still showed entries labelled 8 KB. Use a new inventory after completion and sign-in to verify removal. ScreenSketch, the non-removable XboxGameCallableUI, WebView2 and its shared updater remained.
+
+The two snapshots each had 140 records. They marked 111 and 82 as changed, with 56 IDs in both sets. Neither snapshot alone represents the original state. This is a concurrency issue. A future release should serialize apply and rollback across GUI and CLI sessions and show the running operation when another instance opens. Use a single run on a fresh overlay for rollback tests.
+
+#### Accessibility and Start entries
+
+An independent offline overlay accepted removal of `Language.Speech~~~en-US~0.0.1.0` and `Language.TextToSpeech~~~en-US~0.0.1.0`. After reboot both were NotPresent. Narrator, Magnifier, On-Screen Keyboard, Live captions and Voice access **still appeared in Start**. NarratorQuickStart was non-removable. The [language features](https://learn.microsoft.com/windows-hardware/manufacture/desktop/features-on-demand-language-fod?view=windows-11) provide shared speech functionality. Keep them out of cosmetic cleanup.
+
+Moving just `LiveCaptions.lnk`, `Magnify.lnk`, `Narrator.lnk`, `On-Screen Keyboard.lnk` and `VoiceAccess.lnk` out of the current user's Programs/Accessibility folder removed all five entries from Get-StartApps across reboot. Restoring the original links brought all five back and SHA-256 matched for each file. This could support a separate opt-in setting with per-user backups and collision detection. It does not disable the tools, their [keyboard shortcuts](https://support.microsoft.com/en-us/accessibility/windows/windows-keyboard-shortcuts-for-accessibility) or sign-in accessibility.
+
+Get Started and Windows Backup persisted throughout. Their application IDs end in `!WebExperienceHost` and `!WindowsBackup` respectively, both in the non-removable MicrosoftWindows.Client.CBS package. There are no equivalent user shortcuts to move. Disabling the backup tasks leaves the launcher visible. Preserve the package. Microsoft describes [Windows Backup as a system component](https://support.microsoft.com/en-us/servicing/os/windows-11/2023/09/kb5032038-overview-of-windows-backup-as-installed-in-windows-10-and-windows-11).
+
+#### Start menu policy trials on Pro
+
+The local tester on build 26300.9457 retained both Get Started and Windows Backup in Get-StartApps after setting the machine policies CloudContent/DisableGetStarted to 1 and SettingSync/EnableWindowsBackup to 0 and rebooting. The guest ADMX files included both policies. Microsoft lists [DisableGetStarted](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#disablegetstarted) for Enterprise, Education and IoT Enterprise. The [backup policy](https://learn.microsoft.com/en-us/windows/configuration/windows-backup) governs scheduled backup. After clearing those test values, neither NoConnectedUser=1 nor NoConnectedUser=3 removed these entries in separate boots on the same disposable offline guest. We cleared the restriction. Jettison does not restrict Microsoft account sign-in or modify Client.CBS registration, manifests or StateRepository.
+
+Windows Security remained a Start application registered by Microsoft.SecHealthUI. The tray process was absent in the demo guest and Defender was running. Settings still offered Open Windows Security in the test overlay. The tray setting does not remove the Start entry.
+
+Microsoft.ApplicationCompatibilityEnhancements 1.2511.9.0 ARM64 was removable and provisioned. The manifest specifies AppListEntry=none. The package held 140 files totalling 3,144,089 logical bytes, including two SDBs and compatibility DLLs. No process was observed running from its install directory. That observation cannot establish that other programs never use its files. Keep the package.
+
+#### Taskbar
+
+On the test overlay, TaskbarAl=0 and [NoPinningStoreToTaskbar](https://learn.microsoft.com/en-us/windows/configuration/supported-csp-taskbar-windows) set to 1 in the current user's Explorer policy moved Start left and removed the Store icon after reboot. The Store package reported OK. Clearing the two values and rebooting restored centered alignment and allowed pinning again. Windows did not automatically recreate the Store pin. No Taskband blobs were written by Jettison.
+
+#### System drive folders
+
+Both PerfLogs and inetpub had zero children including hidden entries in the demo guest. Removing them would reclaim no file payload. Keep inetpub even when IIS is disabled, as instructed by [KB5055523](https://support.microsoft.com/en-us/servicing/os/windows-11/2025/04/april-8-2025-kb5055523-os-build-26100-3775). The earlier 140-item profile enabled `dev.show-hidden-files`.
+
+On a separate overlay we set only the Hidden attribute on PerfLogs, set Explorer's Hidden value to 1 and rebooted. A generic Shell.Application namespace listing omitted PerfLogs. The actual Explorer window still displayed PerfLogs and ProgramData, confirmed by both the screen and the open window's Document.Folder.Items collection. Do not report a successful hide based on the namespace listing alone. That first experiment left inetpub untouched.
+
+#### Follow-up on the 144-item catalog
+
+A separate elevated ARM64 Pro run applied the two folder items, two taskbar items, Legacy Player feature disable and capability removal together. After reboot all six scanned compliant. A real Explorer window on the Windows drive omitted both folders. Both still existed with Hidden and Directory attributes. The inetpub security descriptor matched its pre-apply value. The Legacy Player capability reported NotPresent. Rollback restored both folder attributes and both registry values, leaving the original Explorer Hidden preference at 2. The Store icon requires manual repinning. Restoring the player requires a capability source. This focused check was separate from the earlier 140-item run.
+
 ### Edge Update process lifetimes
 
 On two offline ARM64 overlays from the same base we enabled successful process creation and termination auditing plus Task Scheduler operational history before reboot. [Measure-UpdaterStartup.ps1](../tests/Measure-UpdaterStartup.ps1) reads the current boot in the elevated guest. It pairs Security 4688 and 4689 by image, PID and record order up to the next use of that PID. Compare Task Scheduler event 129 ProcessID with the launch PID and timestamp. A missing exit and no live match is inconclusive.
@@ -193,7 +229,7 @@ Running [Measure-LegacyPlayer.ps1](../tests/Measure-LegacyPlayer.ps1) as the ele
 | MediaPlayback | Enabled | Enabled |
 | Media Foundation startup and shutdown | Both succeeded | Both succeeded |
 
-The nine codec and image extension names and the four sampled library checks were unchanged. We did not test decoding or measure freed disk space. The removal reported no restart required. An offline `Add-WindowsCapability -Online -Name Media.WindowsMediaPlayer~~~~0.0.12.0 -LimitAccess` attempt failed because the local source files were unavailable. The capability remained absent. Removing it would prevent the existing feature snapshot from re-enabling the player without first reacquiring the payload. Keep the existing feature-only action. For installation with a source available see [Microsoft’s Windows Media Player Legacy instructions](https://support.microsoft.com/en-us/windows/apps/windowsmediaplayer/troubleshoot-windows-media-player-errors?id=8163).
+The nine codec and image extension names and the four sampled library checks were unchanged. We did not test decoding or measure freed disk space. The removal reported no restart required. An offline `Add-WindowsCapability -Online -Name Media.WindowsMediaPlayer~~~~0.0.12.0 -LimitAccess` attempt failed because the local source files were unavailable. The capability remained absent. Removing it would prevent the existing feature snapshot from re-enabling the player without first reacquiring the payload. The `features-clean` profile retains the reversible feature action. The 144-item `all` profile also removes the payload with a reinstallation warning. For installation with a source available see [Microsoft’s Windows Media Player Legacy instructions](https://support.microsoft.com/en-us/windows/apps/windowsmediaplayer/troubleshoot-windows-media-player-errors?id=8163).
 
 ### Windows Search after reboot
 

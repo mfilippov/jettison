@@ -2,8 +2,12 @@
 
 ## Unreleased
 
+- Left-align Start and unpin Microsoft Store in `dev-tweaks` and `all`. Restoring the policy allows manual repinning.
+- Preserve Explorer’s hidden-item preference. Hide only existing empty inetpub and PerfLogs folders with identity-checked rollback.
+- Remove the Legacy Media Player payload in `all` with a reinstallation warning. Keep `features-clean` reversible.
+
 - Added the opt-in `local-only` profile for five cloud sync tasks, six media extensions and the inbox OpenSSH client. A separate ssh-agent registration blocks client removal.
-- Expanded `all` to 140 items. Administrators can include both protected task groups in the same run through the GUI or CLI (`--include-system`). Use the same flag for rollback.
+- Expanded `all` to 144 items. Administrators can include both protected task groups in the same run through the GUI or CLI (`--include-system`). Use the same flag for rollback.
 
 ## v0.8.0 — 2026-12-13
 
