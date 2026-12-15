@@ -363,7 +363,7 @@ public sealed class RollbackSafetyTests : IDisposable
             Action = "Apply",
             RunId = "appx-prov-01",
             Timestamp = DateTimeOffset.Now.ToString("o"),
-            OS = new OsInfo { Build = 26300, Architecture = "Arm64", EditionId = "Professional" },
+            OS = DebloatEngine.GetOsInfo(),
             AnyChanged = true,
             SnapshotPath = snapPath,
             SnapshotAction = "Created",

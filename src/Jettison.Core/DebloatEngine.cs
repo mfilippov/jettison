@@ -1,5 +1,5 @@
 using System.ComponentModel;
-using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.Principal;
@@ -65,6 +65,7 @@ public sealed class DebloatEngine
             BuildString = $"{build}.{ubr}",
             Architecture = RuntimeInformation.OSArchitecture.ToString(),
             User = id.Name,
+            UserSid = id.User?.Value ?? throw new InvalidOperationException("Missing Windows user SID."),
             IsElevated = principal.IsInRole(WindowsBuiltInRole.Administrator),
             IsLocalSystem = id.IsSystem
         };
@@ -451,6 +452,7 @@ public sealed class DebloatEngine
         if (journal.Existing)
         {
             var saved = LoadSnapshot(runId).Snapshot;
+            EnsureSnapshotOwner(saved, saved.Items, os);
             if (saved.SnapshotAction == "Incomplete" ||
                 !saved.Items.Select(x => x.Id).SequenceEqual(items.Select(x => x.Id), StringComparer.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Run is incomplete or has a different selection. Use a new run ID.");
@@ -1187,6 +1189,7 @@ public sealed class DebloatEngine
             selected = selected.Where(i => catSet.Contains(i.Category));
         }
         var snapItems = selected.ToList();
+        EnsureSnapshotOwner(snap, snapItems, os);
         if (!dryRun && !os.IsLocalSystem && !IncludeSystemTasks &&
             snapItems.Any(r => r.Kind == "scheduled-task" && r.Scope == "LocalSystem" && r.Changed))
             throw new InvalidOperationException("This snapshot includes protected tasks. Run rollback as LocalSystem or use --include-system as Administrator.");
@@ -2049,19 +2052,54 @@ public sealed class DebloatEngine
         };
     }
 
+    private static void EnsureSnapshotOwner(ApplyReport snapshot, IEnumerable<AppliedItemRecord> selected, OsInfo current)
+    {
+        if (!selected.Any(r => r.Changed && (r.Scope.StartsWith("CurrentUser", StringComparison.OrdinalIgnoreCase)
+            || r.Kind is "start-pins" or "accessibility-shortcuts" or "onedrive-uninstall"
+            || r.CurrentUserRemoved || r.Operations?.Any(o => o.Changed &&
+                o.Hive.Equals("HKCU", StringComparison.OrdinalIgnoreCase)) == true))) return;
+
+        var owner = snapshot.OS.UserSid;
+        // Older reports stored only DOMAIN\name. Require the original full name
+        // to resolve to this token, never fall back from an explicit SID mismatch.
+        if (owner is null && !string.IsNullOrWhiteSpace(snapshot.OS.User) &&
+            string.Equals(snapshot.OS.User, current.User, StringComparison.OrdinalIgnoreCase))
+        {
+            try { owner = new NTAccount(snapshot.OS.User).Translate(typeof(SecurityIdentifier)).Value; }
+            catch (IdentityNotMappedException) { }
+        }
+        if (string.IsNullOrEmpty(owner) || !string.Equals(owner, current.UserSid, StringComparison.OrdinalIgnoreCase))
+            throw new UnauthorizedAccessException("Cannot verify snapshot ownership. Sign in as the original user or select only machine-wide items.");
+    }
+
+    private static ApplyReport ReadSnapshot(string path, string runId)
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
+        var root = doc.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("Action", out var action) ||
+            action.GetString() != "Apply" || !root.TryGetProperty("Items", out var items) ||
+            items.ValueKind != JsonValueKind.Array || !root.TryGetProperty("SchemaVersion", out var schema) ||
+            schema.GetInt32() != 1)
+            throw new InvalidDataException($"Expected a Jettison apply snapshot: {path}");
+        var snap = root.Deserialize(JettisonJsonContext.Default.ApplyReport);
+        if (snap?.OS is null || !string.Equals(runId, snap.RunId, StringComparison.OrdinalIgnoreCase) ||
+            !DateTimeOffset.TryParse(snap.Timestamp, CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+            throw new InvalidDataException($"Invalid snapshot identity or timestamp: {path}");
+        return snap;
+    }
+
     public List<RunSummary> ListRuns()
     {
         var list = new List<RunSummary>();
         if (!Directory.Exists(StateDir)) return list;
 
-        foreach (var dir in new DirectoryInfo(StateDir).GetDirectories().OrderByDescending(d => d.LastWriteTimeUtc))
+        foreach (var dir in new DirectoryInfo(StateDir).GetDirectories())
         {
             var snapPath = Path.Combine(dir.FullName, "snapshot.json");
             if (!File.Exists(snapPath)) continue;
             try
             {
-                var snap = JsonSerializer.Deserialize(File.ReadAllText(snapPath), JettisonJsonContext.Default.ApplyReport);
-                if (snap is null) continue;
+                var snap = LoadSnapshot(dir.Name).Snapshot;
                 list.Add(new RunSummary
                 {
                     Incomplete = snap.SnapshotAction == "Incomplete",
@@ -2079,7 +2117,8 @@ public sealed class DebloatEngine
                 // Ignore corrupted/incomplete run folders
             }
         }
-        return list;
+        return list.OrderByDescending(r => DateTimeOffset.Parse(r.Timestamp, CultureInfo.InvariantCulture))
+            .ThenByDescending(r => r.RunId, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     public (string RunId, ApplyReport Snapshot) LoadSnapshot(string? runId = null)
@@ -2094,23 +2133,10 @@ public sealed class DebloatEngine
         if (!File.Exists(snapPath))
             throw new FileNotFoundException($"Snapshot not found: {snapPath}");
 
-        var snap = JsonSerializer.Deserialize(File.ReadAllText(snapPath), JettisonJsonContext.Default.ApplyReport)
-            ?? throw new InvalidOperationException($"Failed to parse snapshot: {snapPath}");
-        return (runId, snap);
+        return (runId, ReadSnapshot(snapPath, runId));
     }
 
-    public static void RestartExplorerProcess()
-    {
-        foreach (var p in Process.GetProcessesByName("explorer"))
-        {
-            try { p.Kill(); } catch { }
-        }
-        Thread.Sleep(1500);
-        if (Process.GetProcessesByName("explorer").Length == 0)
-        {
-            Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = true });
-        }
-    }
+    public static void RestartExplorerProcess() => SessionShell.RestartExplorer();
 
     public static string SerializeJson(ScanReport r) => JsonSerializer.Serialize(r, JettisonJsonContext.Default.ScanReport);
     public static string SerializeJson(PlanReport r) => JsonSerializer.Serialize(r, JettisonJsonContext.Default.PlanReport);

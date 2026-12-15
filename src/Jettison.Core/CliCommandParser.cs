@@ -1,5 +1,8 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security;
+using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 
 namespace Jettison.Core;
 
@@ -584,6 +587,786 @@ public static class CliCommandParser
                 || (item.Operations?.Any(op => string.Equals(op.Status, "Conflict", StringComparison.OrdinalIgnoreCase)) ?? false));
         return hasConflicts ? 2 : 0;
     }
+
+    private const uint INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF;
+    private const uint FILE_ATTRIBUTE_DIRECTORY = 0x00000010;
+    private const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x00000400;
+    private const uint FILE_SHARE_READ = 0x00000001;
+    private const uint FILE_SHARE_WRITE = 0x00000002;
+    private const uint FILE_SHARE_DELETE = 0x00000004;
+    private const uint OPEN_EXISTING = 3;
+    private const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+    private const uint FILE_NAME_NORMALIZED = 0x0;
+    private const uint VOLUME_NAME_DOS = 0x0;
+    private const int ERROR_FILE_NOT_FOUND = 2;
+    private const int ERROR_PATH_NOT_FOUND = 3;
+    private const int ERROR_MORE_DATA = 234;
+    private static readonly IntPtr INVALID_HANDLE_VALUE = new(-1);
+
+    private static readonly HashSet<string> ProtectedJournalBackupFileNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "start2.bin.bak",
+        "default-start2.bin.bak",
+        ApplyJournal.LockFileName
+    };
+
+    private readonly record struct FileIdentity(uint VolumeSerialNumber, uint FileIndexHigh, uint FileIndexLow);
+
+    public static void ValidateOutputPathSafety(string outputPath, string optionName, string? stateDir = null)
+        => ValidateOutputPathSafetyCore(outputPath, optionName, stateDir, defaultStateDirOverride: null);
+
+    internal static void ValidateOutputPathSafetyCore(
+        string outputPath,
+        string optionName,
+        string? stateDir,
+        string? defaultStateDirOverride)
+    {
+        if (string.IsNullOrWhiteSpace(outputPath))
+            throw new ArgumentException($"Output path for {optionName} cannot be empty.", nameof(outputPath));
+
+        var protectedStateDirs = CollectProtectedStateDirs(stateDir, defaultStateDirOverride);
+        var protectedBackupFiles = CollectProtectedBackupFiles();
+
+        var candidatePaths = ResolvePathCandidates(outputPath);
+        string? primaryExistingPath = null;
+        FileIdentity? targetIdentity = null;
+        uint targetLinkCount = 0;
+
+        foreach (var candidate in candidatePaths)
+        {
+            if (TryGetFileIdentity(candidate, out var id, out var links))
+            {
+                primaryExistingPath = candidate;
+                targetIdentity = id;
+                targetLinkCount = links;
+                break;
+            }
+        }
+
+        if (targetIdentity.HasValue && targetLinkCount > 1 && primaryExistingPath is not null)
+        {
+            var cleanExistingPath = StripWin32SegmentDecorations(primaryExistingPath);
+            var canonicalForVolume = TryResolveCanonicalPath(cleanExistingPath) ?? cleanExistingPath;
+            foreach (var linkPath in EnumerateHardLinkPaths(canonicalForVolume, canonicalForVolume))
+            {
+                candidatePaths.Add(linkPath);
+                candidatePaths.Add(StripWin32SegmentDecorations(linkPath));
+            }
+        }
+
+        foreach (var candidate in candidatePaths)
+        {
+            foreach (var protectedDir in protectedStateDirs)
+            {
+                if (IsPathEqualOrUnder(candidate, protectedDir))
+                {
+                    throw new InvalidOperationException(
+                        $"Refusing to write {optionName} to '{outputPath}': target collides with Jettison journal state directory '{protectedDir}'.");
+                }
+            }
+
+            foreach (var protectedFile in protectedBackupFiles)
+            {
+                if (string.Equals(candidate, protectedFile, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException(
+                        $"Refusing to write {optionName} to '{outputPath}': target collides with Jettison recovery/backup file '{protectedFile}'.");
+                }
+            }
+
+            if (IsExistingJournalOrBackupFile(candidate))
+            {
+                throw new InvalidOperationException(
+                    $"Refusing to write {optionName} to '{outputPath}': target collides with existing Jettison recovery snapshot or backup file '{candidate}'.");
+            }
+        }
+
+        if (targetIdentity.HasValue && targetLinkCount > 1)
+        {
+            if (MatchesAnyProtectedFileByIdentity(targetIdentity.Value, protectedStateDirs, protectedBackupFiles))
+            {
+                throw new InvalidOperationException(
+                    $"Refusing to write {optionName} to '{outputPath}': target is a hardlink alias to a Jettison recovery snapshot or backup file.");
+            }
+        }
+    }
+
+    private static HashSet<string> CollectProtectedStateDirs(string? customStateDir, string? defaultStateDirOverride)
+    {
+        var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        var defaultDir = string.IsNullOrWhiteSpace(defaultStateDirOverride)
+            ? DebloatEngine.DefaultStateDir
+            : defaultStateDirOverride;
+        foreach (var path in ResolvePathCandidates(defaultDir))
+            dirs.Add(path);
+
+        if (!string.IsNullOrWhiteSpace(customStateDir))
+        {
+            foreach (var path in ResolvePathCandidates(customStateDir))
+                dirs.Add(path);
+        }
+
+        return dirs;
+    }
+
+    private static HashSet<string> CollectProtectedBackupFiles()
+    {
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var sysDir = Environment.SystemDirectory;
+        if (string.IsNullOrWhiteSpace(sysDir))
+            return files;
+
+        var policyBase = Path.Combine(sysDir, "IntegratedServicesRegionPolicySet.json");
+        foreach (var suffix in new[] { ".JettisonOriginal", ".JettisonPending", ".JettisonTemp", ".JettisonLock" })
+        {
+            foreach (var path in ResolvePathCandidates(policyBase + suffix))
+                files.Add(path);
+        }
+
+        return files;
+    }
+
+    private static HashSet<string> ResolvePathCandidates(string rawPath)
+    {
+        var lexical = NormalizeLexicalPath(rawPath);
+        var trimmed = StripWin32SegmentDecorations(lexical);
+
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            lexical,
+            trimmed
+        };
+
+        var canonicalLexical = TryResolveCanonicalPath(lexical);
+        if (!string.IsNullOrEmpty(canonicalLexical))
+        {
+            set.Add(canonicalLexical);
+            set.Add(StripWin32SegmentDecorations(canonicalLexical));
+        }
+
+        if (!string.Equals(trimmed, lexical, StringComparison.OrdinalIgnoreCase))
+        {
+            var canonicalTrimmed = TryResolveCanonicalPath(trimmed);
+            if (!string.IsNullOrEmpty(canonicalTrimmed))
+            {
+                set.Add(canonicalTrimmed);
+                set.Add(StripWin32SegmentDecorations(canonicalTrimmed));
+            }
+        }
+
+        return set;
+    }
+
+    private static string NormalizeLexicalPath(string rawPath)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath))
+            throw new ArgumentException("Path cannot be null or whitespace.", nameof(rawPath));
+
+        foreach (char c in rawPath)
+        {
+            if (c == '\0' || char.IsControl(c))
+                throw new ArgumentException("Path contains invalid control characters.", nameof(rawPath));
+        }
+
+        var working = rawPath.Trim();
+        if (working.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+        {
+            working = @"\\" + working[8..];
+        }
+        else if (working.StartsWith(@"\\?\", StringComparison.Ordinal)
+                 || working.StartsWith(@"\\.\", StringComparison.Ordinal)
+                 || working.StartsWith(@"\??\", StringComparison.Ordinal))
+        {
+            var stripped = working[4..];
+            if (stripped.Length >= 2 && char.IsAsciiLetter(stripped[0]) && stripped[1] == ':')
+                working = stripped;
+        }
+
+        string full;
+        try
+        {
+            full = Path.GetFullPath(working);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new ArgumentException($"Invalid path '{rawPath}': {ex.Message}", nameof(rawPath), ex);
+        }
+
+        full = full.Replace('/', '\\');
+        if (full.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+        {
+            full = @"\\" + full[8..];
+        }
+        else if (full.StartsWith(@"\\?\", StringComparison.Ordinal) || full.StartsWith(@"\\.\", StringComparison.Ordinal))
+        {
+            var stripped = full[4..];
+            if (stripped.Length >= 2 && char.IsAsciiLetter(stripped[0]) && stripped[1] == ':')
+                full = stripped;
+        }
+
+        return TrimTrailingSeparators(full);
+    }
+
+    private static string TrimTrailingSeparators(string path)
+    {
+        var root = Path.GetPathRoot(path);
+        var trimmed = path;
+        while (trimmed.Length > (root?.Length ?? 0) && trimmed.EndsWith('\\'))
+            trimmed = trimmed[..^1];
+        return trimmed;
+    }
+
+    private static string StripWin32SegmentDecorations(string normalizedFullPath)
+    {
+        var root = Path.GetPathRoot(normalizedFullPath);
+        if (string.IsNullOrEmpty(root))
+            return normalizedFullPath;
+
+        var remainder = normalizedFullPath[root.Length..];
+        if (string.IsNullOrEmpty(remainder))
+            return normalizedFullPath;
+
+        var segments = remainder.Split('\\', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0)
+            return normalizedFullPath;
+
+        for (int i = 0; i < segments.Length; i++)
+        {
+            var seg = segments[i];
+            if (i == segments.Length - 1)
+            {
+                int colonIdx = seg.IndexOf(':');
+                if (colonIdx > 0)
+                    seg = seg[..colonIdx];
+            }
+
+            var cleaned = seg.TrimEnd('.', ' ');
+            segments[i] = cleaned.Length > 0 ? cleaned : seg;
+        }
+
+        var prefix = root.EndsWith('\\') ? root : root + "\\";
+        return TrimTrailingSeparators(prefix + string.Join('\\', segments));
+    }
+
+    private static bool IsPathEqualOrUnder(string candidate, string rootDir)
+    {
+        if (string.IsNullOrEmpty(candidate) || string.IsNullOrEmpty(rootDir))
+            return false;
+
+        if (string.Equals(candidate, rootDir, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (rootDir.EndsWith('\\'))
+            return candidate.StartsWith(rootDir, StringComparison.OrdinalIgnoreCase);
+
+        return candidate.Length > rootDir.Length
+            && candidate.StartsWith(rootDir, StringComparison.OrdinalIgnoreCase)
+            && candidate[rootDir.Length] is '\\' or ':';
+    }
+
+    private static string? TryResolveCanonicalPath(string fullPath)
+    {
+        const int MaxHops = 16;
+        var current = fullPath;
+
+        for (int hop = 0; hop < MaxHops; hop++)
+        {
+            var missingTail = new List<string>();
+            var probe = current;
+            bool resolvedThisHop = false;
+
+            while (true)
+            {
+                uint attrs = GetFileAttributesW(ToWin32Path(probe));
+                if (attrs == INVALID_FILE_ATTRIBUTES)
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    if (err is ERROR_FILE_NOT_FOUND or ERROR_PATH_NOT_FOUND)
+                    {
+                        var parent = Path.GetDirectoryName(probe);
+                        var leaf = Path.GetFileName(probe);
+                        if (string.IsNullOrEmpty(parent)
+                            || string.IsNullOrEmpty(leaf)
+                            || string.Equals(parent, probe, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return hop == 0 ? null : current;
+                        }
+
+                        missingTail.Add(leaf);
+                        probe = parent;
+                        continue;
+                    }
+
+                    return hop == 0 ? null : current;
+                }
+
+                var finalExisting = TryGetFinalPathByHandle(probe);
+                if (!string.IsNullOrEmpty(finalExisting))
+                {
+                    var combined = ReappendTail(finalExisting, missingTail);
+                    return NormalizeLexicalPath(combined);
+                }
+
+                if ((attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+                {
+                    var linkTarget = TryResolveDanglingLinkTarget(probe, isDirectory: (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0);
+                    if (!string.IsNullOrEmpty(linkTarget))
+                    {
+                        string next;
+                        try
+                        {
+                            next = NormalizeLexicalPath(ReappendTail(linkTarget, missingTail));
+                        }
+                        catch (ArgumentException)
+                        {
+                            return hop == 0 ? null : current;
+                        }
+
+                        if (string.Equals(next, current, StringComparison.OrdinalIgnoreCase))
+                            return current;
+                        current = next;
+                        resolvedThisHop = true;
+                        break;
+                    }
+                }
+
+                return hop == 0 ? null : current;
+            }
+
+            if (!resolvedThisHop)
+                return hop == 0 ? null : current;
+        }
+
+        return current;
+    }
+
+    private static string ReappendTail(string basePath, List<string> reversedTail)
+    {
+        var result = basePath;
+        for (int i = reversedTail.Count - 1; i >= 0; i--)
+            result = Path.Combine(result, reversedTail[i]);
+        return result;
+    }
+
+    private static string? TryGetFinalPathByHandle(string existingPath)
+    {
+        using var handle = CreateFileW(
+            ToWin32Path(existingPath),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            IntPtr.Zero,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            IntPtr.Zero);
+
+        if (handle.IsInvalid)
+            return null;
+
+        var buffer = new char[512];
+        uint len = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Length, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+        if (len == 0)
+            return null;
+
+        if (len >= buffer.Length)
+        {
+            if (len > 65536)
+                return null;
+            buffer = new char[len];
+            len = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Length, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+            if (len == 0 || len >= buffer.Length)
+                return null;
+        }
+
+        var raw = new string(buffer, 0, (int)len);
+        try
+        {
+            return NormalizeLexicalPath(raw);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    private static string? TryResolveDanglingLinkTarget(string linkPath, bool isDirectory)
+    {
+        FileSystemInfo info;
+        try
+        {
+            info = isDirectory ? new DirectoryInfo(linkPath) : new FileInfo(linkPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+
+        try
+        {
+            var resolved = info.ResolveLinkTarget(returnFinalTarget: true);
+            if (resolved is not null && !string.IsNullOrWhiteSpace(resolved.FullName))
+                return resolved.FullName;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException or ArgumentException or NotSupportedException)
+        {
+        }
+
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(info.LinkTarget))
+            {
+                var rawTarget = info.LinkTarget;
+                if (Path.IsPathRooted(rawTarget))
+                    return rawTarget;
+                var parent = Path.GetDirectoryName(linkPath);
+                return string.IsNullOrEmpty(parent) ? rawTarget : Path.Combine(parent, rawTarget);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException or ArgumentException or NotSupportedException)
+        {
+        }
+
+        return null;
+    }
+
+    private static bool TryGetFileIdentity(string path, out FileIdentity identity, out uint numberOfLinks)
+    {
+        identity = default;
+        numberOfLinks = 0;
+
+        using var handle = CreateFileW(
+            ToWin32Path(path),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            IntPtr.Zero,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            IntPtr.Zero);
+
+        if (handle.IsInvalid)
+            return false;
+
+        if (!GetFileInformationByHandle(handle, out var info))
+            return false;
+
+        if ((info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+            return false;
+
+        identity = new FileIdentity(info.VolumeSerialNumber, info.FileIndexHigh, info.FileIndexLow);
+        numberOfLinks = info.NumberOfLinks;
+        return true;
+    }
+
+    private static List<string> EnumerateHardLinkPaths(string filePath, string? canonicalPathForVolume)
+    {
+        var results = new List<string>();
+        var drivePrefix = ExtractLocalDrivePrefix(canonicalPathForVolume) ?? ExtractLocalDrivePrefix(filePath);
+        if (drivePrefix is null)
+            return results;
+
+        var win32Path = ToWin32Path(filePath);
+        var buffer = new char[512];
+        uint len = (uint)buffer.Length;
+        IntPtr findHandle = FindFirstFileNameW(win32Path, 0, ref len, buffer);
+        if (findHandle == INVALID_HANDLE_VALUE)
+        {
+            int err = Marshal.GetLastWin32Error();
+            if (err == ERROR_MORE_DATA && len > 0 && len <= 65536)
+            {
+                buffer = new char[Math.Max((int)len + 1, buffer.Length * 2)];
+                len = (uint)buffer.Length;
+                findHandle = FindFirstFileNameW(win32Path, 0, ref len, buffer);
+            }
+        }
+
+        if (findHandle == INVALID_HANDLE_VALUE)
+            return results;
+
+        try
+        {
+            AddHardLinkResult(results, drivePrefix, buffer, len);
+
+            while (true)
+            {
+                len = (uint)buffer.Length;
+                if (FindNextFileNameW(findHandle, ref len, buffer))
+                {
+                    AddHardLinkResult(results, drivePrefix, buffer, len);
+                    continue;
+                }
+
+                int err = Marshal.GetLastWin32Error();
+                if (err == ERROR_MORE_DATA && len > 0 && len <= 65536)
+                {
+                    buffer = new char[Math.Max((int)len + 1, buffer.Length * 2)];
+                    continue;
+                }
+
+                break;
+            }
+        }
+        finally
+        {
+            FindClose(findHandle);
+        }
+
+        return results;
+    }
+
+    private static void AddHardLinkResult(List<string> results, string drivePrefix, char[] buffer, uint reportedLength)
+    {
+        int maxLen = (int)Math.Min(reportedLength, (uint)buffer.Length);
+        int nullIdx = Array.IndexOf(buffer, '\0');
+        int count = nullIdx >= 0 ? Math.Min(nullIdx, maxLen) : maxLen;
+        if (count <= 0)
+            return;
+
+        var relative = new string(buffer, 0, count);
+        var combined = relative.StartsWith('\\')
+            ? drivePrefix + relative
+            : drivePrefix + "\\" + relative;
+        try
+        {
+            results.Add(NormalizeLexicalPath(combined));
+        }
+        catch (ArgumentException)
+        {
+        }
+    }
+
+    private static string? ExtractLocalDrivePrefix(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+            return null;
+        if (path.Length >= 2 && char.IsAsciiLetter(path[0]) && path[1] == ':')
+            return path[..2];
+        return null;
+    }
+
+    private static bool IsExistingJournalOrBackupFile(string candidatePath)
+    {
+        if (!File.Exists(candidatePath))
+            return false;
+
+        var leaf = Path.GetFileName(StripWin32SegmentDecorations(candidatePath));
+        if (string.IsNullOrEmpty(leaf))
+            return false;
+
+        if (ProtectedJournalBackupFileNames.Contains(leaf))
+            return true;
+
+        if (string.Equals(leaf, ApplyJournal.SnapshotFileName, StringComparison.OrdinalIgnoreCase))
+        {
+            var dir = Path.GetDirectoryName(candidatePath);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                if (File.Exists(Path.Combine(dir, "start2.bin.bak"))
+                    || File.Exists(Path.Combine(dir, "default-start2.bin.bak"))
+                    || File.Exists(Path.Combine(dir, ApplyJournal.LockFileName)))
+                {
+                    return true;
+                }
+            }
+
+            if (LooksLikeSavedApplySnapshot(candidatePath))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool LooksLikeSavedApplySnapshot(string filePath)
+    {
+        try
+        {
+            var info = new FileInfo(filePath);
+            if (!info.Exists || info.Length == 0 || info.Length > 16 * 1024 * 1024)
+                return false;
+
+            using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var doc = JsonDocument.Parse(stream);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return false;
+
+            string? action = null;
+            string? runId = null;
+            string? snapshotPath = null;
+            string? snapshotAction = null;
+
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (prop.Value.ValueKind != JsonValueKind.String)
+                    continue;
+
+                if (prop.Name.Equals("Action", StringComparison.OrdinalIgnoreCase))
+                    action = prop.Value.GetString();
+                else if (prop.Name.Equals("RunId", StringComparison.OrdinalIgnoreCase))
+                    runId = prop.Value.GetString();
+                else if (prop.Name.Equals("SnapshotPath", StringComparison.OrdinalIgnoreCase))
+                    snapshotPath = prop.Value.GetString();
+                else if (prop.Name.Equals("SnapshotAction", StringComparison.OrdinalIgnoreCase))
+                    snapshotAction = prop.Value.GetString();
+            }
+
+            if (!string.Equals(action, "Apply", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            if (!string.IsNullOrWhiteSpace(snapshotPath))
+            {
+                try
+                {
+                    var normalizedRecorded = NormalizeLexicalPath(snapshotPath);
+                    var normalizedActual = NormalizeLexicalPath(filePath);
+                    if (string.Equals(normalizedRecorded, normalizedActual, StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
+                catch (ArgumentException)
+                {
+                }
+            }
+
+            var parentDirName = Path.GetFileName(Path.GetDirectoryName(filePath));
+            if (!string.IsNullOrWhiteSpace(runId)
+                && !string.IsNullOrWhiteSpace(parentDirName)
+                && string.Equals(runId, parentDirName, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (string.IsNullOrWhiteSpace(snapshotPath)
+                && (string.Equals(snapshotAction, "Created", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(snapshotAction, "Incomplete", StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException or JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static bool MatchesAnyProtectedFileByIdentity(
+        FileIdentity targetId,
+        HashSet<string> protectedStateDirs,
+        HashSet<string> protectedBackupFiles)
+    {
+        foreach (var backupFile in protectedBackupFiles)
+        {
+            if (TryGetFileIdentity(backupFile, out var backupId, out _) && backupId == targetId)
+                return true;
+        }
+
+        var enumOptions = new EnumerationOptions
+        {
+            IgnoreInaccessible = true,
+            RecurseSubdirectories = true,
+            AttributesToSkip = FileAttributes.ReparsePoint
+        };
+
+        var scannedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var stateDir in protectedStateDirs)
+        {
+            if (!Directory.Exists(stateDir))
+                continue;
+
+            var canonicalDir = TryResolveCanonicalPath(stateDir) ?? stateDir;
+            if (!scannedDirs.Add(canonicalDir))
+                continue;
+
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(canonicalDir, "*", enumOptions))
+                {
+                    if (TryGetFileIdentity(file, out var fileId, out _) && fileId == targetId)
+                        return true;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+            {
+            }
+        }
+
+        return false;
+    }
+
+    private static string ToWin32Path(string path)
+    {
+        if (path.Length >= 248
+            && !path.StartsWith(@"\\?\", StringComparison.Ordinal)
+            && path.Length >= 3
+            && char.IsAsciiLetter(path[0])
+            && path[1] == ':'
+            && path[2] == '\\')
+        {
+            return @"\\?\" + path;
+        }
+        return path;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BY_HANDLE_FILE_INFORMATION
+    {
+        public uint FileAttributes;
+        public uint CreationTimeLow;
+        public uint CreationTimeHigh;
+        public uint LastAccessTimeLow;
+        public uint LastAccessTimeHigh;
+        public uint LastWriteTimeLow;
+        public uint LastWriteTimeHigh;
+        public uint VolumeSerialNumber;
+        public uint FileSizeHigh;
+        public uint FileSizeLow;
+        public uint NumberOfLinks;
+        public uint FileIndexHigh;
+        public uint FileIndexLow;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFileAttributesW(string lpFileName);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(
+        string lpFileName,
+        uint dwDesiredAccess,
+        uint dwShareMode,
+        IntPtr lpSecurityAttributes,
+        uint dwCreationDisposition,
+        uint dwFlagsAndAttributes,
+        IntPtr hTemplateFile);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandleW(
+        SafeFileHandle hFile,
+        [Out] char[] lpszFilePath,
+        uint cchFilePath,
+        uint dwFlags);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetFileInformationByHandle(
+        SafeFileHandle hFile,
+        out BY_HANDLE_FILE_INFORMATION lpFileInformation);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr FindFirstFileNameW(
+        string lpFileName,
+        uint dwFlags,
+        ref uint stringLength,
+        [Out] char[] linkName);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool FindNextFileNameW(
+        IntPtr hFindStream,
+        ref uint stringLength,
+        [Out] char[] linkName);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool FindClose(IntPtr hFindFile);
 }
 
 public static class CliDispatcher
@@ -596,6 +1379,25 @@ public static class CliDispatcher
         TextWriter? stdout = null,
         TextWriter? stderr = null,
         Action<string, string>? writeTextFile = null)
+        => RunCore(
+            args,
+            versionAssembly,
+            backendFactory,
+            startupBackend,
+            stdout,
+            stderr,
+            writeTextFile,
+            defaultStateDirOverride: null);
+
+    internal static int RunCore(
+        string[] args,
+        Assembly versionAssembly,
+        Func<string?, bool, ICliDebloatBackend>? backendFactory = null,
+        ICliStartupBackend? startupBackend = null,
+        TextWriter? stdout = null,
+        TextWriter? stderr = null,
+        Action<string, string>? writeTextFile = null,
+        string? defaultStateDirOverride = null)
     {
         stdout ??= Console.Out;
         stderr ??= Console.Error;
@@ -627,6 +1429,12 @@ public static class CliDispatcher
                 stdout.WriteLine($"Jettison {ver} ({RuntimeInformation.ProcessArchitecture})");
                 return 0;
             }
+
+            if (!string.IsNullOrWhiteSpace(cmd.JsonOut))
+                CliCommandParser.ValidateOutputPathSafetyCore(cmd.JsonOut, "--json-out", cmd.StateDir, defaultStateDirOverride);
+
+            if (!string.IsNullOrWhiteSpace(cmd.ExportPresetPath))
+                CliCommandParser.ValidateOutputPathSafetyCore(cmd.ExportPresetPath, "--export-preset", cmd.StateDir, defaultStateDirOverride);
 
             if (cmd.Action is CliAction.ListStartup or CliAction.DisableStartup or CliAction.EnableStartup)
             {

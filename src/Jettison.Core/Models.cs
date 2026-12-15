@@ -120,6 +120,7 @@ public sealed class OsInfo
     public string BuildString { get; set; } = "";
     public string Architecture { get; set; } = "";
     public string User { get; set; } = "";
+    public string? UserSid { get; set; }
     public bool IsElevated { get; set; }
     public bool IsLocalSystem { get; set; }
 }

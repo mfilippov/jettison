@@ -580,6 +580,7 @@ public sealed class SystemFolderEngineTests
                 SchemaVersion = 1,
                 Action = "Apply",
                 RunId = "legacy-run",
+                OS = new OsInfo { User = DebloatEngine.GetOsInfo().User },
                 Timestamp = DateTimeOffset.Now.ToString("o"),
                 AnyChanged = true,
                 SnapshotPath = Path.Combine(runDir, "snapshot.json"),
