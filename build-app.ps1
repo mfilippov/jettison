@@ -21,8 +21,10 @@ $sln  = "$root\Jettison.sln"
 $proj = "$root\src\Jettison.App\Jettison.App.csproj"
 
 [xml]$csprojXml = Get-Content -Raw -Encoding UTF8 $proj
-$version = ($csprojXml.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1)
-if (-not $version) { $version = '0.2.0' }
+$version = ($csprojXml.Project.PropertyGroup.Version | Where-Object { $_ } | ForEach-Object { $_.ToString().Trim() } | Where-Object { $_ } | Select-Object -First 1)
+if (-not $version) {
+    throw "Could not read <Version> from $proj"
+}
 
 $dotnet = (Get-Command dotnet.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source)
 if (-not $dotnet -and (Test-Path "$root\.dotnet\dotnet.exe")) {
@@ -52,6 +54,36 @@ function Get-Sha256Hex([string]$filePath) {
         $fs.Dispose()
         $sha256.Dispose()
     }
+}
+
+function Get-ExpectedProfileItemIds($catalogDoc, $profilesDoc, [string]$profileId) {
+    $prof = @($profilesDoc.profiles | Where-Object { $_.id -ieq $profileId }) | Select-Object -First 1
+    if (-not $prof) {
+        throw "Profile '$profileId' not found in $root\debloat\profiles.json"
+    }
+    $catSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $catProp = $prof.PSObject.Properties['categories']
+    if ($catProp -and $catProp.Value) {
+        foreach ($c in $catProp.Value) { [void]$catSet.Add([string]$c) }
+    }
+    $idSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($it in $catalogDoc.items) {
+        if ($catSet.Contains([string]$it.category)) { [void]$idSet.Add([string]$it.id) }
+    }
+    $itemsProp = $prof.PSObject.Properties['items']
+    if ($itemsProp -and $itemsProp.Value) {
+        foreach ($id in $itemsProp.Value) { [void]$idSet.Add([string]$id) }
+    }
+    return @($catalogDoc.items | Where-Object { $idSet.Contains([string]$_.id) } | ForEach-Object { [string]$_.id })
+}
+
+$catalogDoc  = Get-Content -Raw -Encoding UTF8 "$root\debloat\catalog.json"  | ConvertFrom-Json
+$profilesDoc = Get-Content -Raw -Encoding UTF8 "$root\debloat\profiles.json" | ConvertFrom-Json
+$expectedProfileCount   = @($profilesDoc.profiles).Count
+$expectedRecommendedIds = @(Get-ExpectedProfileItemIds $catalogDoc $profilesDoc 'recommended')
+$expectedAllIds         = @(Get-ExpectedProfileItemIds $catalogDoc $profilesDoc 'all')
+if ($expectedProfileCount -le 0 -or $expectedRecommendedIds.Count -le 0 -or $expectedAllIds.Count -le 0) {
+    throw "Failed to resolve expected catalog/profile counts from debloat\catalog.json and debloat\profiles.json"
 }
 
 $hostArch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
@@ -90,23 +122,39 @@ foreach ($r in $rids) {
     $canExec = ($r -eq 'win-x64') -or ($r -eq 'win-arm64' -and $hostArch -eq 'Arm64')
     if ($canExec) {
         $verOut = (& $exe --version | Out-String).Trim()
-        if ($LASTEXITCODE -ne 0 -or $verOut -notmatch [regex]::Escape("Jettison $version")) {
-            throw "Smoke check --version failed for $r ($LASTEXITCODE): $verOut"
+        $verRc = $LASTEXITCODE
+        if ($verRc -ne 0 -or $verOut -notmatch ("(?i)^Jettison\s+" + [regex]::Escape($version) + "(\s|$)")) {
+            throw "Smoke check --version failed for $r ($verRc): $verOut"
         }
         $smoke = (& $exe --list-profiles | Out-String).Trim()
-        if ($LASTEXITCODE -ne 0 -or $smoke -notmatch 'recommended' -or $smoke -notmatch 'lean') {
-            throw "Smoke check --list-profiles failed for $r ($LASTEXITCODE): $smoke"
+        $smokeRc = $LASTEXITCODE
+        $profileLines = @($smoke -split "`r?`n" | Where-Object { $_ -match '^- ' })
+        if ($smokeRc -ne 0 -or $smoke -notmatch 'recommended' -or $smoke -notmatch 'lean' -or $profileLines.Count -ne $expectedProfileCount) {
+            throw "Smoke check --list-profiles failed for $r ($smokeRc): expected $expectedProfileCount profiles, got $($profileLines.Count)`n$smoke"
         }
         $items = (& $exe --list-items --profile recommended | Out-String).Trim()
+        $itemsRc = $LASTEXITCODE
         $itemLines = @($items -split "`r?`n" | Where-Object { $_ -match '^- \[' })
-        if ($LASTEXITCODE -ne 0 -or $itemLines.Count -lt 46) {
-            throw "Smoke check --list-items failed for $r ($LASTEXITCODE): $items"
+        $actualRecommendedIds = @($itemLines | ForEach-Object {
+            if ($_ -match '^- \[[^\]]+\]\s+(\S+)') { $Matches[1] }
+        })
+        $missingRecIds = @($expectedRecommendedIds | Where-Object { $actualRecommendedIds -notcontains $_ })
+        $extraRecIds   = @($actualRecommendedIds   | Where-Object { $expectedRecommendedIds -notcontains $_ })
+        if ($itemsRc -ne 0 -or $itemLines.Count -ne $expectedRecommendedIds.Count -or $actualRecommendedIds.Count -ne $expectedRecommendedIds.Count -or $missingRecIds.Count -gt 0 -or $extraRecIds.Count -gt 0) {
+            throw "Smoke check --list-items --profile recommended failed for $r ($itemsRc): expected $($expectedRecommendedIds.Count) items, got $($itemLines.Count) (missing=[$($missingRecIds -join ', ')], extra=[$($extraRecIds -join ', ')])"
+        }
+        $allItems = (& $exe --list-items --profile all | Out-String).Trim()
+        $allItemsRc = $LASTEXITCODE
+        $allItemLines = @($allItems -split "`r?`n" | Where-Object { $_ -match '^- \[' })
+        if ($allItemsRc -ne 0 -or $allItemLines.Count -ne $expectedAllIds.Count) {
+            throw "Smoke check --list-items --profile all failed for $r ($allItemsRc): expected $($expectedAllIds.Count) items, got $($allItemLines.Count)"
         }
         $stOut = (& $exe --list-startup | Out-String).Trim()
-        if ($LASTEXITCODE -ne 0 -or $stOut -notmatch 'Jettison STARTUP APPS') {
-            throw "Smoke check --list-startup failed for $r ($LASTEXITCODE): $stOut"
+        $stRc = $LASTEXITCODE
+        if ($stRc -ne 0 -or $stOut -notmatch 'Jettison STARTUP APPS') {
+            throw "Smoke check --list-startup failed for $r ($stRc): $stOut"
         }
-        Write-Output "Smoke OK ($r): $verOut | --list-profiles + --list-items ($($itemLines.Count) items in recommended) + --list-startup"
+        Write-Output "Smoke OK ($r): $verOut | --list-profiles ($($profileLines.Count)/$expectedProfileCount) + --list-items (recommended=$($itemLines.Count)/$($expectedRecommendedIds.Count), all=$($allItemLines.Count)/$($expectedAllIds.Count)) + --list-startup"
     }
 }
 

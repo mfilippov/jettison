@@ -1,4 +1,4 @@
-# Clean-VM E2E verification for Jettison v0.4.0 (Wave 4):
+﻿# Clean-VM E2E verification for Jettison v0.4.0 (Wave 4):
 # Uploads ONLY single-file dist\win-arm64\Jettison.exe to a clean offline Windows 11 ARM64 VM (NO .NET installed) and verifies:
 #   1. Startup Apps CLI (--list-startup, --disable-startup OneDriveSetup, --enable-startup OneDriveSetup)
 #   2. Dev & Power Tweaks profile (8 items incl. default unnamed CLSID key for classic context menu) apply + exact rollback & key pruning
@@ -7,6 +7,7 @@
 param(
     [string]$RunName = 'exe-wave4',
     [string]$OutDir,
+    [string]$ExePath,
     [int]$TpmPort = 2441,
     [int]$QgaPort = 4564,
     [int]$QmpPort = 4565,
@@ -15,10 +16,9 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $root    = (Resolve-Path "$PSScriptRoot\..").Path
-$exeHost = "$root\dist\win-arm64\Jettison.exe"
+$exeHost = & "$PSScriptRoot\Resolve-LegacyBinary.ps1" -Version "0.4.0" -ExePath $ExePath
 $overlay = "$root\.vm\OverlayVm.ps1"
 $invoker = "$root\.vm\Invoke-VmGuest.ps1"
-if (-not (Test-Path $exeHost)) { throw "Published binary not found: $exeHost. Run .\build-app.ps1 first." }
 if (-not $OutDir) { $OutDir = "$root\tests\out\$RunName" }
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 

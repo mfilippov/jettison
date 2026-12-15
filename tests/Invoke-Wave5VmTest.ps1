@@ -1,4 +1,4 @@
-# Clean-VM E2E verification for Jettison v0.5.0 (Wave 5):
+﻿# Clean-VM E2E verification for Jettison v0.5.0 (Wave 5):
 # Uploads ONLY single-file dist\win-arm64\Jettison.exe to a clean offline Windows 11 ARM64 VM (NO .NET installed) and verifies:
 #   1. Hardening profile (7 items, 12 registry/service ops) apply + exact 12/12 rollback & CLSID key pruning
 #   2. Expanded DISM Optional Features (features-clean: 8 items incl. SmbDirect, IPP, MSRDC, WCF) apply
@@ -9,6 +9,7 @@
 param(
     [string]$RunName = 'exe-wave5',
     [string]$OutDir,
+    [string]$ExePath,
     [int]$TpmPort = 2461,
     [int]$QgaPort = 4584,
     [int]$QmpPort = 4585,
@@ -17,10 +18,9 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $root    = (Resolve-Path "$PSScriptRoot\..").Path
-$exeHost = "$root\dist\win-arm64\Jettison.exe"
+$exeHost = & "$PSScriptRoot\Resolve-LegacyBinary.ps1" -Version "0.5.0" -ExePath $ExePath
 $overlay = "$root\.vm\OverlayVm.ps1"
 $invoker = "$root\.vm\Invoke-VmGuest.ps1"
-if (-not (Test-Path $exeHost)) { throw "Published binary not found: $exeHost. Run .\build-app.ps1 first." }
 if (-not $OutDir) { $OutDir = "$root\tests\out\$RunName" }
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 

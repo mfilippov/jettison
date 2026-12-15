@@ -38,6 +38,10 @@ if (-not $OutDir) { $OutDir = "$root\tests\out\$RunName" }
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 
 $script:Passed = 0
+$catalog = (Get-Content -Raw -Encoding UTF8 "$root\debloat\catalog.json" | ConvertFrom-Json).items
+$selected = (Get-Content -Raw -Encoding UTF8 "$root\debloat\profiles.json" | ConvertFrom-Json).profiles | Where-Object { $_.id -eq $Profile }
+if (-not $selected) { throw "Unknown profile $Profile" }
+$expectedItems = @($catalog | Where-Object { $_.id -in $selected.items -or $_.category -in $selected.categories }).Count
 
 function Assert-Check([string]$name, [bool]$condition, [string]$detail = '') {
     $status = if ($condition) { 'PASS' } else { 'FAIL' }
@@ -276,24 +280,21 @@ function Wait-GuestAfterReboot(
 
 function Invoke-AllStartupGuestCheck {
     Write-Output "=== Standalone Mode (-CheckAllStartup): Scan & Plan (-Profile all) ==="
-    $rScan1 = Run-GuestExe "--scan --profile all --json-out C:\Windows\Temp\exe-test\01-scan.json" -TimeoutSec 300
+    $rScan1 = Run-GuestExe "--scan --profile all --include-system --json-out C:\Windows\Temp\exe-test\01-scan.json" -TimeoutSec 300
     Write-Output ($rScan1.Output -split "`n" | Select-Object -First 4 | Out-String).Trim()
-    $rPlan = Run-GuestExe "--plan --profile all --json-out C:\Windows\Temp\exe-test\01-plan.json" -TimeoutSec 300
+    $rPlan = Run-GuestExe "--plan --profile all --include-system --json-out C:\Windows\Temp\exe-test\01-plan.json" -TimeoutSec 300
     Write-Output ($rPlan.Output -split "`n" | Select-Object -First 3 | Out-String).Trim()
 
     $scanBase = Download-GuestJson 'C:\Windows\Temp\exe-test\01-scan.json' '01-scan.json'
     $plan     = Download-GuestJson 'C:\Windows\Temp\exe-test\01-plan.json' '01-plan.json'
     $totalItems = @($scanBase.Items).Count
-    [string[]]$selectedLocalSystemIds = @(Get-SelectedLocalSystemTaskIds $scanBase)
+    [string[]]$selectedLocalSystemIds = @()
 
-    Assert-Check 'Single-file exe --scan loaded embedded catalog (all)' ($totalItems -ge 30 -and $scanBase.OS.Architecture -eq 'Arm64') "Profile=all Items=$totalItems Build=$($scanBase.OS.BuildString)"
+    Assert-Check 'Single-file exe --scan loaded embedded catalog (all)' ($totalItems -eq $expectedItems -and $scanBase.OS.Architecture -eq 'Arm64') "Profile=all Items=$totalItems Build=$($scanBase.OS.BuildString)"
     Assert-PlanEligibility $plan $totalItems $selectedLocalSystemIds
 
     Write-Output "=== Standalone Mode: Apply (-Profile all) + Enable Guest Process Creation Audit ==="
-    if ($selectedLocalSystemIds.Count -gt 0) {
-        Invoke-GuestSystemLocalSystemApply -SelectedIds $selectedLocalSystemIds
-    }
-    $rApply = Run-GuestExe "--apply --profile all --run-id exe-01 --restart-explorer --json-out C:\Windows\Temp\exe-test\02-apply.json" -TimeoutSec 900
+    $rApply = Run-GuestExe "--apply --profile all --include-system --run-id exe-01 --restart-explorer --json-out C:\Windows\Temp\exe-test\02-apply.json" -TimeoutSec 900
     Write-Output $rApply.Output
     $apply1 = Download-GuestJson 'C:\Windows\Temp\exe-test\02-apply.json' '02-apply.json'
     Assert-AdminApplyResult $apply1 $totalItems $selectedLocalSystemIds
@@ -321,7 +322,7 @@ if ($incSetting -notmatch 'Success') { throw "Unexpected Process Creation audit 
     Wait-GuestAfterReboot -timeoutSec 300 -shutdownWaitSec 60 -logonWaitSec 150 -postLogonSettleSec 15
 
     $null = Invoke-GuestPs "& C:\Tools\Get-WindowsTestState.ps1 -OutputPath C:\Windows\Temp\exe-test\03-state.json" -AsTester
-    $null = Run-GuestExe "--scan --profile all --json-out C:\Windows\Temp\exe-test\03-scan.json" -TimeoutSec 300
+    $null = Run-GuestExe "--scan --profile all --include-system --json-out C:\Windows\Temp\exe-test\03-scan.json" -TimeoutSec 300
     $stReb   = Download-GuestJson 'C:\Windows\Temp\exe-test\03-state.json' '03-state.json'
     $scanReb = Download-GuestJson 'C:\Windows\Temp\exe-test\03-scan.json'  '03-scan.json'
 
@@ -478,6 +479,13 @@ try {
     $rDot = Invoke-GuestPs "if (Test-Path 'C:\Program Files\dotnet\dotnet.exe') { 'PRESENT' } else { 'ABSENT' }"
     Assert-Check 'Clean guest has NO pre-installed .NET runtime' ($rDot.Output.Trim() -eq 'ABSENT')
 
+    foreach ($invalid in @('--apply --dry-run --profile smoke', '--scan --apply --profile smoke', '--apply')) {
+        $rejected = Run-GuestExe "$invalid --run-id must-not-exist" -AllowNonZero
+        Assert-Check "Reject unsafe arguments ($invalid)" ($rejected.ExitCode -eq 1)
+    }
+    $noRun = Invoke-GuestPs "Test-Path 'C:\ProgramData\Jettison\runs\must-not-exist'"
+    Assert-Check 'Invalid CLI requests create no run' ($noRun.Output.Trim() -eq 'False')
+
     if ($CheckAllStartup) {
         Invoke-AllStartupGuestCheck
         $sw.Stop()
@@ -498,7 +506,7 @@ try {
     $taskItemsBase = @($scanBase.Items | Where-Object { $_.Kind -eq 'scheduled-task' })
     $appxItemsBase = @($scanBase.Items | Where-Object { $_.Kind -eq 'appx' })
 
-    Assert-Check 'Single-file exe --scan loaded embedded catalog' ($totalItems -ge 30 -and $scanBase.OS.Architecture -eq 'Arm64') "Profile=$Profile Items=$totalItems Build=$($scanBase.OS.BuildString)"
+    Assert-Check 'Single-file exe --scan loaded embedded catalog' ($totalItems -eq $expectedItems -and $scanBase.OS.Architecture -eq 'Arm64') "Profile=$Profile Items=$totalItems Build=$($scanBase.OS.BuildString)"
     Assert-PlanEligibility $plan $totalItems $selectedLocalSystemIds
 
     Write-Output "=== Phase 2: Live WPF Fluent GUI Launch & Screenshot inside clean VM ==="

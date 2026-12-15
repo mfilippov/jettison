@@ -36,8 +36,7 @@ jobs:
       - name: Verify SHA-256 checksums
         shell: pwsh
         run: |
-          Get-Content .\dist\SHA256SUMS.txt
-          Get-Content .\dist\release-v*\SHA256SUMS.txt
+          ./tests/Test-ReleaseHashes.ps1
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4

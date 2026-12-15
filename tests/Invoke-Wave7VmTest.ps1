@@ -11,6 +11,7 @@
 param(
     [string]$RunName = 'exe-wave7',
     [string]$OutDir,
+    [string]$ExePath,
     [int]$TpmPort = 2485,
     [int]$QgaPort = 4612,
     [int]$QmpPort = 4613,
@@ -19,10 +20,9 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $root    = (Resolve-Path "$PSScriptRoot\..").Path
-$exeHost = "$root\dist\win-arm64\Jettison.exe"
+$exeHost = & "$PSScriptRoot\Resolve-LegacyBinary.ps1" -Version "0.7.0" -ExePath $ExePath
 $overlay = "$root\.vm\OverlayVm.ps1"
 $invoker = "$root\.vm\Invoke-VmGuest.ps1"
-if (-not (Test-Path $exeHost)) { throw "Published binary not found: $exeHost. Run .\build-app.ps1 first." }
 if (-not $OutDir) { $OutDir = "$root\tests\out\$RunName" }
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 
