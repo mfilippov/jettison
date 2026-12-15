@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Restrict changes to the approved desktop plan, including cleanup-only OneDrive operations. Protect recovery data when saving presets, audit reports and screenshots.
+- Report missing recovery targets as conflicts and distinguish unverified Appx provisioning from absence. Preserve historical preset IDs for rollback.
+- Keep rollback data after a partially completed task batch, report the failed item and continue with the remaining items.
+- Check startup entry permissions before writing, bound WinGet waits and distinguish risk from recovery requirements in both UI languages. See the [second independent review](docs/independent-review-118be3e.md).
+
 - Bind user changes to the snapshot owner and limit Explorer and app shutdown to the initiating account and session.
 - Protect recovery files from CLI exports and select the latest valid run by its saved timestamp.
 - Keep Appx removal within the confirmed scope. Report incomplete inventories and refuse policy changes when management ownership cannot be established.

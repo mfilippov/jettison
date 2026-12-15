@@ -121,7 +121,11 @@ Run rollback from the account that made the change. Jettison checks the saved Wi
 
 Save reports and presets outside the default runs folder and any custom `--state-dir`. Jettison rejects output paths that collide with recovery data before starting an operation, including a dry run.
 
-If an app appears in a new removal scope after confirmation, review a fresh plan. Run as administrator to check provisioning for new users. If a required package or task query fails, repeat the scan after resolving the error.
+The desktop app skips rows marked NoOp in the confirmed plan. If a target changes or a new package appears, review a fresh plan. OneDrive cleanup without an installed client is irreversible and does not require reinstalling the client.
+
+Run as administrator to check provisioning for new users or preview recovery of Windows features and capabilities. If a required package or task query fails, resolve the error and repeat the scan. Jettison refuses to change a task with an unknown original state.
+
+Rollback matches preset IDs against the saved run, including retired catalog entries. An empty filter result is an error. A missing task or optional feature previously changed by Jettison causes a conflict (exit code `2`). Force can overwrite external edits. It cannot recreate missing targets, replace damaged backups or override managed policies.
 
 Use `--plan` to preview an apply. Choose one action per invocation. Apply requires an explicit selection, including `--profile all` for the entire catalog. Profile, category and item filters intersect. Duplicate IDs run once. The `--dry-run` flag previews rollback only.
 
