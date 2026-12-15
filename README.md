@@ -117,6 +117,12 @@ Pass any CLI flag to run headless without initializing WPF (ideal for automation
 
 ### Selection and interrupted runs
 
+Run rollback from the account that made the change. Jettison checks the saved Windows SID before restoring user settings, even with `--force`. For older snapshots without a SID, the saved account name must match the current account and resolve to its SID. If ownership cannot be verified, select only machine-wide items. Without `--run-id`, rollback uses the latest valid snapshot timestamp, with the run ID breaking ties.
+
+Save reports and presets outside the default runs folder and any custom `--state-dir`. Jettison rejects output paths that collide with recovery data before starting an operation, including a dry run.
+
+If an app appears in a new removal scope after confirmation, review a fresh plan. Run as administrator to check provisioning for new users. If a required package or task query fails, repeat the scan after resolving the error.
+
 Use `--plan` to preview an apply. Choose one action per invocation. Apply requires an explicit selection, including `--profile all` for the entire catalog. Profile, category and item filters intersect. Duplicate IDs run once. The `--dry-run` flag previews rollback only.
 
 Each new run saves a recovery snapshot before changing a target. Keep Jettison open until it finishes. An interrupted run appears as **incomplete** in history. Its last pending operation may have reached Windows. Inspect the live state with `--rollback --run-id <id> --dry-run` before restoring. App removals can require reinstallation and deleted setup logs cannot be restored.

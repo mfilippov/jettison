@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Bind user changes to the snapshot owner and limit Explorer and app shutdown to the initiating account and session.
+- Protect recovery files from CLI exports and select the latest valid run by its saved timestamp.
+- Keep Appx removal within the confirmed scope. Report incomplete inventories and refuse policy changes when management ownership cannot be established.
+- Allow interrupted Start layout restores and PcaSvc restarts to resume safely. See the [independent review and regression checks](docs/independent-review-8f96a3a.md).
+
 - Apply uses the selection confirmed in the plan. Rollback previews stay paired with the selected run, even when switching runs quickly.
 - The CLI now rejects bare `--apply`, conflicting actions and `--apply --dry-run`. Preview changes with `--plan`. Filters intersect and duplicate IDs run once.
 - Save recovery data before changes and flag interrupted runs in history. Reusing a completed run ID is limited to a read-only check of the same selection.
