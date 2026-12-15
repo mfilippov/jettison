@@ -24,10 +24,14 @@ param(
     [int]$QmpPort = 4545,
     [switch]$KeepOverlay,
     [switch]$CheckAllStartup,
-    [switch]$CheckRecovery
+    [switch]$CheckRecovery,
+    [ValidateSet('Probe','FeatureFirst','CapabilityFirst')][string]$CheckPlayerOrder
 )
 $ErrorActionPreference = 'Stop'
 
+if ($CheckPlayerOrder -and $CheckAllStartup) {
+    throw 'Use separate VMs for focused player removal and the full all profile.'
+}
 if ($CheckRecovery -and $CheckAllStartup) {
     throw 'Use separate disposable VMs for -CheckRecovery and -CheckAllStartup.'
 }
@@ -296,7 +300,11 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 Set-Location C:\Tools\recovery
 $env:DOTNET_ROOT = (Get-Location).Path
 $env:PATH = "$env:DOTNET_ROOT;$env:PATH"
-& .\dotnet.exe .\runner\vstest.console.dll .\suite\Jettison.Tests.dll /Logger:trx /ResultsDirectory:C:\Windows\Temp\exe-test\results
+# Windows PowerShell promotes the first native stderr line to a terminating
+# error under Stop. Capture both streams so every failed test is reported.
+$run = Start-Process -FilePath .\dotnet.exe -WindowStyle Hidden -PassThru -Wait -ArgumentList '.\runner\vstest.console.dll .\suite\Jettison.Tests.dll /Logger:trx /ResultsDirectory:C:\Windows\Temp\exe-test\results' -RedirectStandardOutput suite.out -RedirectStandardError suite.err
+Get-Content suite.out, suite.err
+$global:LASTEXITCODE = $run.ExitCode
 '@ -AsTester -TimeoutSec 480 -AllowNonZero
     Write-Output $suite.Output
     Assert-Check 'Offline guest executes Release test suite' ($suite.ExitCode -eq 0 -and
@@ -310,20 +318,22 @@ $null = New-Item -ItemType Directory -Path $missing -Force
 $report = @{
     Action='Apply'; SchemaVersion=1; RunId='missing'; OS=@{}; Timestamp=[DateTimeOffset]::Now.ToString('o')
     Items=@(
-        @{Id='review.task'; Kind='scheduled-task'; Changed=$true; TaskOperations=@(
-            @{FullPath='\JettisonReviewAbsentTask'; TaskName='JettisonReviewAbsentTask'; TaskPath='\'
+        @{Id='tasks.disable-telemetry-ceip'; Scope='Machine'; Kind='scheduled-task'; Changed=$true; TaskOperations=@(
+            @{FullPath='\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser'; TaskName='Microsoft Compatibility Appraiser'; TaskPath='\Microsoft\Windows\Application Experience\'
               Changed=$true; ExistedBefore=$true; OriginalState='Ready'; AppliedState='Disabled'})}
-        @{Id='review.feature'; Kind='optional-feature'; Changed=$true; FeatureOperations=@(
+        @{Id='features.disable-recall'; Scope='Machine'; Kind='optional-feature'; Changed=$true; FeatureOperations=@(
             @{FeatureName='JettisonReviewAbsentFeature'; Changed=$true; ExistedBefore=$true
               OriginalState='Enabled'; AppliedState='Disabled'})}
     )
 }
 [IO.File]::WriteAllText("$missing\snapshot.json", ($report | ConvertTo-Json -Depth 8))
 '@ -AsTester
-    $absent = Run-GuestExe '--rollback --dry-run --run-id missing --state-dir C:\Windows\Temp\exe-test\state --json-out C:\Windows\Temp\exe-test\missing.json' -AllowNonZero
+    $invalid = Run-GuestExe '--rollback --dry-run --force --run-id missing --state-dir C:\Windows\Temp\exe-test\state' -AllowNonZero
+    Assert-Check 'Reject a mismatched feature target even with force' ($invalid.ExitCode -eq 1 -and $invalid.Output -match 'snapshot') $invalid.Output
+    $absent = Run-GuestExe '--rollback --dry-run --item tasks.disable-telemetry-ceip --run-id missing --state-dir C:\Windows\Temp\exe-test\state --json-out C:\Windows\Temp\exe-test\missing.json' -AllowNonZero
     $result = Download-GuestJson 'C:\Windows\Temp\exe-test\missing.json' 'missing.json'
-    Assert-Check 'Missing task and feature both prevent successful rollback' ($absent.ExitCode -eq 2 -and
-        $result.ConflictCount -eq 2 -and @($result.Items | Where-Object { $_.Status -eq 'Conflict' }).Count -eq 2) $absent.Output
+    Assert-Check 'Missing catalog task prevents successful rollback' ($absent.ExitCode -eq 2 -and
+        $result.ConflictCount -eq 1 -and @($result.Items | Where-Object { $_.Status -eq 'Conflict' }).Count -eq 1) $absent.Output
 
 
     $scope = '--state-dir C:\Windows\Temp\exe-test\ownership --run-id owner'
@@ -394,6 +404,11 @@ function Invoke-AllStartupGuestCheck {
     Write-Output $rApply.Output
     $apply1 = Download-GuestJson 'C:\Windows\Temp\exe-test\02-apply.json' '02-apply.json'
     Assert-AdminApplyResult $apply1 $totalItems $selectedLocalSystemIds
+    $playerOrder = @($apply1.Items.Id | Where-Object { $_ -in 'features.disable-windows-media-player-legacy','capabilities.remove-legacy-player' })
+    Assert-Check 'Full profile disables the legacy player before package removal' (($playerOrder -join ',') -eq 'features.disable-windows-media-player-legacy,capabilities.remove-legacy-player')
+    Assert-Check 'Recall data loss is disclosed in both plan and apply' (
+        $rPlan.Output -match 'cannot recover deleted Recall snapshots' -and
+        $rApply.Output -match 'cannot recover deleted Recall snapshots')
 
     # Enable Success Process Creation auditing inside the disposable guest ONLY (never on the host; no command-line auditing).
     $rAudit = Invoke-GuestPs @'
@@ -429,6 +444,13 @@ if ($incSetting -notmatch 'Success') { throw "Unexpected Process Creation audit 
     Assert-Check "Post-reboot ALL $totalItems items remain Compliant" ($scanReb.CompliantItems -eq $totalItems) ("Compliant=$($scanReb.CompliantItems)/$totalItems" + $(if ($nonCompliantIds.Count -gt 0) { ' NonCompliant=' + ($nonCompliantIds -join ',') } else { '' }))
     Assert-Check 'Post-reboot SecureBoot & TPM intact' ($stReb.SecureBootEnabled -and $stReb.TpmReady)
 
+    # Exercise both sides of a shared value without modifying post-boot state.
+    foreach ($owner in 'privacy.disable-windows-suggestions','privacy.disable-settings-365-ads') {
+        $partial = Run-GuestExe "--rollback --run-id exe-01 --dry-run --force --item $owner" -AllowNonZero
+        Assert-Check "Shared target is protected for $owner" (
+            $partial.ExitCode -eq 2 -and $partial.Output -match 'DisableConsumerAccountStateContent' -and
+            $partial.Output -match 'shared target') $partial.Output
+    }
 }
 
 function Test-StartupAudit($scanReb) {
@@ -582,7 +604,29 @@ try {
     $noRun = Invoke-GuestPs "Test-Path 'C:\ProgramData\Jettison\runs\must-not-exist'"
     Assert-Check 'Invalid CLI requests create no run' ($noRun.Output.Trim() -eq 'False')
 
-    if ($CheckRecovery) {
+    if ($CheckPlayerOrder) {
+        if ($CheckRecovery) { Invoke-RecoveryGuestCheck }
+        $feature = 'features.disable-windows-media-player-legacy'
+        $cap = 'capabilities.remove-legacy-player'
+        $pair = if ($CheckPlayerOrder -eq 'FeatureFirst') { "--item $feature --item $cap" } else { "--item $cap --item $feature" }
+        $null = Run-GuestExe "--scan $pair --json-out C:\Windows\Temp\exe-test\before.json"
+        $before = Download-GuestJson 'C:\Windows\Temp\exe-test\before.json' 'before.json'
+        Assert-Check 'Both player components initially pending' (@($before.Items | Where-Object { !$_.Compliant }).Count -eq 2)
+        $request = if ($CheckPlayerOrder -eq 'Probe') { "--item $cap" } else { $pair }
+        $apply = Run-GuestExe "--apply $request --run-id player --json-out C:\Windows\Temp\exe-test\player.json" -TimeoutSec 520
+        Write-Output $apply.Output
+        $result = Download-GuestJson 'C:\Windows\Temp\exe-test\player.json' 'player.json'
+        if ($CheckPlayerOrder -ne 'Probe') {
+            Assert-Check 'Disable feature before removing capability' (($result.Items.Id -join ',') -eq "$feature,$cap" -and $result.FailedCount -eq 0)
+        }
+        $null = Run-GuestExe "--scan $pair --json-out C:\Windows\Temp\exe-test\after.json"
+        $after = Download-GuestJson 'C:\Windows\Temp\exe-test\after.json' 'after.json'
+        Write-Output ($after.Items.FeatureOperations | ConvertTo-Json -Compress)
+        if ($CheckPlayerOrder -ne 'Probe') {
+            Assert-Check 'Both player operations compliant' (@($after.Items | Where-Object Compliant).Count -eq 2)
+        }
+        Write-Output "=== ALL $script:Passed CHECKS PASSED (Player order $CheckPlayerOrder, recovery $CheckRecovery) ==="
+    } elseif ($CheckRecovery) {
         Invoke-RecoveryGuestCheck
         $sw.Stop()
         Write-Output "=== ALL $script:Passed RECOVERY CHECKS PASSED ==="
@@ -668,11 +712,26 @@ Write-Output ("RUNNING_PROCS=" + ($badProcs -join ','))
     $reapply = Download-GuestJson 'C:\Windows\Temp\exe-test\04-reapply.json' '04-reapply.json'
     Assert-Check 'Re-Apply is AlreadyCompliant & preserves snapshot' ((-not $reapply.AnyChanged) -and $reapply.SnapshotAction -eq 'PreservedExisting')
 
-    # Inject HKCU + HKLM conflicts
-    $null = Invoke-GuestPs "Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Search' -Name 'SearchboxTaskbarMode' -Value 1 -Type DWord; Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection' -Name 'MaxTelemetryAllowed' -Value 3 -Type DWord" -AsTester
+    # Only exercise known safe targets actually changed by this run.
+    $expectedConflicts = 0
+    foreach ($target in @(
+        @{Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Search'; Name='SearchboxTaskbarMode'; Values=1,2,0}
+        @{Path='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection'; Name='MaxTelemetryAllowed'; Values=3,2,1,0}
+    )) {
+        $full = $target.Path + '\' + $target.Name
+        $changed = @($apply1.Items.Operations | Where-Object { $_.Changed -and $_.FullPath -eq $full })
+        if (!$changed.Count) { continue }
+        $external = $target.Values | Where-Object {
+            "$_" -ne $changed[0].AppliedValue -and "$_" -ne $changed[0].OriginalValue
+        } | Select-Object -First 1
+        if ($null -eq $external) { throw "No distinct conflict value for $full" }
+        $null = Invoke-GuestPs "Set-ItemProperty -LiteralPath '$($target.Path)' -Name '$($target.Name)' -Value $external -Type DWord -ErrorAction Stop" -AsTester
+        $expectedConflicts++
+    }
     $rRb1 = Run-GuestExe "--rollback --run-id exe-01 --json-out C:\Windows\Temp\exe-test\05-rb-conflict.json" -AllowNonZero
     $rb1 = Download-GuestJson 'C:\Windows\Temp\exe-test\05-rb-conflict.json' '05-rb-conflict.json'
-    Assert-Check 'Rollback without --force exits 2 with 2 conflicts (HKCU+HKLM)' ($rRb1.ExitCode -eq 2 -and $rb1.ConflictCount -eq 2) "Exit=$($rRb1.ExitCode) Conflicts=$($rb1.ConflictCount)"
+    $expectedExit = if ($expectedConflicts) { 2 } else { 0 }
+    Assert-Check 'Safe rollback detects exactly the injected conflicts' ($rRb1.ExitCode -eq $expectedExit -and $rb1.ConflictCount -eq $expectedConflicts) "Exit=$($rRb1.ExitCode) Conflicts=$($rb1.ConflictCount) Expected=$expectedConflicts"
 
     Write-Output "=== Phase 5: Forced Rollback & Exact Registry + Scheduled-Task Baseline Restoration ==="
     $rRb2 = Run-GuestExe "--rollback --run-id exe-01 --force --restart-explorer --json-out C:\Windows\Temp\exe-test\06-rb-force.json"
