@@ -13,7 +13,7 @@ public sealed class CatalogTests
         var notices = CatalogLoader.LoadThirdPartyNotices();
 
         Assert.Equal(1, cat.SchemaVersion);
-        Assert.Equal(143, cat.Items.Count);
+        Assert.Equal(144, cat.Items.Count);
         Assert.Equal(17, profs.Profiles.Count);
         Assert.Contains("Win11Debloat", notices);
         Assert.Contains("Sophia Script", notices);
@@ -151,7 +151,7 @@ public sealed class CatalogTests
     [InlineData("local-only", 9)]
     [InlineData("recommended", 48)]
     [InlineData("lean", 75)]
-    [InlineData("all", 143)]
+    [InlineData("all", 144)]
     public void Profiles_ResolveToExpectedItemCounts(string profileId, int expectedCount)
     {
         var engine = new DebloatEngine();
@@ -1533,6 +1533,28 @@ public sealed class CatalogTests
             .ToArray();
 
         Assert.Equal(new[] { "all", "dev-tweaks" }, matchingProfiles);
+    }
+
+    [Fact]
+    public void FullProfileKeepsTaskbarChangesOptionalAndLegacyPayloadSeparate()
+    {
+        var engine = new DebloatEngine();
+        var all = engine.ResolveItems("all").ToDictionary(x => x.Id);
+        foreach (var (id, name, value) in new[] {
+            ("dev.align-taskbar-left", "TaskbarAl", 0),
+            ("dev.unpin-store", "NoPinningStoreToTaskbar", 1) })
+        {
+            var op = Assert.Single(all[id].Operations!);
+            Assert.Equal("HKCU", op.Hive);
+            Assert.Equal(name, op.ValueName);
+            Assert.Equal(value, op.DesiredValue.GetInt32());
+            Assert.DoesNotContain(engine.ResolveItems("recommended"), x => x.Id == id);
+        }
+        const string legacy = "capabilities.remove-legacy-player";
+        Assert.Equal("Media.WindowsMediaPlayer~~~~0.0.12.0", Assert.Single(all[legacy].CapabilityOperations!).CapabilityPattern);
+        Assert.Equal("ReinstallCapability", all[legacy].RollbackMethod);
+        Assert.Single(engine.Profiles.Profiles, p => engine.ResolveItems(p.Id).Any(i => i.Id == legacy));
+        Assert.Throws<InvalidOperationException>(() => SystemFolderEngine.FolderName(@"..\Windows"));
     }
 
     [Fact]

@@ -1201,6 +1201,22 @@ public sealed class DebloatEngine
             else if (rec.Kind == "optional-feature")
             {
                 var featOps = rec.FeatureOperations ?? [];
+                // Removing the FoD also removes the DISM feature definition. Its
+                // previous enabled state cannot be restored until the FoD returns.
+                if (os.IsElevated && featOps.Count == 1 && featOps[0].Changed &&
+                    featOps[0].FeatureName == "WindowsMediaPlayer" &&
+                    !liveFeatureLookup.ContainsKey("WindowsMediaPlayer"))
+                {
+                    reversedResults.Add(new RollbackItemResult
+                    {
+                        Id = rec.Id, Title = rec.Title, Category = rec.Category, Kind = rec.Kind,
+                        Status = "ReinstallRequired",
+                        RollbackMethod = "ReinstallCapability",
+                        ReinstallCommand = "Add-WindowsCapability -Online -Name 'Media.WindowsMediaPlayer~~~~0.0.12.0'",
+                        Note = "Reinstall the legacy player capability, then retry the optional feature rollback."
+                    });
+                    continue;
+                }
                 var opResults = new List<RollbackOpResult>(featOps.Count);
                 var batchRestore = new List<(string FeatureName, bool Enable)>();
                 bool itemHasConflict = false;

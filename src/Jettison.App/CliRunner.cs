@@ -255,7 +255,7 @@ public static class CliRunner
                         Console.WriteLine($"    Scope: {p.Scope} | Eligible: {p.Eligible} | WillChange: {p.WillChange} | Reboot: {p.RebootRequirement} | Rollback: {p.RollbackMethod}");
                         foreach (var note in p.EligibilityNotes)
                             Console.WriteLine($"    {note}");
-                        if (p.WillChange && p.Id == "dev.unpin-store")
+                        if (p.WillChange && p.Id is "capabilities.remove-legacy-player" or "dev.unpin-store")
                             Console.WriteLine($"    {p.RollbackNotes}");
                         foreach (var t in p.Targets)
                             Console.WriteLine($"    Target [{t.ObjectType}] {t.Target} => {t.Action}");
@@ -266,7 +266,7 @@ public static class CliRunner
                 case "apply":
                 {
                     foreach (var item in engine.ResolveItems(profile, catList, idList))
-                        if (item.Id == "dev.unpin-store")
+                        if (item.Id is "capabilities.remove-legacy-player" or "dev.unpin-store")
                             Console.WriteLine($"    {item.Title}: {item.RollbackNotes}");
                     var report = engine.Apply(profile, catList, idList, runId, restartExplorer);
                     WriteJsonIfRequested(jsonOut, DebloatEngine.SerializeJson(report));
@@ -310,7 +310,7 @@ public static class CliRunner
                         }
                         else if (r.Status == "ReinstallRequired")
                         {
-                            if (r.Kind is "windows-capability" or "onedrive-uninstall")
+                            if (r.Kind is "windows-capability" or "onedrive-uninstall" or "optional-feature")
                                 Console.WriteLine($"    Reinstall: {r.ReinstallCommand}");
                             else
                                 Console.WriteLine($"    Reinstall: {r.ReinstallCommand} | AppDataBefore={r.AppDataExistedBefore} AppDataNow={r.AppDataExistsNow}");

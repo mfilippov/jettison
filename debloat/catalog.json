@@ -3035,6 +3035,32 @@
       ]
     },
     {
+      "id": "capabilities.remove-legacy-player",
+      "title": "Remove Windows Media Player Legacy installation files (reinstallation required)",
+      "category": "capabilities",
+      "kind": "windows-capability",
+      "risk": "high",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": [
+        "All"
+      ],
+      "architectures": [
+        "Arm64",
+        "X64"
+      ],
+      "minBuild": 22000,
+      "rebootRequirement": "RebootRecommended",
+      "rollbackMethod": "ReinstallCapability",
+      "rollbackNotes": "To restore Legacy Player, reinstall the capability via Windows Update or a matching source before restoring the optional feature. Add-WindowsCapability -Online -Name Media.WindowsMediaPlayer~~~~0.0.12.0",
+      "capabilityOperations": [
+        {
+          "capabilityPattern": "Media.WindowsMediaPlayer~~~~0.0.12.0",
+          "desiredState": "NotPresent"
+        }
+      ]
+    },
+    {
       "id": "dev.show-seconds-in-clock",
       "title": "Show seconds in the Windows 11 taskbar system clock",
       "category": "dev",

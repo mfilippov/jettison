@@ -46,6 +46,10 @@ public partial class PlanDialog : Window
             SummaryText.Text += loc.IsRussian
                 ? $"\nСкрытых папок добавится {folderChanges}. Они останутся видны, если включён показ скрытых файлов."
                 : $"\nFolders marked Hidden: {folderChanges}. Explorer still displays them when Show hidden items is on.";
+        if (plan.Items.Any(p => p.WillChange && p.Id == "capabilities.remove-legacy-player"))
+            SummaryText.Text += loc.IsRussian
+                ? "\nДля возврата старого проигрывателя потребуется переустановка через Центр обновления Windows или с установочного носителя."
+                : "\nRestoring Legacy Player requires reinstallation through Windows Update or matching installation media.";
         if (plan.Items.Any(p => p.WillChange && p.Id == "dev.unpin-store"))
             SummaryText.Text += loc.IsRussian
                 ? "\nПосле отката Microsoft Store придётся закрепить заново вручную."

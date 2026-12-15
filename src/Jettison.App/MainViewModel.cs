@@ -259,7 +259,7 @@ public sealed class RollbackItemVm
                     ? $"CurrentUserInstalledNow={Item.CurrentUserInstalledNow} | Reinstall: {Item.ReinstallCommand}"
                     : Item.Note ?? $"CurrentUserInstalledNow={Item.CurrentUserInstalledNow}";
             }
-            if (Item.Kind == "windows-capability")
+            if (Item.Kind == "windows-capability" || Item.RollbackMethod == "ReinstallCapability")
             {
                 return !string.IsNullOrWhiteSpace(Item.ReinstallCommand)
                     ? $"Reinstall (requires Windows Update): {Item.ReinstallCommand}"
