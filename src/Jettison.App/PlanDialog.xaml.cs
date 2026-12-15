@@ -30,7 +30,8 @@ public partial class PlanDialog : Window
         int capChanges = plan.Items.Count(i => i.WillChange && i.RollbackMethod == "ReinstallCapability");
         int taskChanges = plan.Items.Count(i => i.WillChange && (i.RollbackMethod == "RestoreTaskState" || i.RollbackMethod == "RestoreScheduledTaskSnapshot"));
         int featChanges = plan.Items.Count(i => i.WillChange && i.RollbackMethod == "RestoreOptionalFeature");
-        int regChanges = willChange - appChanges - capChanges - taskChanges - featChanges;
+        int folderChanges = plan.Items.Count(i => i.WillChange && i.Kind == "system-folder");
+        int regChanges = willChange - appChanges - capChanges - taskChanges - featChanges - folderChanges;
 
         var loc = AppStrings.Current;
         SummaryText.Text = loc.IsRussian
@@ -41,6 +42,10 @@ public partial class PlanDialog : Window
             ? "Полный снимок состояния до изменений будет сохранён в C:\\ProgramData\\Jettison\\runs\\<RunId>\\snapshot.json. Реестр, задачи и компоненты DISM поддерживают безопасный откат; удалённые приложения и Appx можно вернуть через Store / WinGet."
             : "A full pre-apply snapshot will be saved under C:\\ProgramData\\Jettison\\runs\\<RunId>\\snapshot.json. Registry, scheduled-task, and optional-feature tweaks support conflict-aware rollback; removed apps and Appx packages can be reinstalled via Microsoft Store / WinGet.";
 
+        if (folderChanges > 0)
+            SummaryText.Text += loc.IsRussian
+                ? $"\nСкрытых папок добавится {folderChanges}. Они останутся видны, если включён показ скрытых файлов."
+                : $"\nFolders marked Hidden: {folderChanges}. Explorer still displays them when Show hidden items is on.";
         if (plan.Items.Any(p => p.WillChange && p.Scope == "LocalSystem"))
             SummaryText.Text += loc.IsRussian
                 ? "\nЗащищённые задания будут изменены через временное задание LocalSystem. Остальные изменения выполняются от вашего имени."

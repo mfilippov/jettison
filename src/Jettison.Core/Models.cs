@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Jettison.Core;
@@ -334,6 +334,34 @@ public sealed class AppliedOneDriveRecord
     public string ReinstallCommand { get; set; } = OneDriveEngine.DefaultReinstallCommand;
 }
 
+public sealed class SystemFolderState
+{
+    public string Status { get; set; } = "";
+    public bool Exists { get; set; }
+    public bool IsDirectory { get; set; }
+    public bool IsReparsePoint { get; set; }
+    public bool IsEmpty { get; set; }
+    public bool IsHidden { get; set; }
+    public uint? Attributes { get; set; }
+    public string? VolumeSerialNumber { get; set; }
+    public string? FileId { get; set; }
+    public long? CreationTimeUtcTicks { get; set; }
+    public string? Note { get; set; }
+    public bool Compliant { get; set; }
+}
+
+public sealed class AppliedSystemFolderRecord
+{
+    public bool Changed { get; set; }
+    public string Status { get; set; } = "";
+    public string? Reason { get; set; }
+    public uint? BeforeAttributes { get; set; }
+    public uint? AfterAttributes { get; set; }
+    public string? VolumeSerialNumber { get; set; }
+    public string? FileId { get; set; }
+    public long? CreationTimeUtcTicks { get; set; }
+}
+
 public sealed class ItemScanResult
 {
     public string Id { get; set; } = "";
@@ -356,6 +384,7 @@ public sealed class ItemScanResult
     public List<WindowsCapabilityScanResult>? CapabilityOperations { get; set; }
     public StartPinsState? StartPinsState { get; set; }
     public OneDriveState? OneDriveState { get; set; }
+    public SystemFolderState? SystemFolderState { get; set; }
     public AppxItemState? AppxState { get; set; }
 }
 
@@ -449,6 +478,7 @@ public sealed class AppliedItemRecord
     public List<AppliedCapabilityOpRecord>? CapabilityOperations { get; set; }
     public AppliedStartPinsRecord? StartPinsRecord { get; set; }
     public AppliedOneDriveRecord? OneDriveRecord { get; set; }
+    public AppliedSystemFolderRecord? SystemFolderRecord { get; set; }
 
     // Appx-specific
     public string? PackageName { get; set; }

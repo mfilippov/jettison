@@ -218,6 +218,8 @@ public static class CliRunner
                             foreach (var c in r.CapabilityOperations)
                                 Console.WriteLine($"    {c.FullName} : current={c.CurrentState} -> target={c.DesiredState}");
                         }
+                        else if (r.SystemFolderState is { } folder)
+                            Console.WriteLine($"    {SystemFolderEngine.DisplayPath(r.Id)}: {folder.Note}");
                         else if (r.StartPinsState is not null)
                         {
                             var sp = r.StartPinsState;

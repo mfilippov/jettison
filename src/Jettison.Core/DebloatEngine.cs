@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security;
@@ -16,12 +16,25 @@ public sealed class DebloatEngine
     public ProfilesDocument Profiles { get; }
     public string StateDir { get; }
     public bool IncludeSystemTasks { get; init; }
+    internal string? SystemFolderPathOverride { get; init; }
+    internal bool? IsElevatedOverride { get; init; }
+    internal Func<SystemFolderState>? SystemFolderScanOverride { get; init; }
+    internal Func<AppliedSystemFolderRecord>? SystemFolderApplyOverride { get; init; }
+    internal Func<AppliedItemRecord, bool, bool, RollbackItemResult>? SystemFolderRollbackOverride { get; init; }
 
     public DebloatEngine(string? stateDir = null, string? catalogPath = null, string? profilesPath = null)
     {
         StateDir = string.IsNullOrWhiteSpace(stateDir) ? DefaultStateDir : stateDir;
         Catalog = CatalogLoader.LoadCatalog(catalogPath);
         Profiles = CatalogLoader.LoadProfiles(profilesPath);
+    }
+
+    private OsInfo GetEffectiveOsInfo()
+    {
+        var os = GetOsInfo();
+        if (IsElevatedOverride.HasValue)
+            os.IsElevated = IsElevatedOverride.Value;
+        return os;
     }
 
     public static OsInfo GetOsInfo()
@@ -65,7 +78,7 @@ public sealed class DebloatEngine
         IReadOnlyCollection<string>? itemIds = null,
         Func<OneDriveState>? oneDriveScanOverride = null)
     {
-        var os = GetOsInfo();
+        var os = GetEffectiveOsInfo();
         var items = ResolveItems(profileId, categories, itemIds);
         var appxStates = QueryAppxForItems(items);
         var liveTasks = QueryScheduledTasksForItems(items);
@@ -93,7 +106,7 @@ public sealed class DebloatEngine
         IReadOnlyCollection<string>? itemIds = null,
         Func<OneDriveState>? oneDriveScanOverride = null)
     {
-        var os = GetOsInfo();
+        var os = GetEffectiveOsInfo();
         var items = ResolveItems(profileId, categories, itemIds);
         var appxStates = QueryAppxForItems(items);
         var liveTasks = QueryScheduledTasksForItems(items);
@@ -229,6 +242,25 @@ public sealed class DebloatEngine
                     });
                 }
             }
+            else if (item.Kind == "system-folder" && scan.SystemFolderState is not null)
+            {
+                var st = scan.SystemFolderState;
+                targets.Add(new PlanTarget
+                {
+                    ObjectType = "DirectoryAttributes",
+                    Target = SystemFolderEngine.DisplayPath(item.Id),
+                    Action = st.Status switch
+                    {
+                        "ReadyToHide" => "Add FileAttributes.Hidden via handle (no SYSTEM bit, no ACL/content changes)",
+                        "AlreadyHidden" => "NoOp (already hidden)",
+                        "Missing" => "NoOp (directory does not exist)",
+                        "NonEmpty" => "NoOp (directory is not empty; preserving contents)",
+                        "ReparsePoint" => "NoOp (reparse point / junction detected; refusing to modify)",
+                        "NotADirectory" => "NoOp (target is not a directory; refusing to modify)",
+                        _ => $"Error ({st.Note ?? "unable to inspect directory"})"
+                    }
+                });
+            }
             else if (item.Kind == "appx" && scan.AppxState is not null)
             {
                 var a = scan.AppxState;
@@ -301,7 +333,7 @@ public sealed class DebloatEngine
         Action<string, int, int>? progress = null,
         Func<AppliedOneDriveRecord>? oneDriveApplyOverride = null)
     {
-        var os = GetOsInfo();
+        var os = GetEffectiveOsInfo();
         var items = ResolveItems(profileId, categories, itemIds);
         if (items.Any(i => i.RequiresElevation) && !os.IsElevated)
             throw new UnauthorizedAccessException("Selected items require an elevated Administrator session (HKLM policies or provisioned Appx).");
@@ -734,6 +766,61 @@ public sealed class DebloatEngine
                     });
                 }
             }
+            else if (item.Kind == "system-folder")
+            {
+                try
+                {
+                    var folderRec = SystemFolderApplyOverride is not null
+                        ? SystemFolderApplyOverride()
+                        : SystemFolderPathOverride is null
+                            ? SystemFolderEngine.Apply(item.Id)
+                            : SystemFolderEngine.ApplyPath(SystemFolderPathOverride);
+                    if (folderRec.Changed) anyChanged = true;
+                    var itemStatus = folderRec.Status switch
+                    {
+                        "Applied" => "Applied",
+                        "AlreadyHidden" => "AlreadyCompliant",
+                        "Failed" => "Failed",
+                        _ => "NoOp"
+                    };
+                    itemRecords.Add(new AppliedItemRecord
+                    {
+                        Id = item.Id,
+                        Title = item.Title,
+                        Category = item.Category,
+                        Kind = "system-folder",
+                        Scope = item.Scope,
+                        Status = itemStatus,
+                        Changed = folderRec.Changed,
+                        Reason = folderRec.Reason,
+                        SystemFolderRecord = folderRec
+                    });
+                }
+                catch (Exception ex) when (ex is InvalidOperationException
+                                              or IOException
+                                              or Win32Exception
+                                              or UnauthorizedAccessException
+                                              or SecurityException)
+                {
+                    itemRecords.Add(new AppliedItemRecord
+                    {
+                        Id = item.Id,
+                        Title = item.Title,
+                        Category = item.Category,
+                        Kind = "system-folder",
+                        Scope = item.Scope,
+                        Status = "Failed",
+                        Changed = false,
+                        Reason = ex.Message,
+                        SystemFolderRecord = new AppliedSystemFolderRecord
+                        {
+                            Changed = false,
+                            Status = "Failed",
+                            Reason = ex.Message
+                        }
+                    });
+                }
+            }
         }
 
         // Batch-verify all touched Appx items in ONE PowerShell/DISM call instead of N separate calls
@@ -826,7 +913,7 @@ public sealed class DebloatEngine
         IReadOnlyCollection<string>? categories = null,
         Func<AppliedItemRecord, RollbackItemResult>? oneDriveRollbackOverride = null)
     {
-        var os = GetOsInfo();
+        var os = GetEffectiveOsInfo();
         var (resolvedRunId, snap) = LoadSnapshot(runId);
 
         IEnumerable<AppliedItemRecord> selected = snap.Items;
@@ -849,8 +936,9 @@ public sealed class DebloatEngine
                 (r.Kind == "registry" && (r.Operations?.Any(o => o.Changed && o.Hive.Equals("HKLM", StringComparison.OrdinalIgnoreCase)) ?? false)) ||
                 (r.Kind == "scheduled-task" && (r.TaskOperations?.Any(t => t.Changed) ?? false)) ||
                 (r.Kind == "optional-feature" && (r.FeatureOperations?.Any(f => f.Changed) ?? false)) ||
-                (r.Kind == "start-pins" && r.Changed)) && !os.IsElevated)
-            throw new UnauthorizedAccessException("Rollback of HKLM entries, Scheduled Tasks, Start Menu pins, or Windows Optional Features requires an elevated Administrator session.");
+                (r.Kind == "start-pins" && r.Changed) ||
+                (r.Kind == "system-folder" && r.Changed)) && !os.IsElevated)
+            throw new UnauthorizedAccessException("Rollback of HKLM entries, Scheduled Tasks, Start Menu pins, Windows Optional Features, or system folder attributes requires an elevated Administrator session.");
 
         // Batch-query live Appx, ScheduledTask & OptionalFeature states once
         var appxItems = snapItems.Where(r => r.Kind == "appx" && !string.IsNullOrWhiteSpace(r.PackageName)).ToList();
@@ -1273,6 +1361,37 @@ public sealed class DebloatEngine
                 reversedResults.Add(oneDriveRollbackOverride is not null
                     ? oneDriveRollbackOverride(rec)
                     : OneDriveEngine.Rollback(rec));
+            }
+            else if (rec.Kind == "system-folder")
+            {
+                try
+                {
+                    var folderRb = SystemFolderRollbackOverride is not null
+                        ? SystemFolderRollbackOverride(rec, dryRun, force)
+                        : SystemFolderPathOverride is null
+                            ? SystemFolderEngine.Rollback(rec, dryRun, force)
+                            : SystemFolderEngine.RollbackPath(rec, SystemFolderPathOverride, dryRun, force);
+                    if (folderRb.Status == "Conflict") conflictCount++;
+                    reversedResults.Add(folderRb);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException
+                                              or IOException
+                                              or Win32Exception
+                                              or UnauthorizedAccessException
+                                              or SecurityException)
+                {
+                    conflictCount++;
+                    reversedResults.Add(new RollbackItemResult
+                    {
+                        Id = rec.Id,
+                        Title = rec.Title,
+                        Category = rec.Category,
+                        Kind = "system-folder",
+                        RollbackMethod = SystemFolderEngine.RollbackMethodName,
+                        Status = "Failed",
+                        Note = ex.Message
+                    });
+                }
             }
             else if (rec.Kind == "appx")
             {
@@ -1730,6 +1849,54 @@ public sealed class DebloatEngine
                 RollbackNotes = item.RollbackNotes,
                 Source = item.Source,
                 OneDriveState = od
+            };
+        }
+
+        if (item.Kind == "system-folder")
+        {
+            SystemFolderState st;
+            try
+            {
+                st = SystemFolderScanOverride is not null
+                    ? SystemFolderScanOverride()
+                    : SystemFolderPathOverride is null
+                        ? SystemFolderEngine.Scan(item.Id)
+                        : SystemFolderEngine.ScanPath(SystemFolderPathOverride);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException
+                                          or IOException
+                                          or Win32Exception
+                                          or UnauthorizedAccessException
+                                          or SecurityException)
+            {
+                st = new SystemFolderState
+                {
+                    Status = "Error",
+                    Compliant = false,
+                    Note = ex.Message
+                };
+            }
+
+            if (st.Status != "ReadyToHide" && !string.IsNullOrWhiteSpace(st.Note))
+                reasons.Add(st.Note);
+
+            return new ItemScanResult
+            {
+                Id = item.Id,
+                Title = item.Title,
+                Category = item.Category,
+                Kind = item.Kind,
+                Risk = item.Risk,
+                Scope = item.Scope,
+                RequiresElevation = item.RequiresElevation,
+                Eligible = eligible,
+                EligibilityNotes = reasons,
+                Compliant = st.Compliant,
+                RebootRequirement = item.RebootRequirement,
+                RollbackMethod = item.RollbackMethod,
+                RollbackNotes = item.RollbackNotes,
+                Source = item.Source,
+                SystemFolderState = st
             };
         }
 

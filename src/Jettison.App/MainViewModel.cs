@@ -57,6 +57,7 @@ public sealed class CatalogItemVm : ObservableObject
     public string RollbackLabel => Scan.RollbackMethod switch
     {
         "RestoreRegistrySnapshot" => AppStrings.Current.RollbackRegistry,
+        "RestoreSystemFolderAttributes" => AppStrings.Current.IsRussian ? "Возврат атрибутов папки" : "Restore folder attributes",
         "RestoreTaskState" or "RestoreScheduledTaskSnapshot" => AppStrings.Current.RollbackTask,
         "RestoreOptionalFeature" => AppStrings.Current.RollbackFeature,
         "RestoreStartPinsBackup" => AppStrings.Current.RollbackStartPins,
@@ -185,6 +186,10 @@ public sealed class CatalogItemVm : ObservableObject
                     var mark = c.CurrentState == "RequiresAdmin" ? "[ADMIN]" : c.Compliant ? "[OK]" : "[CHANGE]";
                     lines.Add($"{mark} Windows Capability: {c.FullName}  |  current: {c.CurrentState}  ->  target: {c.DesiredState}");
                 }
+            }
+            else if (Scan.SystemFolderState is { } folder)
+            {
+                lines.Add($"{SystemFolderEngine.DisplayPath(Scan.Id)} · {folder.Note}");
             }
             else if (Scan.StartPinsState is not null)
             {

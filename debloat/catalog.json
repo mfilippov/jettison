@@ -2937,34 +2937,44 @@
       ]
     },
     {
-      "id": "dev.show-hidden-files",
-      "title": "Show hidden files and folders in File Explorer",
+      "id": "dev.hide-inetpub",
+      "title": "Hide the empty inetpub folder on the Windows drive",
       "category": "dev",
-      "kind": "registry",
+      "kind": "system-folder",
       "risk": "low",
-      "scope": "CurrentUser",
-      "requiresElevation": false,
-      "supportedEditions": ["All"],
-      "architectures": ["Arm64", "X64"],
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": [
+        "All"
+      ],
+      "architectures": [
+        "Arm64",
+        "X64"
+      ],
       "minBuild": 22000,
-      "rebootRequirement": "ExplorerRestart",
-      "rollbackMethod": "RestoreRegistrySnapshot",
-      "rollbackNotes": "Restores Explorer\\Advanced\\Hidden back to its exact pre-apply value (typically 2=Hidden).",
-      "source": {
-        "repo": "Raphire/Win11Debloat",
-        "commit": "3d8feefbbc672d55af4b84c8681a1996538e04e2",
-        "path": "Regfiles/Show_Hidden_Folders.reg",
-        "license": "MIT"
-      },
-      "operations": [
-        {
-          "hive": "HKCU",
-          "subKey": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
-          "valueName": "Hidden",
-          "valueKind": "DWord",
-          "desiredValue": 1
-        }
-      ]
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreSystemFolderAttributes",
+      "rollbackNotes": "Only toggles Hidden on the original empty folder. Skips links and non-empty folders. Explorer still shows hidden items if you enabled that option."
+    },
+    {
+      "id": "dev.hide-perflogs",
+      "title": "Hide the empty PerfLogs folder on the Windows drive",
+      "category": "dev",
+      "kind": "system-folder",
+      "risk": "low",
+      "scope": "Machine",
+      "requiresElevation": true,
+      "supportedEditions": [
+        "All"
+      ],
+      "architectures": [
+        "Arm64",
+        "X64"
+      ],
+      "minBuild": 22000,
+      "rebootRequirement": "None",
+      "rollbackMethod": "RestoreSystemFolderAttributes",
+      "rollbackNotes": "Only toggles Hidden on the original empty folder. Skips links and non-empty folders. Explorer still shows hidden items if you enabled that option."
     },
     {
       "id": "dev.show-seconds-in-clock",

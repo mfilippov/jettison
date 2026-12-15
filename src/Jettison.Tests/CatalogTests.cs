@@ -13,7 +13,7 @@ public sealed class CatalogTests
         var notices = CatalogLoader.LoadThirdPartyNotices();
 
         Assert.Equal(1, cat.SchemaVersion);
-        Assert.Equal(140, cat.Items.Count);
+        Assert.Equal(141, cat.Items.Count);
         Assert.Equal(17, profs.Profiles.Count);
         Assert.Contains("Win11Debloat", notices);
         Assert.Contains("Sophia Script", notices);
@@ -31,7 +31,7 @@ public sealed class CatalogTests
             Assert.True(seenIds.Add(item.Id), $"Duplicate item id: {item.Id}");
             Assert.False(string.IsNullOrWhiteSpace(item.Title));
             Assert.Contains(item.Category, new[] { "ui", "privacy", "edge", "tasks", "features", "capabilities", "hardening", "dev", "system", "appx", "appx-optional", "appx-xbox", "appx-media", "onedrive", "local-only" });
-            Assert.Contains(item.Kind, new[] { "registry", "scheduled-task", "optional-feature", "windows-capability", "start-pins", "onedrive-uninstall", "appx" });
+            Assert.Contains(item.Kind, new[] { "registry", "scheduled-task", "optional-feature", "windows-capability", "start-pins", "onedrive-uninstall", "system-folder", "appx" });
             Assert.False(string.IsNullOrWhiteSpace(item.Scope));
             Assert.False(string.IsNullOrWhiteSpace(item.RollbackMethod));
             if (item.Source is not null)
@@ -113,6 +113,17 @@ public sealed class CatalogTests
                 Assert.False(item.RequiresElevation);
                 Assert.Equal("Microsoft.OneDrive", item.WinGetId);
             }
+            else if (item.Kind == "system-folder")
+            {
+                Assert.Equal("RestoreSystemFolderAttributes", item.RollbackMethod);
+                Assert.Equal("Machine", item.Scope);
+                Assert.True(item.RequiresElevation, $"SystemFolder item {item.Id} must require elevation");
+                Assert.Null(item.Operations);
+                Assert.Null(item.TaskOperations);
+                Assert.Null(item.FeatureOperations);
+                Assert.Null(item.CapabilityOperations);
+                Assert.Null(item.PackageName);
+            }
             else
             {
                 Assert.Equal("ReinstallRequired", item.RollbackMethod);
@@ -132,7 +143,7 @@ public sealed class CatalogTests
     [InlineData("features-clean", 8)]
     [InlineData("capabilities-clean", 9)]
     [InlineData("hardening", 15)]
-    [InlineData("dev-tweaks", 12)]
+    [InlineData("dev-tweaks", 13)]
     [InlineData("apps-safe", 9)]
     [InlineData("apps-optional", 11)]
     [InlineData("no-xbox", 6)]
@@ -140,7 +151,7 @@ public sealed class CatalogTests
     [InlineData("local-only", 9)]
     [InlineData("recommended", 48)]
     [InlineData("lean", 75)]
-    [InlineData("all", 140)]
+    [InlineData("all", 141)]
     public void Profiles_ResolveToExpectedItemCounts(string profileId, int expectedCount)
     {
         var engine = new DebloatEngine();
@@ -1487,6 +1498,41 @@ public sealed class CatalogTests
             Assert.Equal(store, appx.WinGetId);
         }
 
+    }
+
+    [Theory]
+    [InlineData("dev.hide-inetpub", "inetpub")]
+    [InlineData("dev.hide-perflogs", "PerfLogs")]
+    public void DevHideSystemFolder_ReplacesShowHiddenFilesWithExpectedMetadataAndProfiles(string id, string folder)
+    {
+        var engine = new DebloatEngine();
+        var items = engine.Catalog.Items;
+
+        Assert.DoesNotContain(items, i => i.Id.Equals("dev.show-hidden-files", StringComparison.OrdinalIgnoreCase));
+
+        var allRegOps = items.Where(i => i.Operations is not null).SelectMany(i => i.Operations!).ToList();
+        Assert.DoesNotContain(allRegOps, op =>
+            op.SubKey.Equals(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", StringComparison.OrdinalIgnoreCase) &&
+            op.ValueName.Equals("Hidden", StringComparison.OrdinalIgnoreCase));
+
+        var item = Assert.Single(items, i => i.Id == id);
+        Assert.Equal(folder, SystemFolderEngine.FolderName(item.Id));
+        Assert.Equal("dev", item.Category);
+        Assert.Equal("system-folder", item.Kind);
+        Assert.Equal("low", item.Risk);
+        Assert.Equal("Machine", item.Scope);
+        Assert.True(item.RequiresElevation);
+        Assert.Equal("RestoreSystemFolderAttributes", item.RollbackMethod);
+        Assert.Null(item.Source);
+        Assert.Null(item.Operations);
+
+        var matchingProfiles = engine.Profiles.Profiles
+            .Where(p => engine.ResolveItems(p.Id).Any(i => i.Id == id))
+            .Select(p => p.Id)
+            .OrderBy(id => id, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        Assert.Equal(new[] { "all", "dev-tweaks" }, matchingProfiles);
     }
 
     [Fact]
