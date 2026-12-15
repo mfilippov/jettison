@@ -1465,10 +1465,14 @@ public static class CliDispatcher
                     return 1;
                 }
                 bool isElevated = startup.IsElevated();
+                if (!isElevated)
+                {
+                    var unauthorized = matches.FirstOrDefault(m => m.RequiresElevation);
+                    if (unauthorized is not null)
+                        throw new UnauthorizedAccessException($"Modifying all-users startup entry '{unauthorized.Name}' ({unauthorized.Location}) requires Administrator elevation.");
+                }
                 foreach (var m in matches)
                 {
-                    if (m.RequiresElevation && !isElevated)
-                        throw new UnauthorizedAccessException($"Modifying all-users startup entry '{m.Name}' ({m.Location}) requires Administrator elevation.");
                     startup.SetEnabled(m, wantEnable);
                     stdout.WriteLine($"{(wantEnable ? "Enabled" : "Disabled")} startup app: {m.Name} ({m.Location})");
                 }
@@ -1479,21 +1483,33 @@ public static class CliDispatcher
                 new DebloatEngineCliBackend(new DebloatEngine(stateDir: stateDir) { IncludeSystemTasks = includeSystem }));
             var backend = factory(cmd.StateDir, cmd.IncludeSystem);
 
-            List<string>? presetValidIds = null;
+            List<string>? presetIds = null;
             if (!string.IsNullOrWhiteSpace(cmd.PresetPath))
             {
                 var (presetDoc, validIds, unknownIds) = backend.LoadPreset(cmd.PresetPath);
-                if (unknownIds.Count > 0)
-                    stderr.WriteLine($"WARNING: Preset '{presetDoc.Name}' contains {unknownIds.Count} unknown item ID(s): {string.Join(", ", unknownIds)}");
-                if (validIds.Count == 0)
-                    throw new InvalidOperationException($"Preset '{cmd.PresetPath}' matched 0 known catalog items.");
-                presetValidIds = validIds;
+                if (cmd.Action == CliAction.Rollback)
+                {
+                    var originalIds = presetDoc.ItemIds is { Count: > 0 }
+                        ? CliCommandParser.DeduplicateStable(presetDoc.ItemIds)
+                        : new List<string>();
+                    if (originalIds.Count == 0)
+                        throw new InvalidOperationException($"Preset '{cmd.PresetPath}' contains no item IDs.");
+                    presetIds = originalIds;
+                }
+                else
+                {
+                    if (unknownIds.Count > 0)
+                        stderr.WriteLine($"WARNING: Preset '{presetDoc.Name}' contains {unknownIds.Count} unknown item ID(s): {string.Join(", ", unknownIds)}");
+                    if (validIds.Count == 0)
+                        throw new InvalidOperationException($"Preset '{cmd.PresetPath}' matched 0 known catalog items.");
+                    presetIds = validIds;
+                }
             }
 
             IReadOnlyList<CatalogItem>? catalogForValidation = cmd.Action == CliAction.Rollback
                 ? null
                 : backend.Catalog.Items;
-            var idList = CliCommandParser.CombinePresetAndItemIds(presetValidIds, cmd.ItemIds, catalogForValidation);
+            var idList = CliCommandParser.CombinePresetAndItemIds(presetIds, cmd.ItemIds, catalogForValidation);
             var catList = cmd.Categories.Count > 0 ? cmd.Categories : null;
 
             switch (cmd.Action)
@@ -1607,7 +1623,10 @@ public static class CliDispatcher
                         else if (r.AppxState is not null)
                         {
                             var a = r.AppxState;
-                            stdout.WriteLine($"    Package={a.PackageName} | CurrentUser={a.CurrentUserInstalled} ({a.CurrentUserVersion}) | Provisioned={a.ProvisionedInstalled} ({a.ProvisionedVersion}) | AppDataExists={a.AppDataExists}");
+                            var provisioned = a.ProvisioningUnknown
+                                ? "Unknown (run as administrator to check provisioning)"
+                                : $"{a.ProvisionedInstalled} ({a.ProvisionedVersion})";
+                            stdout.WriteLine($"    Package={a.PackageName} | CurrentUser={a.CurrentUserInstalled} ({a.CurrentUserVersion}) | Provisioned={provisioned} | AppDataExists={a.AppDataExists}");
                         }
                     }
                     return 0;
@@ -1685,7 +1704,9 @@ public static class CliDispatcher
                         if (r.Operations is not null)
                         {
                             foreach (var o in r.Operations.Where(x => string.Equals(x.Status, "Conflict", StringComparison.OrdinalIgnoreCase)))
-                                stdout.WriteLine($"    CONFLICT {o.FullPath}: expected {o.ExpectedKind}={o.ExpectedValue}, actual exists={o.ActualExists} {o.ActualKind}={o.ActualValue}");
+                                stdout.WriteLine(o.ExpectedKind is null && !string.IsNullOrWhiteSpace(o.Message)
+                                    ? $"    CONFLICT {o.FullPath}: {o.Message}"
+                                    : $"    CONFLICT {o.FullPath}: expected {o.ExpectedKind}={o.ExpectedValue}, actual exists={o.ActualExists} {o.ActualKind}={o.ActualValue}");
                             foreach (var o in r.Operations.Where(x => string.Equals(x.Status, "Failed", StringComparison.OrdinalIgnoreCase)))
                                 stderr.WriteLine($"    ERROR {o.FullPath}: {o.Message ?? "Operation failed."}");
                             if (string.Equals(r.Status, "Failed", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(r.Note))

@@ -146,13 +146,14 @@ public sealed class CliValidationTests
     private sealed class FakeCliStartupBackend : ICliStartupBackend
     {
         public int SetEnabledCalls { get; private set; }
+        public bool Elevated { get; set; } = true;
         public List<StartupAppEntry> Entries { get; } =
         [
             new() { Id = "hkcu:OneDriveSetup", Name = "OneDriveSetup", Location = "HKCU\\Run", Command = "OneDrive.exe", Enabled = true }
         ];
 
         public List<StartupAppEntry> ListAll() => Entries;
-        public bool IsElevated() => true;
+        public bool IsElevated() => Elevated;
 
         public void SetEnabled(StartupAppEntry entry, bool enabled)
         {
@@ -746,5 +747,322 @@ public sealed class CliValidationTests
         Assert.Equal(0, rc);
         Assert.StartsWith("Jettison ", stdout.ToString());
         Assert.DoesNotContain("0.2.0", stdout.ToString());
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. Standard-user Appx ProvisioningUnknown CLI Output vs Plan
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public void Dispatch_Scan_StandardUserUnverifiedAppxProvisioningMatchesPlanAndDoesNotClaimAbsent()
+    {
+        var unknownEngine = new DebloatEngine
+        {
+            IsElevatedOverride = false,
+            QueryPackages = (packages, _) => packages.ToDictionary(
+                p => p,
+                p => new AppxItemState
+                {
+                    PackageName = p,
+                    CurrentUserInstalled = false,
+                    ProvisionedInstalled = false,
+                    ProvisioningUnknown = true
+                },
+                StringComparer.OrdinalIgnoreCase)
+        };
+
+        var appxItem = Assert.Single(unknownEngine.ResolveItems(itemIds: ["appx.remove-bing-news"]));
+        Assert.True(appxItem.RemoveProvisioned);
+        Assert.False(string.IsNullOrWhiteSpace(appxItem.PackageName));
+
+        var plan = unknownEngine.Plan(itemIds: ["appx.remove-bing-news"]);
+        var provisionedTarget = Assert.Single(
+            Assert.Single(plan.Items).Targets,
+            t => t.ObjectType == "AppxProvisionedPackage (NewUsers)");
+        Assert.Equal("Unknown (run as administrator to check provisioning)", provisionedTarget.Action);
+
+        var planOut = new StringWriter();
+        var planErr = new StringWriter();
+        int rcPlan = CliDispatcher.Run(
+            ["--plan", "--item", "appx.remove-bing-news"],
+            typeof(CliCommandParser).Assembly,
+            backendFactory: (_, _) => new DebloatEngineCliBackend(unknownEngine),
+            stdout: planOut,
+            stderr: planErr);
+
+        Assert.Equal(0, rcPlan);
+        Assert.Empty(planErr.ToString());
+        Assert.Contains(
+            $"Target [AppxProvisionedPackage (NewUsers)] {appxItem.PackageName} => {provisionedTarget.Action}",
+            planOut.ToString());
+
+        var scanOut = new StringWriter();
+        var scanErr = new StringWriter();
+        int rcScan = CliDispatcher.Run(
+            ["--scan", "--item", "appx.remove-bing-news"],
+            typeof(CliCommandParser).Assembly,
+            backendFactory: (_, _) => new DebloatEngineCliBackend(unknownEngine),
+            stdout: scanOut,
+            stderr: scanErr);
+
+        Assert.Equal(0, rcScan);
+        Assert.Empty(scanErr.ToString());
+        Assert.Contains($"Provisioned={provisionedTarget.Action}", scanOut.ToString());
+        Assert.DoesNotContain("Provisioned=False", scanOut.ToString());
+
+        var verifiedAbsentEngine = new DebloatEngine
+        {
+            IsElevatedOverride = true,
+            QueryPackages = (packages, _) => packages.ToDictionary(
+                p => p,
+                p => new AppxItemState
+                {
+                    PackageName = p,
+                    CurrentUserInstalled = false,
+                    ProvisionedInstalled = false,
+                    ProvisioningUnknown = false
+                },
+                StringComparer.OrdinalIgnoreCase)
+        };
+
+        var absentOut = new StringWriter();
+        var absentErr = new StringWriter();
+        int rcAbsent = CliDispatcher.Run(
+            ["--scan", "--item", "appx.remove-bing-news"],
+            typeof(CliCommandParser).Assembly,
+            backendFactory: (_, _) => new DebloatEngineCliBackend(verifiedAbsentEngine),
+            stdout: absentOut,
+            stderr: absentErr);
+
+        Assert.Equal(0, rcAbsent);
+        Assert.Empty(absentErr.ToString());
+        Assert.Contains("Provisioned=False ()", absentOut.ToString());
+        Assert.DoesNotContain("Unknown (run as administrator to check provisioning)", absentOut.ToString());
+
+        var verifiedInstalledEngine = new DebloatEngine
+        {
+            IsElevatedOverride = true,
+            QueryPackages = (packages, _) => packages.ToDictionary(
+                p => p,
+                p => new AppxItemState
+                {
+                    PackageName = p,
+                    CurrentUserInstalled = false,
+                    ProvisionedInstalled = true,
+                    ProvisionedVersion = "4.0.0.0",
+                    ProvisioningUnknown = false
+                },
+                StringComparer.OrdinalIgnoreCase)
+        };
+
+        var installedOut = new StringWriter();
+        var installedErr = new StringWriter();
+        int rcInstalled = CliDispatcher.Run(
+            ["--scan", "--item", "appx.remove-bing-news"],
+            typeof(CliCommandParser).Assembly,
+            backendFactory: (_, _) => new DebloatEngineCliBackend(verifiedInstalledEngine),
+            stdout: installedOut,
+            stderr: installedErr);
+
+        Assert.Equal(0, rcInstalled);
+        Assert.Empty(installedErr.ToString());
+        Assert.Contains("Provisioned=True (4.0.0.0)", installedOut.ToString());
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. Startup Elevation Pre-Validation Across Identically Named HKCU + HKLM Pair
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public void Dispatch_StartupToggle_UnauthorizedMixedHkcuAndHklmPairPerformsZeroWrites()
+    {
+        var startup = new FakeCliStartupBackend { Elevated = false };
+        startup.Entries.Clear();
+        startup.Entries.Add(new StartupAppEntry
+        {
+            Id = "HKCU_Run:SharedApp",
+            Name = "SharedApp",
+            Location = "HKCU_Run",
+            Command = "shared.exe",
+            RequiresElevation = false,
+            Enabled = true
+        });
+        startup.Entries.Add(new StartupAppEntry
+        {
+            Id = "HKLM_Run:SharedApp",
+            Name = "SharedApp",
+            Location = "HKLM_Run",
+            Command = "shared.exe",
+            RequiresElevation = true,
+            Enabled = true
+        });
+
+        var disableOut = new StringWriter();
+        var disableErr = new StringWriter();
+        int rcDisable = CliDispatcher.Run(
+            ["--disable-startup", "SharedApp"],
+            typeof(CliCommandParser).Assembly,
+            startupBackend: startup,
+            stdout: disableOut,
+            stderr: disableErr);
+
+        Assert.Equal(1, rcDisable);
+        Assert.Equal(0, startup.SetEnabledCalls);
+        Assert.True(startup.Entries[0].Enabled);
+        Assert.True(startup.Entries[1].Enabled);
+        Assert.Empty(disableOut.ToString());
+        Assert.Contains("Administrator elevation", disableErr.ToString());
+
+        startup.Entries[0].Enabled = false;
+        startup.Entries[1].Enabled = false;
+
+        var enableOut = new StringWriter();
+        var enableErr = new StringWriter();
+        int rcEnable = CliDispatcher.Run(
+            ["--enable-startup", "SharedApp"],
+            typeof(CliCommandParser).Assembly,
+            startupBackend: startup,
+            stdout: enableOut,
+            stderr: enableErr);
+
+        Assert.Equal(1, rcEnable);
+        Assert.Equal(0, startup.SetEnabledCalls);
+        Assert.False(startup.Entries[0].Enabled);
+        Assert.False(startup.Entries[1].Enabled);
+        Assert.Empty(enableOut.ToString());
+        Assert.Contains("Administrator elevation", enableErr.ToString());
+
+        // Targeting the HKCU entry specifically by its unique ID remains allowed for standard users.
+        var hkcuOnlyOut = new StringWriter();
+        var hkcuOnlyErr = new StringWriter();
+        int rcHkcuOnly = CliDispatcher.Run(
+            ["--enable-startup", "HKCU_Run:SharedApp"],
+            typeof(CliCommandParser).Assembly,
+            startupBackend: startup,
+            stdout: hkcuOnlyOut,
+            stderr: hkcuOnlyErr);
+
+        Assert.Equal(0, rcHkcuOnly);
+        Assert.Equal(1, startup.SetEnabledCalls);
+        Assert.True(startup.Entries[0].Enabled);
+        Assert.False(startup.Entries[1].Enabled);
+        Assert.Empty(hkcuOnlyErr.ToString());
+    }
+
+    // -------------------------------------------------------------------------
+    // 9. Historical / Retired Preset IDs on Rollback
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public void Dispatch_RollbackWithRetiredPresetItemAlone_UsesOriginalIdWithoutCatalogWarning()
+    {
+        var backend = new FakeCliDebloatBackend
+        {
+            LoadPresetHandler = _ => (
+                new PresetDocument { Name = "retired-only", ItemIds = ["dev.show-hidden-files"] },
+                [],
+                ["dev.show-hidden-files"])
+        };
+
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        int rc = CliDispatcher.Run(
+            ["--rollback", "--run-id", "r1", "--preset", "retired.json"],
+            typeof(CliCommandParser).Assembly,
+            backendFactory: (_, _) => backend,
+            stdout: stdout,
+            stderr: stderr);
+
+        Assert.Equal(0, rc);
+        Assert.Equal(1, backend.LoadPresetCalls);
+        Assert.Equal(1, backend.RollbackCalls);
+        Assert.Equal(["dev.show-hidden-files"], backend.LastItemIds);
+        Assert.Empty(stderr.ToString());
+    }
+
+    [Fact]
+    public void Dispatch_RollbackWithMixedPreset_PreservesOriginalIdsAndIntersections()
+    {
+        var backend = new FakeCliDebloatBackend
+        {
+            LoadPresetHandler = _ => (
+                new PresetDocument
+                {
+                    Name = "mixed",
+                    ItemIds = ["dev.show-hidden-files", "ui.hide-taskbar-search", "DEV.SHOW-HIDDEN-FILES"]
+                },
+                ["ui.hide-taskbar-search"],
+                ["dev.show-hidden-files"])
+        };
+
+        // 1. Mixed preset alone preserves both retired and current IDs without warning.
+        var out1 = new StringWriter();
+        var err1 = new StringWriter();
+        int rc1 = CliDispatcher.Run(
+            ["--rollback", "--run-id", "r1", "--preset", "mixed.json"],
+            typeof(CliCommandParser).Assembly,
+            backendFactory: (_, _) => backend,
+            stdout: out1,
+            stderr: err1);
+
+        Assert.Equal(0, rc1);
+        Assert.Equal(1, backend.RollbackCalls);
+        Assert.Equal(["dev.show-hidden-files", "ui.hide-taskbar-search"], backend.LastItemIds);
+        Assert.Empty(err1.ToString());
+
+        // 2. Mixed preset + matching retired --item preserves the intersection.
+        var out2 = new StringWriter();
+        var err2 = new StringWriter();
+        int rc2 = CliDispatcher.Run(
+            ["--rollback", "--run-id", "r1", "--preset", "mixed.json", "--item", "dev.show-hidden-files"],
+            typeof(CliCommandParser).Assembly,
+            backendFactory: (_, _) => backend,
+            stdout: out2,
+            stderr: err2);
+
+        Assert.Equal(0, rc2);
+        Assert.Equal(2, backend.RollbackCalls);
+        Assert.Equal(["dev.show-hidden-files"], backend.LastItemIds);
+        Assert.Empty(err2.ToString());
+
+        // 3. Mixed preset + disjoint --item fails closed before invoking rollback.
+        var out3 = new StringWriter();
+        var err3 = new StringWriter();
+        int rc3 = CliDispatcher.Run(
+            ["--rollback", "--run-id", "r1", "--preset", "mixed.json", "--item", "ui.show-file-extensions"],
+            typeof(CliCommandParser).Assembly,
+            backendFactory: (_, _) => backend,
+            stdout: out3,
+            stderr: err3);
+
+        Assert.Equal(1, rc3);
+        Assert.Equal(2, backend.RollbackCalls);
+        Assert.Contains("0 catalog items", err3.ToString());
+    }
+
+    [Fact]
+    public void Dispatch_ApplyWithRetiredOnlyPreset_StillFailsClosedWithWarning()
+    {
+        var backend = new FakeCliDebloatBackend
+        {
+            LoadPresetHandler = _ => (
+                new PresetDocument { Name = "retired-only", ItemIds = ["dev.show-hidden-files"] },
+                [],
+                ["dev.show-hidden-files"])
+        };
+
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        int rc = CliDispatcher.Run(
+            ["--apply", "--preset", "retired.json"],
+            typeof(CliCommandParser).Assembly,
+            backendFactory: (_, _) => backend,
+            stdout: stdout,
+            stderr: stderr);
+
+        Assert.Equal(1, rc);
+        Assert.Equal(0, backend.ApplyCalls);
+        Assert.Contains("WARNING:", stderr.ToString());
+        Assert.Contains("0 known catalog items", stderr.ToString());
     }
 }
