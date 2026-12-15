@@ -15,5 +15,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Jettison.Core\Jettison.Core.csproj" />
+    <Compile Include="..\Jettison.App\ElevationAndRecovery.cs" Link="ElevationAndRecovery.cs" />
   </ItemGroup>
 </Project>

@@ -59,6 +59,21 @@ public partial class MainWindow : Window
                     return;
                 }
                 Close();
+                return;
+            }
+
+            if (_vm.SelectionTransferError is not null)
+            {
+                var msg = AppStrings.Current.IsRussian
+                    ? $"Переданный при перезапуске список выбранных элементов отклонён как некорректный ({_vm.SelectionTransferError}).\n\nВыбор оставлен пустым (отката к рекомендуемому профилю не было). Выберите нужные элементы вручную."
+                    : $"The transferred selection arguments were rejected as invalid ({_vm.SelectionTransferError}).\n\nSelection was left empty (did not fall back to the Recommended profile). Please select items manually.";
+                MessageBox.Show(this, msg, "Jettison", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            else if (_vm.ConsumePendingElevationPlanPrompt())
+            {
+                var ids = _vm.GetSelectedIds();
+                if (ids.Count > 0)
+                    await RunPlanAndApplyInteractiveAsync(ids);
             }
         };
     }
@@ -88,26 +103,31 @@ public partial class MainWindow : Window
 
     private void ApplyStartupUiArgs()
     {
-        var args = Environment.GetCommandLineArgs();
-        for (int i = 1; i < args.Length - 1; i++)
+        IReadOnlyList<string> args = App.StartupArgs.Count > 0
+            ? App.StartupArgs
+            : Environment.GetCommandLineArgs().Skip(1).ToArray();
+
+        for (int i = 0; i < args.Count; i++)
         {
-            if (args[i].Equals("--ui-theme", StringComparison.OrdinalIgnoreCase))
-                _vm.SetThemeMode(args[i + 1]);
-            else if (args[i].Equals("--ui-lang", StringComparison.OrdinalIgnoreCase))
-                _vm.SetLanguage(args[i + 1]);
-            else if (args[i].Equals("--ui-search", StringComparison.OrdinalIgnoreCase))
-                _vm.SearchText = args[i + 1];
-            else if (args[i].Equals("--ui-section", StringComparison.OrdinalIgnoreCase))
+            if (args[i].Equals("--ui-theme", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Count)
+                _vm.SetThemeMode(args[++i]);
+            else if (args[i].Equals("--ui-lang", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Count)
+                _vm.SetLanguage(args[++i]);
+            else if (args[i].Equals("--ui-search", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Count)
+                _vm.SearchText = args[++i];
+            else if (args[i].Equals("--ui-section", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Count)
             {
-                var sec = args[i + 1].ToLowerInvariant();
+                var sec = args[++i].ToLowerInvariant();
                 if (sec is "catalog" or "startup" or "history" or "about")
                     _vm.ActiveSection = sec;
             }
-            else if (args[i].Equals("--ui-screenshot", StringComparison.OrdinalIgnoreCase))
+            else if (args[i].Equals("--ui-screenshot", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Count)
             {
-                _screenshotOutPath = args[i + 1];
+                _screenshotOutPath = args[++i];
             }
         }
+
+        _vm.ApplyStartupSelectionTransferArgs(args);
     }
 
     private void RenderWindowToPng(string outPath)
@@ -174,7 +194,13 @@ public partial class MainWindow : Window
         if (!_vm.IsIdle) return;
         try
         {
-            MainViewModel.RelaunchAsAdministrator();
+            var selectedIds = _vm.GetSelectedIds();
+            if (!_vm.TryRelaunchAsAdministrator(selectedIds, promptPlan: false))
+            {
+                _vm.StatusMessage = AppStrings.Current.IsRussian
+                    ? "Запуск от имени администратора отменён. Текущий выбор сохранён."
+                    : "Administrator elevation was cancelled. Current selection preserved.";
+            }
         }
         catch (Exception ex)
         {
@@ -354,20 +380,42 @@ public partial class MainWindow : Window
 
         if (!_vm.IsElevated && _vm.SelectionRequiresElevation(ids))
         {
+            var promptText = AppStrings.Current.IsRussian
+                ? "Один или несколько выбранных твиков требуют прав администратора (политики HKLM, службы, задачи, компоненты DISM или подготовленные приложения).\n\nПерезапустить Jettison от имени администратора? Выбранные ID будут переданы, после повторного сканирования под учётной записью администратора откроется новый предпросмотр плана для подтверждения (изменения не применяются автоматически)."
+                : "One or more selected tweaks require Administrator privileges (HKLM policies, services, tasks, DISM features, or provisioned apps).\n\nRestart Jettison as Administrator now? Selected item IDs will be preserved, rescanned under the elevated account, and a fresh plan will be shown for confirmation (nothing is applied automatically).";
+            var promptTitle = AppStrings.Current.IsRussian
+                ? "Требуются права администратора"
+                : "Administrator Elevation Required";
             var ans = MessageBox.Show(
                 this,
-                "One or more selected tweaks require Administrator privileges (HKLM policies, services, tasks, DISM features, or provisioned apps).\n\nRestart Jettison as Administrator now?",
-                "Administrator Elevation Required",
+                promptText,
+                promptTitle,
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Question);
             if (ans == MessageBoxResult.Yes)
             {
-                try { MainViewModel.RelaunchAsAdministrator(); }
-                catch (Exception ex) { MessageBox.Show(this, $"Could not relaunch elevated: {ex.Message}", "Jettison", MessageBoxButton.OK, MessageBoxImage.Warning); }
+                try
+                {
+                    if (!_vm.TryRelaunchAsAdministrator(ids, promptPlan: true))
+                    {
+                        _vm.StatusMessage = AppStrings.Current.IsRussian
+                            ? "Запуск от имени администратора отменён. Текущий выбор сохранён."
+                            : "Administrator elevation was cancelled. Current selection preserved.";
+                    }
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, $"Could not relaunch elevated: {ex.Message}", "Jettison", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
             }
             return;
         }
 
+        await RunPlanAndApplyInteractiveAsync(ids);
+    }
+
+    private async Task RunPlanAndApplyInteractiveAsync(IReadOnlyList<string> ids)
+    {
         try
         {
             var prepared = await _vm.BuildPlanAsync(ids);
@@ -519,18 +567,19 @@ public partial class MainWindow : Window
         if (sender is not Button { Tag: RollbackItemVm item } || string.IsNullOrWhiteSpace(item.WinGetId)) return;
         try
         {
-            var targetName = item.Item.PackageName ?? item.Title;
-            var result = await _vm.ReinstallAppxAsync(item.WinGetId, targetName, item.Item.Kind);
+            var result = await _vm.ReinstallAppxAsync(
+                item.WinGetId,
+                item.Item.PackageName,
+                item.Item.Kind,
+                displayName: item.Title,
+                provisionedRemoved: item.Item.ProvisionedRemoved);
             if (result is null) return;
-            var (rc, output) = result.Value;
             MessageBox.Show(
                 this,
-                rc == 0
-                    ? $"Successfully reinstalled {targetName}."
-                    : $"WinGet exited with code {rc}:\n\n{output}",
-                "Jettison Reinstall",
+                ReinstallVerifier.FormatDialogMessage(result, AppStrings.Current.IsRussian),
+                AppStrings.Current.IsRussian ? "Переустановка Jettison" : "Jettison Reinstall",
                 MessageBoxButton.OK,
-                rc == 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
+                result.IsConfirmedCurrentUserRecovery ? MessageBoxImage.Information : MessageBoxImage.Warning);
         }
         catch (Exception ex)
         {

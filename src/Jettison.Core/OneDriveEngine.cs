@@ -617,16 +617,14 @@ public static class OneDriveEngine
             };
         }
 
-        var wingetId = !string.IsNullOrWhiteSpace(od?.WinGetId)
-            ? od!.WinGetId
-            : !string.IsNullOrWhiteSpace(rec.WinGetId)
-                ? rec.WinGetId
-                : DefaultWinGetId;
-        var reinstallCmd = !string.IsNullOrWhiteSpace(od?.ReinstallCommand)
-            ? od!.ReinstallCommand
-            : DefaultReinstallCommand;
+        const string wingetId = DefaultWinGetId;
+        const string reinstallCmd = DefaultReinstallCommand;
 
-        var noteText = live.Installed
+        bool verified = live.OneDriveExeExists && !live.SetupRunning;
+        bool incomplete = !verified && (live.SetupRunning || live.Installed);
+        var noteText = incomplete
+            ? "OneDrive installation is incomplete or still in progress. Check again after setup finishes."
+            : verified
             ? "Microsoft OneDrive is installed again for the current user."
             : residueCleaned
                 ? logsOnly
@@ -641,12 +639,12 @@ public static class OneDriveEngine
             Category = rec.Category,
             Kind = "onedrive-uninstall",
             PackageName = DefaultDisplayName,
-            Status = live.Installed ? "Reinstalled" : "ReinstallRequired",
+            Status = incomplete ? "PendingVerification" : verified ? "Reinstalled" : "ReinstallRequired",
             RollbackMethod = "ReinstallRequired",
             CurrentUserRemoved = true,
-            CurrentUserInstalledNow = live.Installed,
-            WinGetId = wingetId,
-            ReinstallCommand = reinstallCmd,
+            CurrentUserInstalledNow = verified,
+            WinGetId = incomplete ? null : wingetId,
+            ReinstallCommand = incomplete ? null : reinstallCmd,
             Note = noteText
         };
     }

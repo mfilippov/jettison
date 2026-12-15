@@ -27,17 +27,10 @@ public partial class PlanDialog : Window
         WindowBackdropHelper.ApplyWin11Chrome(this);
 
         RunIdBox.Text = $"run-{DateTime.Now:yyyyMMdd-HHmmss}";
-        int willChange = plan.WillChangeItems;
-        int appChanges = plan.Items.Count(i => i.WillChange && (i.Kind == "appx" || i.RollbackMethod == "ReinstallRequired"));
-        int irreversible = plan.Items.Count(i => i.WillChange && i.RollbackMethod == OneDriveEngine.IrreversibleCacheRollbackMethod);
-        int capChanges = plan.Items.Count(i => i.WillChange && i.RollbackMethod == "ReinstallCapability");
-        int taskChanges = plan.Items.Count(i => i.WillChange && (i.RollbackMethod == "RestoreTaskState" || i.RollbackMethod == "RestoreScheduledTaskSnapshot"));
-        int featChanges = plan.Items.Count(i => i.WillChange && i.RollbackMethod == "RestoreOptionalFeature");
-        int folderChanges = plan.Items.Count(i => i.WillChange && i.Kind == "system-folder");
-        int shortcutChanges = plan.Items.Count(i => i.WillChange && i.Kind == AccessibilityShortcutsEngine.ItemKind);
-        int regChanges = plan.Items.Count(i => i.WillChange && i.Kind == "registry");
-        int reinstallChanges = appChanges + capChanges;
-        int snapshotRollbackChanges = Math.Max(0, willChange - reinstallChanges - irreversible);
+        var summary = PlanImpactSummary.FromPlan(plan);
+        int willChange = summary.WillChangeItems;
+        int folderChanges = summary.FolderChanges;
+        int shortcutChanges = summary.ShortcutChanges;
 
         var loc = AppStrings.Current;
         var breakdown = new List<string>();
@@ -45,31 +38,33 @@ public partial class PlanDialog : Window
         {
             if (count > 0) breakdown.Add($"{(loc.IsRussian ? ru : en)} {count}");
         }
-        AddCount(regChanges, "Registry", "Реестр");
-        AddCount(taskChanges, "Tasks", "Задачи");
-        AddCount(featChanges, "Features", "Компоненты");
-        AddCount(capChanges, "Capabilities", "Возможности");
-        AddCount(appChanges, "Apps", "Приложения");
-        AddCount(irreversible, "Irreversible cleanup", "Безвозвратная очистка");
+        AddCount(summary.ReversibleRegistryChanges, "Registry", "Реестр");
+        AddCount(summary.TaskChanges, "Tasks", "Задачи");
+        AddCount(summary.FeatureChanges, "Features", "Компоненты");
+        AddCount(summary.CapabilityChanges, "Capabilities", "Возможности");
+        AddCount(summary.AppChanges, "Apps", "Приложения");
+        AddCount(summary.IrreversibleCleanupChanges, "Irreversible cleanup", "Безвозвратная очистка");
+        if (summary.IrreversibleDataEffectChanges > 0)
+            breakdown.Add($"{loc.PlanBreakdownIrreversibleDataEffect} {summary.IrreversibleDataEffectChanges}");
         AddCount(folderChanges, "Folders", "Папки");
         AddCount(shortcutChanges, "Shortcuts", "Ярлыки");
-        AddCount(plan.Items.Count(i => i.WillChange && i.Kind == "start-pins"), "Start layout", "Меню «Пуск»");
+        AddCount(summary.StartPinsChanges, "Start layout", "Меню «Пуск»");
         SummaryText.Text = loc.IsRussian
             ? $"Выбрано {plan.TotalItems} · Изменится {willChange} · Без отдельных изменений {plan.TotalItems - willChange}"
             : $"Selected {plan.TotalItems} · Will change {willChange} · No separate action {plan.TotalItems - willChange}";
         if (breakdown.Count > 0)
             SummaryText.Text += Environment.NewLine + string.Join(" · ", breakdown);
 
-        string baseNotice = loc.IsRussian
-            ? $"Откат по снимку доступен для {snapshotRollbackChanges} изменений. Потребуют переустановки {reinstallChanges}."
-            : $"Snapshot recovery covers {snapshotRollbackChanges} changes. {reinstallChanges} require reinstallation.";
-        if (irreversible > 0 || plan.Items.Any(i => i.WillChange && i.Kind == "onedrive-uninstall"))
-            baseNotice += loc.IsRussian ? " Удалённые остатки OneDrive восстановить нельзя." : " Deleted OneDrive residue cannot be restored.";
-        var breakdownNotice = loc.IsRussian
-            ? @" Снимки хранятся в C:\ProgramData\Jettison\runs. Для нового запуска нужен уникальный ID."
-            : @" Snapshots are saved in C:\ProgramData\Jettison\runs. Use a unique run ID.";
-        RollbackNotice.Text = baseNotice + breakdownNotice;
+        bool hasIrreversibleOneDrive = summary.IrreversibleCleanupChanges > 0
+            || plan.Items.Any(i => i.WillChange && i.Kind == "onedrive-uninstall");
+        RollbackNotice.Text = loc.FormatPlanRollbackNotice(
+            summary.SnapshotRollbackChanges,
+            summary.ReinstallChanges,
+            summary.IrreversibleDataEffectChanges,
+            hasIrreversibleOneDrive);
 
+        if (summary.RecallDataDeletionChanges > 0)
+            PlanWarnings.Text += "\n" + loc.PlanRecallDataDeletionWarning;
         if (folderChanges > 0)
             PlanWarnings.Text += loc.IsRussian
                 ? $"\nСкрытых папок добавится {folderChanges}. Они останутся видны, если включён показ скрытых файлов."
@@ -97,20 +92,29 @@ public partial class PlanDialog : Window
 
         PlanWarnings.Text = PlanWarnings.Text.Trim();
         if (PlanWarnings.Text.Length == 0) PlanWarnings.Visibility = Visibility.Collapsed;
-        var rows = plan.Items.Select(p => new PlanDialogRow
+        var rows = plan.Items.Select(p =>
         {
-            Header = $"[{p.Category.ToUpperInvariant()}] {p.Title} ({p.Id})",
-            Meta = $"Scope: {p.Scope}  |  Reboot: {p.RebootRequirement}  |  Rollback: {p.RollbackMethod}",
-            TargetsText = string.Join(Environment.NewLine, p.EligibilityNotes.Concat(
-                p.Targets.Select(t => $"  • [{t.ObjectType}] {t.Target}  =>  {t.Action}"))),
-            BadgeText = !p.Eligible ? loc.PlanBadgeIneligible : p.WillChange ? loc.PlanBadgeWillChange : loc.PlanBadgeNoOp,
-            BadgeBrush = !p.Eligible
-                ? new SolidColorBrush(Color.FromRgb(110, 110, 110))
-                : p.WillChange
-                    ? (p.Kind is "appx" or "onedrive-uninstall" || p.RollbackMethod == "ReinstallRequired"
-                        ? new SolidColorBrush(Color.FromRgb(157, 93, 0))
-                        : new SolidColorBrush(Color.FromRgb(0, 103, 192)))
-                    : new SolidColorBrush(Color.FromRgb(16, 124, 16))
+            bool recallDataDeletion = PlanImpactSummary.HasPendingRecallDataDeletion(p);
+            var meta = $"Scope: {p.Scope}  |  Reboot: {p.RebootRequirement}  |  Rollback: {p.RollbackMethod}";
+            if (recallDataDeletion)
+                meta += $"  |  {loc.PlanRecallMetaNotice}";
+            return new PlanDialogRow
+            {
+                Header = $"[{p.Category.ToUpperInvariant()}] {p.Title} ({p.Id})",
+                Meta = meta,
+                TargetsText = string.Join(Environment.NewLine, p.EligibilityNotes.Concat(
+                    p.Targets.Select(t => $"  • [{t.ObjectType}] {t.Target}  =>  {t.Action}"))),
+                BadgeText = !p.Eligible ? loc.PlanBadgeIneligible : p.WillChange ? loc.PlanBadgeWillChange : loc.PlanBadgeNoOp,
+                BadgeBrush = !p.Eligible
+                    ? new SolidColorBrush(Color.FromRgb(110, 110, 110))
+                    : p.WillChange
+                        ? (recallDataDeletion
+                            ? new SolidColorBrush(Color.FromRgb(196, 43, 28))
+                            : (p.Kind is "appx" or "onedrive-uninstall" || p.RollbackMethod == "ReinstallRequired" || p.RollbackMethod == OneDriveEngine.IrreversibleCacheRollbackMethod
+                                ? new SolidColorBrush(Color.FromRgb(157, 93, 0))
+                                : new SolidColorBrush(Color.FromRgb(0, 103, 192))))
+                        : new SolidColorBrush(Color.FromRgb(16, 124, 16))
+            };
         }).ToList();
 
         PlanList.ItemsSource = rows;

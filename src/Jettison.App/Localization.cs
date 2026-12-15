@@ -179,6 +179,28 @@ public sealed class AppStrings : INotifyPropertyChanged
     public string PlanSelectionChangedError => T(
         "Selection changed after the plan was generated. Please rebuild the plan before applying.",
         "Выбор элементов изменился после построения плана. Постройте план заново перед применением.");
+    public string PlanBreakdownIrreversibleDataEffect => T("Recall data loss risk", "Риск потери снимков Recall");
+    public string PlanRecallDataDeletionWarning => T(
+        "Windows may permanently delete saved Recall snapshots. Rolling back the policy cannot restore them.",
+        "Windows может удалить сохранённые снимки Recall. Откат политики не восстановит их.");
+    public string PlanRecallMetaNotice => T(
+        "Irreversible effect: may delete saved Recall snapshots",
+        "Необратимый эффект: может удалить снимки Recall");
+
+    public string FormatPlanRollbackNotice(int fullSnapshotRollback, int reinstall, int irreversibleDataEffects, bool hasIrreversibleOneDrive)
+    {
+        string baseNotice = T(
+            $"Snapshot recovery covers {fullSnapshotRollback} changes. {reinstall} require reinstallation.",
+            $"По снимку можно отменить {fullSnapshotRollback} изменений. Переустановка потребуется для {reinstall}.");
+        if (irreversibleDataEffects > 0)
+            baseNotice += T(" Deleted Recall snapshots cannot be restored.", " Удалённые снимки Recall вернуть нельзя.");
+        if (hasIrreversibleOneDrive)
+            baseNotice += T(" Deleted OneDrive residue cannot be restored.", " Удалённые остатки OneDrive восстановить нельзя.");
+        baseNotice += T(
+            @" Snapshots are saved in C:\ProgramData\Jettison\runs. Use a unique run ID.",
+            @" Снимки хранятся в C:\ProgramData\Jettison\runs. Для нового запуска нужен уникальный ID.");
+        return baseNotice;
+    }
 
     // Microsoft Edge Guided Removal Dialog
     public string EdgeWindowTitle => T("Microsoft Edge — Jettison", "Microsoft Edge — Jettison");

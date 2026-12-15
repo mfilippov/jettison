@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -68,6 +68,8 @@ public sealed class CatalogItemVm : ObservableObject
     public string RollbackLabel => Scan.RollbackMethod switch
     {
         OneDriveEngine.IrreversibleCacheRollbackMethod => AppStrings.Current.IsRussian ? "Безвозвратная очистка" : "Irreversible cleanup",
+        "RestoreRegistrySnapshot" when Scan.Id == PlanImpactSummary.RecallPolicyItemId =>
+            AppStrings.Current.IsRussian ? "Откат не вернёт снимки Recall" : "Rollback cannot restore Recall snapshots",
         "RestoreRegistrySnapshot" => AppStrings.Current.RollbackRegistry,
         "RestoreSystemFolderAttributes" => AppStrings.Current.IsRussian ? "Возврат атрибутов папки" : "Restore folder attributes",
         "RestoreTaskState" or "RestoreScheduledTaskSnapshot" => AppStrings.Current.RollbackTask,
@@ -326,7 +328,7 @@ public sealed class RollbackItemVm
                     return string.Join(Environment.NewLine, conflicts.Select(c =>
                         c.ExpectedKind is null && !string.IsNullOrWhiteSpace(c.Message)
                             ? $"CONFLICT {c.FullPath}: {c.Message}"
-                            : $"CONFLICT {c.FullPath}: expected {c.ExpectedKind}={c.ExpectedValue}, actual exists={c.ActualExists} {c.ActualKind}={c.ActualValue}"));
+                            : $"CONFLICT {c.FullPath}: expected {c.ExpectedKind}={c.ExpectedValue}, actual exists={c.ActualExists} {c.ActualKind}={c.ActualValue} {c.Message}".TrimEnd()));
                 }
                 if (string.Equals(Item.Status, "Conflict", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(Item.Note))
                     return Item.Note;
@@ -431,7 +433,7 @@ public sealed record PreparedPlan(
 
 public sealed class MainViewModel : ObservableObject
 {
-    private readonly DebloatEngine _engine = new() { IncludeSystemTasks = true };
+    private readonly DebloatEngine _engine;
     private List<CatalogItemVm> _allItems = [];
     private List<StartupAppVm> _allStartupApps = [];
     private ScanReport? _lastScanReport;
@@ -449,6 +451,13 @@ public sealed class MainViewModel : ObservableObject
     private bool _suppressItemSelectionEvents;
     private long _previewRequestId;
     private string? _rollbackPreviewError;
+    private string? _scanError;
+    private string? _historyLoadError;
+    private string? _startupLoadError;
+    private string? _selectionTransferError;
+    private SelectionTransferParseResult _startupSelectionTransfer = SelectionTransferParseResult.None();
+    private bool _startupSelectionApplied;
+    private bool _promptPlanAfterInitialScan;
     private int _selectionVersion;
     private PreparedPlan? _activePlan;
     private int _progressValue;
@@ -467,6 +476,17 @@ public sealed class MainViewModel : ObservableObject
     private RollbackReport? _selectedRunPreview;
     private bool _rollbackRestartExplorer = true;
 
+    internal Func<ScanReport> ScanFunc { get; init; }
+    internal Func<List<RunSummary>> ListRunsFunc { get; init; }
+    internal Func<List<StartupAppEntry>> ListStartupsFunc { get; init; }
+    internal Func<string, bool, bool, bool, RollbackReport> RollbackFunc { get; init; }
+    internal Func<OsInfo> GetOsInfoFunc { get; init; }
+    internal Func<string, (int ExitCode, string Output)> ReinstallAppxFunc { get; init; }
+    internal Func<string, (int ExitCode, string Output)> ReinstallOneDriveFunc { get; init; }
+    internal Func<string, AppxBatchQueryResult> VerifyAppxQueryFunc { get; init; }
+    internal Func<OneDriveState> VerifyOneDriveScanFunc { get; init; }
+    internal Func<ProcessStartInfo, bool>? StartElevatedProcessFunc { get; init; }
+
     public DebloatEngine Engine => _engine;
     public AppStrings Loc => AppStrings.Current;
 
@@ -480,10 +500,35 @@ public sealed class MainViewModel : ObservableObject
     public string AppVersion { get; }
 
     public MainViewModel()
+        : this(new DebloatEngine() { IncludeSystemTasks = true })
     {
+    }
+
+    internal MainViewModel(DebloatEngine engine)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+        _engine = engine;
+        ScanFunc = () => _engine.Scan();
+        ListRunsFunc = () => _engine.ListRuns();
+        ListStartupsFunc = StartupAppsEngine.ListAll;
+        RollbackFunc = (runId, force, dryRun, restartExplorer) =>
+            _engine.Rollback(runId: runId, force: force, dryRun: dryRun, restartExplorer: restartExplorer);
+        GetOsInfoFunc = DebloatEngine.GetOsInfo;
+        ReinstallAppxFunc = AppxEngine.ReinstallViaWinGet;
+        ReinstallOneDriveFunc = OneDriveEngine.ReinstallViaWinGet;
+        VerifyAppxQueryFunc = QueryAppxForReinstallVerification;
+        VerifyOneDriveScanFunc = () => OneDriveEngine.Scan();
+
         ThirdPartyNotices = CatalogLoader.LoadThirdPartyNotices();
         AppVersion = "v" + CliCommandParser.ResolveVersion(Assembly.GetExecutingAssembly());
-        IsElevated = DebloatEngine.GetOsInfo().IsElevated;
+        try
+        {
+            IsElevated = GetOsInfoFunc().IsElevated;
+        }
+        catch
+        {
+            IsElevated = false;
+        }
 
         foreach (var p in _engine.Profiles.Profiles)
         {
@@ -509,8 +554,8 @@ public sealed class MainViewModel : ObservableObject
         Notify(nameof(RollbackBannerText));
         foreach (var it in _allItems) it.RefreshLocalizedStrings();
         foreach (var st in _allStartupApps) st.RefreshLocalizedStrings();
-        if (_lastScanReport is not null && IsIdle)
-            StatusMessage = AppStrings.Current.FormatScanComplete(AppliedCount, TotalCount, PendingCount, Runs.Count);
+        if (IsIdle && (_lastScanReport is not null || HasRefreshErrors))
+            StatusMessage = BuildRefreshStatusMessage();
     }
 
     public void SetLanguage(string lang) => AppStrings.Current.SetLanguage(lang);
@@ -670,12 +715,66 @@ public sealed class MainViewModel : ObservableObject
         report.Items.Any(i => i.CanForce);
     public bool RollbackRestartExplorer { get => _rollbackRestartExplorer; set => SetField(ref _rollbackRestartExplorer, value); }
 
+    public string? ScanError
+    {
+        get => _scanError;
+        private set
+        {
+            if (SetField(ref _scanError, value))
+                Notify(nameof(HasScanError));
+        }
+    }
+
+    public bool HasScanError => !string.IsNullOrWhiteSpace(_scanError);
+
+    public string? HistoryLoadError
+    {
+        get => _historyLoadError;
+        private set
+        {
+            if (SetField(ref _historyLoadError, value))
+            {
+                Notify(nameof(HasHistoryLoadError));
+                NotifyRollbackState();
+            }
+        }
+    }
+
+    public bool HasHistoryLoadError => !string.IsNullOrWhiteSpace(_historyLoadError);
+
+    public string? StartupLoadError
+    {
+        get => _startupLoadError;
+        private set
+        {
+            if (SetField(ref _startupLoadError, value))
+                Notify(nameof(HasStartupLoadError));
+        }
+    }
+
+    public bool HasStartupLoadError => !string.IsNullOrWhiteSpace(_startupLoadError);
+
+    public string? SelectionTransferError
+    {
+        get => _selectionTransferError;
+        private set
+        {
+            if (SetField(ref _selectionTransferError, value))
+                Notify(nameof(HasSelectionTransferError));
+        }
+    }
+
+    public bool HasSelectionTransferError => !string.IsNullOrWhiteSpace(_selectionTransferError);
+
+    public bool HasRefreshErrors =>
+        HasScanError || HasHistoryLoadError || HasStartupLoadError || HasSelectionTransferError;
+
     public string RollbackBannerGlyph
     {
         get
         {
             if (_isPreviewLoading) return "\uE946";
-            if (_rollbackPreviewError is not null) return "\uEA39";
+            if (_historyLoadError is not null || _rollbackPreviewError is not null) return "\uEA39";
             if (!HasMatchingPreview) return "\uE946";
             if (HasRollbackConflicts) return "\uE7BA";
             if (HasRollbackFailures) return "\uEA39";
@@ -687,10 +786,12 @@ public sealed class MainViewModel : ObservableObject
     {
         get
         {
-            if (_isPreviewLoading || (!HasMatchingPreview && _rollbackPreviewError is null))
+            if (_isPreviewLoading)
                 return new SolidColorBrush(Color.FromArgb(24, 0, 120, 212));
-            if (_rollbackPreviewError is not null || HasRollbackConflicts || HasRollbackFailures)
+            if (_historyLoadError is not null || _rollbackPreviewError is not null || HasRollbackConflicts || HasRollbackFailures)
                 return new SolidColorBrush(Color.FromArgb(36, 196, 43, 28));
+            if (!HasMatchingPreview)
+                return new SolidColorBrush(Color.FromArgb(24, 0, 120, 212));
             return new SolidColorBrush(Color.FromArgb(30, 16, 124, 16));
         }
     }
@@ -701,6 +802,10 @@ public sealed class MainViewModel : ObservableObject
         {
             if (_isPreviewLoading && SelectedRun is not null)
                 return AppStrings.Current.FormatRollbackBannerLoading(SelectedRun.RunId);
+            if (_historyLoadError is not null)
+                return AppStrings.Current.IsRussian
+                    ? $"Не удалось загрузить историю снимков: {_historyLoadError}"
+                    : $"Could not load snapshot history: {_historyLoadError}";
             if (_rollbackPreviewError is not null && SelectedRun is not null)
                 return AppStrings.Current.FormatRollbackBannerError(SelectedRun.RunId, _rollbackPreviewError);
             if (!HasMatchingPreview)
@@ -874,6 +979,57 @@ public sealed class MainViewModel : ObservableObject
         StatusMessage = $"Exported audit report to {filePath}";
     }
 
+    public string CurrentThemeModeName => _themeModeIndex switch
+    {
+        1 => "light",
+        2 => "dark",
+        _ => "system"
+    };
+
+    public SelectionTransferParseResult ApplyStartupSelectionTransferArgs(IReadOnlyList<string> args)
+    {
+        var knownIds = _engine.Catalog.Items.Select(i => i.Id).ToList();
+        var parsed = ElevationSelectionTransfer.ParseArgs(args, knownIds);
+        _startupSelectionTransfer = parsed;
+        _startupSelectionApplied = false;
+
+        if (parsed.IsValid)
+        {
+            SelectionTransferError = null;
+            _promptPlanAfterInitialScan = parsed.PromptPlan;
+            _activeProfileId = "";
+            foreach (var p in Profiles) p.IsActive = false;
+        }
+        else if (parsed.IsInvalid)
+        {
+            SelectionTransferError = parsed.ErrorMessage;
+            _promptPlanAfterInitialScan = false;
+            _activeProfileId = "";
+            foreach (var p in Profiles) p.IsActive = false;
+        }
+        else
+        {
+            SelectionTransferError = null;
+            _promptPlanAfterInitialScan = false;
+        }
+
+        return parsed;
+    }
+
+    public bool ConsumePendingElevationPlanPrompt()
+    {
+        if (!_promptPlanAfterInitialScan)
+            return false;
+
+        _promptPlanAfterInitialScan = false;
+        return IsElevated
+            && _startupSelectionTransfer.IsValid
+            && _startupSelectionApplied
+            && ScanError is null
+            && SelectionTransferError is null
+            && IsIdle;
+    }
+
     public async Task RefreshAllAsync()
     {
         if (_isActionBusy) return;
@@ -890,36 +1046,132 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
-    private async Task RefreshAllCoreAsync()
+    public async Task RefreshHistoryAsync(string? preferredRunId = null)
     {
+        if (_isActionBusy) return;
+        CancelInFlightPreview();
+        SetActionBusy(true);
         ProgressIndeterminate = true;
-        StatusMessage = "Scanning Windows registry, scheduled tasks & Appx state...";
         try
         {
-            var prevSelection = _allItems.ToDictionary(i => i.Id, i => i.IsSelected, StringComparer.OrdinalIgnoreCase);
-            bool hadPrev = prevSelection.Count > 0;
+            var (runs, runsEx) = await Task.Run(() => RunSafe(ListRunsFunc));
+            await ApplyHistoryRefreshResultAsync(runs, runsEx, preferredRunId);
+            StatusMessage = HistoryLoadError is not null
+                ? (AppStrings.Current.IsRussian
+                    ? $"Ошибка загрузки истории снимков: {HistoryLoadError}"
+                    : $"History load error: {HistoryLoadError}")
+                : (AppStrings.Current.IsRussian
+                    ? $"История обновлена: снимков {Runs.Count}."
+                    : $"History refreshed: {Runs.Count} saved snapshot(s).");
+        }
+        finally
+        {
+            ProgressIndeterminate = false;
+            SetActionBusy(false);
+        }
+    }
 
-            var (scan, runs, startups) = await Task.Run(() => (_engine.Scan(), _engine.ListRuns(), StartupAppsEngine.ListAll()));
-            _lastScanReport = scan;
+    private static (T? Value, Exception? Error) RunSafe<T>(Func<T> action) where T : class
+    {
+        try
+        {
+            return (action(), null);
+        }
+        catch (Exception ex)
+        {
+            return (null, ex);
+        }
+    }
 
+    private async Task RefreshAllCoreAsync(string? preferredRunId = null)
+    {
+        ProgressIndeterminate = true;
+        StatusMessage = AppStrings.Current.IsRussian
+            ? "Сканирование реестра, задач, Appx и истории снимков..."
+            : "Scanning Windows registry, scheduled tasks, Appx & snapshot history...";
+
+        var prevSelection = _allItems.ToDictionary(i => i.Id, i => i.IsSelected, StringComparer.OrdinalIgnoreCase);
+        bool hadPrev = prevSelection.Count > 0;
+
+        // Run inventory scan, snapshot history loading, and startup enumeration independently
+        // so a failed inventory never blocks access to recovery history.
+        var scanTask = Task.Run(() => RunSafe(ScanFunc));
+        var runsTask = Task.Run(() => RunSafe(ListRunsFunc));
+        var startupsTask = Task.Run(() => RunSafe(ListStartupsFunc));
+
+        await Task.WhenAll(scanTask, runsTask, startupsTask);
+
+        var (scan, scanEx) = scanTask.Result;
+        var (runs, runsEx) = runsTask.Result;
+        var (startups, startupsEx) = startupsTask.Result;
+
+        if (startups is not null)
+        {
+            StartupLoadError = null;
             _allStartupApps = startups.Select(s => new StartupAppVm(s)).ToList();
             UpdateStartupCounts();
             RefreshStartupFilter();
+        }
+        else
+        {
+            StartupLoadError = startupsEx?.Message ?? "Failed to enumerate startup apps.";
+        }
+
+        if (scan is not null)
+        {
+            ScanError = null;
+            _lastScanReport = scan;
 
             OsBanner = $"Windows 11 {scan.OS.EditionId} ({scan.OS.DisplayVersion})  ·  Build {scan.OS.BuildString}  ·  {scan.OS.Architecture}  ·  {scan.OS.User}";
             IsElevated = scan.OS.IsElevated;
 
-            var recommendedIds = _engine.ResolveItems("recommended")
-                .Select(i => i.Id)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            HashSet<string>? initialSelectedIds = null;
+            bool applyExplicitTransfer = false;
+            bool leaveEmptyForInvalidTransfer = false;
+
+            if (!hadPrev)
+            {
+                if (_startupSelectionTransfer.IsValid && !_startupSelectionApplied)
+                {
+                    initialSelectedIds = _startupSelectionTransfer.ItemIds
+                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    applyExplicitTransfer = true;
+                    if (scan.Items.Count > 0)
+                        _startupSelectionApplied = true;
+                    _activeProfileId = "";
+                    foreach (var p in Profiles) p.IsActive = false;
+                }
+                else if (_startupSelectionTransfer.IsInvalid && !_startupSelectionApplied)
+                {
+                    // Never fall back to the Recommended profile on a bad selection transfer.
+                    leaveEmptyForInvalidTransfer = true;
+                    if (scan.Items.Count > 0)
+                        _startupSelectionApplied = true;
+                    _activeProfileId = "";
+                    foreach (var p in Profiles) p.IsActive = false;
+                }
+                else
+                {
+                    initialSelectedIds = _engine.ResolveItems("recommended")
+                        .Where(i => i.Risk.Equals("low", StringComparison.OrdinalIgnoreCase))
+                        .Select(i => i.Id)
+                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                }
+            }
 
             _allItems = scan.Items.Select(s =>
             {
                 var vm = new CatalogItemVm(s);
                 if (hadPrev && prevSelection.TryGetValue(s.Id, out var wasSel))
                     vm.IsSelected = wasSel;
-                else if (!hadPrev)
-                    vm.IsSelected = s.Eligible && !s.Compliant && recommendedIds.Contains(s.Id);
+                else if (hadPrev)
+                    vm.IsSelected = false;
+                else if (applyExplicitTransfer)
+                    vm.IsSelected = initialSelectedIds!.Contains(s.Id);
+                else if (leaveEmptyForInvalidTransfer)
+                    vm.IsSelected = false;
+                else
+                    vm.IsSelected = s.Eligible && !s.Compliant && initialSelectedIds!.Contains(s.Id);
                 vm.PropertyChanged += OnCatalogItemPropertyChanged;
                 return vm;
             }).ToList();
@@ -931,7 +1183,39 @@ public sealed class MainViewModel : ObservableObject
             PendingCount = scan.PendingItems;
             RefreshFilter();
             UpdateCounts();
+        }
+        else
+        {
+            ScanError = scanEx?.Message ?? "Inventory scan failed.";
+            _lastScanReport = null;
+            InvalidatePlan();
+            if (_allItems.Count == 0)
+            {
+                try
+                {
+                    var os = GetOsInfoFunc();
+                    OsBanner = $"Windows 11 {os.EditionId} ({os.DisplayVersion})  ·  Build {os.BuildString}  ·  {os.Architecture}  ·  {os.User}";
+                    IsElevated = os.IsElevated;
+                }
+                catch
+                {
+                    // Preserve existing banner/elevation if OS info query also fails.
+                }
+            }
+        }
 
+        await ApplyHistoryRefreshResultAsync(runs, runsEx, preferredRunId);
+        StatusMessage = BuildRefreshStatusMessage();
+    }
+
+    private async Task ApplyHistoryRefreshResultAsync(
+        List<RunSummary>? runs,
+        Exception? runsEx,
+        string? preferredRunId)
+    {
+        if (runs is not null)
+        {
+            HistoryLoadError = null;
             var prevRunId = SelectedRun?.RunId;
             _isRefreshingRuns = true;
             try
@@ -940,8 +1224,17 @@ public sealed class MainViewModel : ObservableObject
                 foreach (var r in runs) Runs.Add(r);
                 Notify(nameof(RunsCount));
                 Notify(nameof(HasNoRuns));
-                var nextRun = Runs.FirstOrDefault(r => string.Equals(r.RunId, prevRunId, StringComparison.OrdinalIgnoreCase))
-                    ?? Runs.FirstOrDefault();
+
+                RunSummary? nextRun = null;
+                if (!string.IsNullOrWhiteSpace(preferredRunId))
+                {
+                    nextRun = Runs.FirstOrDefault(r =>
+                        string.Equals(r.RunId, preferredRunId, StringComparison.OrdinalIgnoreCase));
+                }
+                nextRun ??= Runs.FirstOrDefault(r =>
+                    string.Equals(r.RunId, prevRunId, StringComparison.OrdinalIgnoreCase));
+                nextRun ??= Runs.FirstOrDefault();
+
                 SetField(ref _selectedRun, nextRun, nameof(SelectedRun));
             }
             finally
@@ -954,13 +1247,71 @@ public sealed class MainViewModel : ObservableObject
             {
                 await LoadRollbackPreviewInternalAsync(_selectedRun, reqId, isPartOfAction: true);
             }
-
-            StatusMessage = AppStrings.Current.FormatScanComplete(AppliedCount, TotalCount, PendingCount, Runs.Count);
         }
-        catch (Exception ex)
+        else
         {
-            StatusMessage = $"Scan error: {ex.Message}";
+            HistoryLoadError = runsEx?.Message ?? "Failed to load saved snapshot history.";
+            _isRefreshingRuns = true;
+            try
+            {
+                Runs.Clear();
+                Notify(nameof(RunsCount));
+                Notify(nameof(HasNoRuns));
+                SetField(ref _selectedRun, null, nameof(SelectedRun));
+            }
+            finally
+            {
+                _isRefreshingRuns = false;
+            }
+
+            ClearRollbackPreviewState();
         }
+    }
+
+    private string BuildRefreshStatusMessage()
+    {
+        bool ru = AppStrings.Current.IsRussian;
+        if (!HasRefreshErrors)
+            return AppStrings.Current.FormatScanComplete(AppliedCount, TotalCount, PendingCount, Runs.Count);
+
+        var parts = new List<string>();
+        if (HasSelectionTransferError)
+        {
+            parts.Add(ru
+                ? $"Переданный выбор отклонён ({SelectionTransferError}); выбор очищен"
+                : $"Transferred selection rejected ({SelectionTransferError}); selection left empty");
+        }
+
+        if (HasScanError)
+        {
+            parts.Add(HasHistoryLoadError
+                ? (ru ? $"Ошибка сканирования: {ScanError}" : $"Scan error: {ScanError}")
+                : (ru
+                    ? $"Ошибка сканирования: {ScanError} (в «Истории» доступно снимков: {Runs.Count})"
+                    : $"Scan error: {ScanError} ({Runs.Count} snapshot(s) available in History)"));
+        }
+        else if (_lastScanReport is not null)
+        {
+            parts.Add(ru
+                ? $"Скан завершён: применено {AppliedCount}/{TotalCount}, ожидает {PendingCount}"
+                : $"Scan complete: {AppliedCount}/{TotalCount} compliant, {PendingCount} pending");
+        }
+
+        if (HasHistoryLoadError)
+        {
+            parts.Add(ru
+                ? $"Ошибка истории: {HistoryLoadError}"
+                : $"History error: {HistoryLoadError}");
+        }
+
+        if (HasStartupLoadError)
+        {
+            parts.Add(ru
+                ? $"Ошибка автозагрузки: {StartupLoadError}"
+                : $"Startup error: {StartupLoadError}");
+        }
+
+        return string.Join(" | ", parts);
     }
 
     private void OnCatalogItemPropertyChanged(object? sender, PropertyChangedEventArgs args)
@@ -1164,7 +1515,7 @@ public sealed class MainViewModel : ObservableObject
         }
         finally
         {
-            await RefreshAllCoreAsync();
+            await RefreshAllCoreAsync(preferredRunId: runId);
             ProgressIndeterminate = false;
             SetActionBusy(false);
         }
@@ -1209,7 +1560,7 @@ public sealed class MainViewModel : ObservableObject
 
         try
         {
-            var preview = await Task.Run(() => _engine.Rollback(runId: runId, force: false, dryRun: true));
+            var preview = await Task.Run(() => RollbackFunc(runId, false, true, false));
 
             if (requestId != _previewRequestId ||
                 (!isPartOfAction && _isActionBusy) ||
@@ -1279,11 +1630,11 @@ public sealed class MainViewModel : ObservableObject
         StatusMessage = force ? $"Force rolling back '{runId}'..." : $"Rolling back '{runId}' (preserving conflicts)...";
         try
         {
-            var report = await Task.Run(() => _engine.Rollback(
-                runId: runId,
-                force: force,
-                dryRun: false,
-                restartExplorer: RollbackRestartExplorer));
+            var report = await Task.Run(() => RollbackFunc(
+                runId,
+                force,
+                false,
+                RollbackRestartExplorer));
             int conflicts = CountRollbackConflicts(report);
             int failed = CountFailedRollbackItems(report);
             StatusMessage = failed > 0
@@ -1293,46 +1644,144 @@ public sealed class MainViewModel : ObservableObject
         }
         finally
         {
-            await RefreshAllCoreAsync();
+            await RefreshAllCoreAsync(preferredRunId: runId);
             ProgressIndeterminate = false;
             SetActionBusy(false);
         }
     }
 
-    public async Task<(int ExitCode, string Output)?> ReinstallAppxAsync(string wingetId, string packageName, string kind = "appx")
+    private static AppxBatchQueryResult QueryAppxForReinstallVerification(string packageName)
+    {
+        return AppxEngine.QueryBatchDetailed(
+            [packageName],
+            options: new AppxQueryOptions
+            {
+                QueryCurrentUser = true,
+                RequireCurrentUser = true,
+                QueryProvisioned = true,
+                RequireProvisioned = false,
+                QueryAllUsers = false,
+                RequireAllUsers = false
+            });
+    }
+
+    public async Task<ReinstallVerificationResult?> ReinstallAppxAsync(
+        string wingetId,
+        string? packageName,
+        string kind = "appx",
+        string? displayName = null,
+        bool provisionedRemoved = false)
     {
         if (_isActionBusy || _isPreviewLoading) return null;
         CancelInFlightPreview();
         SetActionBusy(true);
         ProgressIndeterminate = true;
         bool isOneDrive = kind.Equals("onedrive-uninstall", StringComparison.OrdinalIgnoreCase);
+        var targetName = !string.IsNullOrWhiteSpace(packageName)
+            ? packageName
+            : !string.IsNullOrWhiteSpace(displayName)
+                ? displayName
+                : wingetId;
         StatusMessage = isOneDrive
-            ? $"Reinstalling {packageName} ({wingetId}) via WinGet..."
-            : $"Reinstalling {packageName} ({wingetId}) via WinGet msstore...";
+            ? $"Reinstalling {targetName} ({wingetId}) via WinGet..."
+            : $"Reinstalling {targetName} ({wingetId}) via WinGet msstore...";
+
+        ReinstallVerificationResult? verification = null;
         try
         {
-            var res = await Task.Run(() => isOneDrive
-                ? OneDriveEngine.ReinstallViaWinGet(wingetId)
-                : AppxEngine.ReinstallViaWinGet(wingetId));
-            StatusMessage = res.ExitCode == 0
-                ? $"Reinstalled {packageName} cleanly."
-                : $"WinGet reinstall exited with code {res.ExitCode}.";
-            return res;
+            verification = await Task.Run(() =>
+            {
+                var res = isOneDrive
+                    ? ReinstallOneDriveFunc(wingetId)
+                    : ReinstallAppxFunc(wingetId);
+
+                return isOneDrive
+                    ? ReinstallVerifier.VerifyOneDrive(
+                        targetName,
+                        res.ExitCode,
+                        res.Output,
+                        VerifyOneDriveScanFunc)
+                    : ReinstallVerifier.VerifyAppx(
+                        targetName,
+                        packageName,
+                        provisionedRemoved,
+                        res.ExitCode,
+                        res.Output,
+                        VerifyAppxQueryFunc);
+            });
+
+            return verification;
         }
         finally
         {
             await RefreshAllCoreAsync();
+            if (verification is not null)
+            {
+                var verdictMessage = ReinstallVerifier.FormatStatusMessage(verification, AppStrings.Current.IsRussian);
+                StatusMessage = HasRefreshErrors
+                    ? $"{verdictMessage} ({BuildRefreshStatusMessage()})"
+                    : verdictMessage;
+            }
             ProgressIndeterminate = false;
             SetActionBusy(false);
         }
     }
 
+    public bool TryRelaunchAsAdministrator(IReadOnlyList<string>? selectedIds = null, bool promptPlan = false)
+    {
+        var knownIds = _engine.Catalog.Items.Select(i => i.Id).ToList();
+        var lang = AppStrings.Current.IsRussian ? "ru" : "en";
+        var args = ElevationSelectionTransfer.BuildRelaunchArgs(
+            selectedIds,
+            knownIds,
+            promptPlan: promptPlan,
+            themeMode: CurrentThemeModeName,
+            language: lang);
+
+        return RelaunchProcessAsAdministrator(args, swallowCancel: true, StartElevatedProcessFunc);
+    }
+
     public static void RelaunchAsAdministrator()
     {
+        RelaunchProcessAsAdministrator(args: null, swallowCancel: false, startProcessOverride: null);
+    }
+
+    private static bool RelaunchProcessAsAdministrator(
+        IReadOnlyList<string>? args,
+        bool swallowCancel,
+        Func<ProcessStartInfo, bool>? startProcessOverride)
+    {
         var exe = Process.GetCurrentProcess().MainModule?.FileName;
-        if (string.IsNullOrWhiteSpace(exe)) return;
-        Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, Verb = "runas" });
-        Application.Current.Shutdown();
+        if (string.IsNullOrWhiteSpace(exe))
+            throw new InvalidOperationException("Could not determine the Jettison executable path.");
+
+        var psi = new ProcessStartInfo(exe)
+        {
+            UseShellExecute = true,
+            Verb = "runas"
+        };
+        if (args is not null)
+        {
+            foreach (var a in args)
+                psi.ArgumentList.Add(a);
+        }
+
+        try
+        {
+            if (startProcessOverride is not null)
+                return startProcessOverride(psi);
+
+            using var proc = Process.Start(psi);
+            if (proc is null)
+                throw new InvalidOperationException("Elevated Jettison process failed to start.");
+        }
+        catch (Win32Exception ex) when (swallowCancel && ElevationSelectionTransfer.IsUacCancelled(ex))
+        {
+            return false;
+        }
+
+        Application.Current?.Shutdown();
+        return true;
     }
 
     public void ToggleStartupApp(StartupAppVm vm)
