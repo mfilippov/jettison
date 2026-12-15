@@ -168,6 +168,7 @@
                                     <DataTemplate>
                                         <Button Style="{StaticResource ProfileItemButton}"
                                                 BorderBrush="{Binding BorderAccent}"
+                                                IsEnabled="{Binding DataContext.IsIdle, RelativeSource={RelativeSource AncestorType=Window}}"
                                                 ToolTip="{Binding Description}" Tag="{Binding Id}"
                                                 Click="ProfileButton_Click">
                                             <StackPanel>
@@ -239,6 +240,7 @@
                                     </StackPanel>
                                 </Border>
                                 <Button Content="{Binding Loc.RestartAsAdmin}" Padding="8,2" FontSize="11"
+                                        IsEnabled="{Binding IsIdle}"
                                         Visibility="{Binding NeedsElevationBanner, Converter={StaticResource BoolToVis}}"
                                         Click="ElevateButton_Click" />
                             </StackPanel>
@@ -341,6 +343,7 @@
                                             <StackPanel>
                                                 <DockPanel LastChildFill="True">
                                                     <CheckBox DockPanel.Dock="Left" IsChecked="{Binding IsSelected}"
+                                                              IsEnabled="{Binding DataContext.IsIdle, RelativeSource={RelativeSource AncestorType=Window}}"
                                                               VerticalAlignment="Center" Margin="0,0,10,0" />
 
                                                     <!-- Category Icon Tile -->
@@ -450,7 +453,7 @@
                     </UniformGrid>
 
                     <DockPanel Grid.Row="1" Margin="0,0,0,10">
-                        <Button DockPanel.Dock="Right" Padding="10,5" Margin="8,0,0,0" Click="RefreshStartupButton_Click"
+                        <Button DockPanel.Dock="Right" Padding="10,5" Margin="8,0,0,0" IsEnabled="{Binding IsIdle}" Click="RefreshStartupButton_Click"
                                 ToolTip="{Binding Loc.RefreshStartupToolTip}">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE72C;" FontFamily="{StaticResource FluentIconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
@@ -505,6 +508,7 @@
                                                         <TextBlock Text="{Binding StatusText}" Foreground="White" FontSize="11" FontWeight="SemiBold" />
                                                     </Border>
                                                     <Button Content="{Binding ToggleButtonText}" MinWidth="74" Padding="10,4" FontSize="11.5"
+                                                            IsEnabled="{Binding DataContext.IsIdle, RelativeSource={RelativeSource AncestorType=Window}}"
                                                             Tag="{Binding}" Click="ToggleStartupAppButton_Click" />
                                                 </StackPanel>
 
@@ -547,11 +551,12 @@
                     <DockPanel Grid.Column="0" Margin="0,0,14,0">
                         <TextBlock DockPanel.Dock="Top" Text="{Binding Loc.SavedSnapshots}" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,10" />
                         <Grid>
-                            <ListBox ItemsSource="{Binding Runs}" SelectedItem="{Binding SelectedRun}">
+                            <ListBox ItemsSource="{Binding Runs}" SelectedItem="{Binding SelectedRun}"
+                                     IsEnabled="{Binding IsActionIdle}">
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
                                         <StackPanel Margin="4,5">
-                                            <TextBlock Text="{Binding RunId}" FontWeight="SemiBold" FontSize="12.5" />
+                                            <TextBlock Text="{Binding DisplayId}" FontWeight="SemiBold" FontSize="12.5" />
                                             <TextBlock FontSize="11" Opacity="0.75" Margin="0,1,0,0">
                                                 <Run Text="Profile: " /><Run Text="{Binding Profile, TargetNullValue=custom}" />
                                                 <Run Text="  ·  Changed: " /><Run Text="{Binding ChangedItems}" />
@@ -613,7 +618,9 @@
                                                            Opacity="0.82" Margin="0,5,0,0" TextWrapping="Wrap" />
                                                 <StackPanel Orientation="Horizontal" Margin="0,8,0,0"
                                                             Visibility="{Binding IsAppxReinstall, Converter={StaticResource BoolToVis}}">
-                                                    <Button Padding="10,4" Margin="0,0,8,0" Tag="{Binding}" Click="ReinstallAppxButton_Click">
+                                                    <Button Padding="10,4" Margin="0,0,8,0"
+                                                            IsEnabled="{Binding DataContext.IsIdle, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            Tag="{Binding}" Click="ReinstallAppxButton_Click">
                                                         <StackPanel Orientation="Horizontal">
                                                             <TextBlock Text="&#xE896;" FontFamily="{StaticResource FluentIconFont}" FontSize="11.5" Margin="0,0,6,0" VerticalAlignment="Center" />
                                                             <TextBlock Text="{Binding DataContext.Loc.ReinstallViaWinGet, RelativeSource={RelativeSource AncestorType=Window}}" FontSize="11.5" VerticalAlignment="Center" />
@@ -635,13 +642,14 @@
 
                         <DockPanel Grid.Row="2" Margin="0,12,0,0">
                             <CheckBox DockPanel.Dock="Left" Content="{Binding Loc.RestartExplorer}"
+                                      IsEnabled="{Binding IsIdle}"
                                       IsChecked="{Binding RollbackRestartExplorer}" VerticalAlignment="Center" />
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
                                 <Button Content="{Binding Loc.RollbackSafe}" Padding="14,7" Margin="0,0,8,0"
-                                        IsEnabled="{Binding HasSelectedRun}" Click="RollbackSafeButton_Click" />
+                                        IsEnabled="{Binding CanRollbackSafe}" Click="RollbackSafeButton_Click" />
                                 <Button Content="{Binding Loc.RollbackForce}"
                                         Style="{StaticResource DangerCtaButton}"
-                                        IsEnabled="{Binding HasRollbackConflicts}" Click="RollbackForceButton_Click" />
+                                        IsEnabled="{Binding CanRollbackForce}" Click="RollbackForceButton_Click" />
                             </StackPanel>
                         </DockPanel>
                     </Grid>

@@ -145,10 +145,6 @@ public sealed class CatalogItemVm : ObservableObject
                 ? new SolidColorBrush(Color.FromRgb(16, 124, 16))
                 : new SolidColorBrush(Color.FromRgb(0, 103, 192));
 
-    public string SourceText => Scan.Source is null
-        ? "Built-in"
-        : $"{Scan.Source.Repo} ({Scan.Source.License}) — {Scan.Source.Path}";
-
     public string DetailsText
     {
         get
@@ -262,10 +258,10 @@ public sealed class RollbackItemVm
 
     public Brush StatusBackground => Status switch
     {
-        "Conflict" => new SolidColorBrush(Color.FromRgb(196, 43, 28)),
+        "Conflict" or "Failed" => new SolidColorBrush(Color.FromRgb(196, 43, 28)),
         "WillRestore" or "Restored" or "RestoredForced" => new SolidColorBrush(Color.FromRgb(16, 124, 16)),
         "AlreadyRestored" or "SkippedUnchanged" or "Reinstalled" => new SolidColorBrush(Color.FromRgb(102, 102, 102)),
-        "ReinstallRequired" => new SolidColorBrush(Color.FromRgb(157, 93, 0)),
+        "ReinstallRequired" or "ProvisioningRequired" => new SolidColorBrush(Color.FromRgb(157, 93, 0)),
         _ => new SolidColorBrush(Color.FromRgb(0, 103, 192))
     };
 
@@ -273,8 +269,24 @@ public sealed class RollbackItemVm
     {
         get
         {
+            if (string.Equals(Item.Status, "Failed", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!string.IsNullOrWhiteSpace(Item.Note))
+                    return Item.Note;
+                var failedOps = Item.Operations?
+                    .Where(o => string.Equals(o.Status, "Failed", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (failedOps is { Count: > 0 })
+                {
+                    return string.Join(Environment.NewLine, failedOps.Select(f =>
+                        $"FAILED {f.FullPath}: {f.Message ?? "Operation failed."}"));
+                }
+                return AppStrings.Current.IsRussian ? "Ошибка отката элемента." : "Item rollback failed.";
+            }
             if (Item.Kind == "appx")
             {
+                if (Item.ProvisionedRemoved && !Item.ProvisionedInstalledNow && Item.Note is not null)
+                    return Item.Note;
                 return $"Package={Item.PackageName} | CurrentUserNow={Item.CurrentUserInstalledNow} | ProvisionedNow={Item.ProvisionedInstalledNow} | AppDataBefore={Item.AppDataExistedBefore} -> Now={Item.AppDataExistsNow}";
             }
             if (Item.Kind == "onedrive-uninstall")
@@ -295,8 +307,12 @@ public sealed class RollbackItemVm
                 if (conflicts.Count > 0)
                 {
                     return string.Join(Environment.NewLine, conflicts.Select(c =>
-                        $"CONFLICT {c.FullPath}: expected {c.ExpectedKind}={c.ExpectedValue}, actual exists={c.ActualExists} {c.ActualKind}={c.ActualValue}"));
+                        c.ExpectedKind is null && !string.IsNullOrWhiteSpace(c.Message)
+                            ? $"CONFLICT {c.FullPath}: {c.Message}"
+                            : $"CONFLICT {c.FullPath}: expected {c.ExpectedKind}={c.ExpectedValue}, actual exists={c.ActualExists} {c.ActualKind}={c.ActualValue}"));
                 }
+                if (string.Equals(Item.Status, "Conflict", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(Item.Note))
+                    return Item.Note;
                 int will = Item.Operations.Count(o => o.Status is "WillRestore" or "Restored" or "RestoredForced");
                 int already = Item.Operations.Count(o => o.Status is "AlreadyRestored" or "SkippedUnchanged");
                 var kindLabel = Item.Kind switch
@@ -391,6 +407,11 @@ public sealed class StartupAppVm : ObservableObject
         : new SolidColorBrush(Color.FromArgb(36, 0, 120, 212));
 }
 
+public sealed record PreparedPlan(
+    PlanReport Report,
+    IReadOnlyList<string> ItemIds,
+    int SelectionVersion);
+
 public sealed class MainViewModel : ObservableObject
 {
     private readonly DebloatEngine _engine = new() { IncludeSystemTasks = true };
@@ -405,7 +426,14 @@ public sealed class MainViewModel : ObservableObject
     private string _themeLabel = "Theme: System";
     private int _themeModeIndex; // 0 = System, 1 = Light, 2 = Dark
     private string _statusMessage = "Ready";
-    private bool _isBusy;
+    private bool _isActionBusy;
+    private bool _isPreviewLoading;
+    private bool _isRefreshingRuns;
+    private bool _suppressItemSelectionEvents;
+    private long _previewRequestId;
+    private string? _rollbackPreviewError;
+    private int _selectionVersion;
+    private PreparedPlan? _activePlan;
     private int _progressValue;
     private int _progressMax = 100;
     private bool _progressIndeterminate;
@@ -437,12 +465,8 @@ public sealed class MainViewModel : ObservableObject
     public MainViewModel()
     {
         ThirdPartyNotices = CatalogLoader.LoadThirdPartyNotices();
-        var rawVer = Assembly.GetExecutingAssembly()
-            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-            ?? Assembly.GetExecutingAssembly().GetName().Version?.ToString(3)
-            ?? "0.2.0";
-        int plus = rawVer.IndexOf('+');
-        AppVersion = "v" + (plus > 0 ? rawVer[..plus] : rawVer);
+        AppVersion = "v" + CliCommandParser.ResolveVersion(Assembly.GetExecutingAssembly());
+        IsElevated = DebloatEngine.GetOsInfo().IsElevated;
 
         foreach (var p in _engine.Profiles.Profiles)
         {
@@ -468,7 +492,7 @@ public sealed class MainViewModel : ObservableObject
         Notify(nameof(RollbackBannerText));
         foreach (var it in _allItems) it.RefreshLocalizedStrings();
         foreach (var st in _allStartupApps) st.RefreshLocalizedStrings();
-        if (_lastScanReport is not null)
+        if (_lastScanReport is not null && IsIdle)
             StatusMessage = AppStrings.Current.FormatScanComplete(AppliedCount, TotalCount, PendingCount, Runs.Count);
     }
 
@@ -537,8 +561,9 @@ public sealed class MainViewModel : ObservableObject
         : new SolidColorBrush(Color.FromArgb(40, 157, 93, 0));
 
     public string StatusMessage { get => _statusMessage; set => SetField(ref _statusMessage, value); }
-    public bool IsBusy { get => _isBusy; set { if (SetField(ref _isBusy, value)) Notify(nameof(IsIdle)); } }
+    public bool IsBusy => _isActionBusy || _isPreviewLoading;
     public bool IsIdle => !IsBusy;
+    public bool IsActionIdle => !_isActionBusy;
     public int ProgressValue { get => _progressValue; set => SetField(ref _progressValue, value); }
     public int ProgressMax { get => _progressMax; set => SetField(ref _progressMax, value); }
     public bool ProgressIndeterminate { get => _progressIndeterminate; set => SetField(ref _progressIndeterminate, value); }
@@ -560,7 +585,7 @@ public sealed class MainViewModel : ObservableObject
     public int RunsCount => Runs.Count;
     public bool HasNoRuns => Runs.Count == 0;
     public bool HasSearchText => !string.IsNullOrEmpty(_searchText);
-    public bool HasNoVisibleItems => VisibleItems.Count == 0;
+    public bool HasNoVisibleItems => _allItems.Count > 0 && VisibleItems.Count == 0;
 
     public string SelectedCategory
     {
@@ -586,9 +611,19 @@ public sealed class MainViewModel : ObservableObject
         get => _selectedRun;
         set
         {
+            if (_isRefreshingRuns)
+            {
+                SetField(ref _selectedRun, value);
+                return;
+            }
+            if (_isActionBusy)
+            {
+                Notify(nameof(SelectedRun));
+                return;
+            }
             if (SetField(ref _selectedRun, value))
             {
-                _ = LoadRollbackPreviewAsync();
+                BeginRollbackPreviewForSelectedRun();
             }
         }
     }
@@ -596,45 +631,148 @@ public sealed class MainViewModel : ObservableObject
     public RollbackReport? SelectedRunPreview
     {
         get => _selectedRunPreview;
-        set
+        private set
         {
             if (SetField(ref _selectedRunPreview, value))
-            {
-                Notify(nameof(RollbackBannerText));
-                Notify(nameof(RollbackBannerBrush));
-                Notify(nameof(RollbackBannerGlyph));
-                Notify(nameof(HasRollbackConflicts));
-                Notify(nameof(HasSelectedRun));
-            }
+                NotifyRollbackState();
         }
     }
 
-    public bool HasSelectedRun => SelectedRunPreview is not null;
-    public bool HasRollbackConflicts => (SelectedRunPreview?.ConflictCount ?? 0) > 0;
+    public bool HasMatchingPreview =>
+        SelectedRun is not null &&
+        SelectedRunPreview is not null &&
+        string.Equals(SelectedRunPreview.RunId, SelectedRun.RunId, StringComparison.OrdinalIgnoreCase);
+
+    public bool HasSelectedRun => HasMatchingPreview;
+    public bool HasRollbackConflicts => HasMatchingPreview && CountRollbackConflicts(SelectedRunPreview!) > 0;
+    public bool HasRollbackFailures => HasMatchingPreview && CountFailedRollbackItems(SelectedRunPreview!) > 0;
+    public bool CanRollbackSafe => IsIdle && HasMatchingPreview;
+    public bool CanRollbackForce => CanRollbackSafe && HasRollbackConflicts;
     public bool RollbackRestartExplorer { get => _rollbackRestartExplorer; set => SetField(ref _rollbackRestartExplorer, value); }
 
-    public string RollbackBannerGlyph => SelectedRunPreview is null
-        ? "\uE946"
-        : HasRollbackConflicts ? "\uE7BA" : "\uE73E";
+    public string RollbackBannerGlyph
+    {
+        get
+        {
+            if (_isPreviewLoading) return "\uE946";
+            if (_rollbackPreviewError is not null) return "\uEA39";
+            if (!HasMatchingPreview) return "\uE946";
+            if (HasRollbackConflicts) return "\uE7BA";
+            if (HasRollbackFailures) return "\uEA39";
+            return "\uE73E";
+        }
+    }
 
-    public Brush RollbackBannerBrush => SelectedRunPreview is null
-        ? new SolidColorBrush(Color.FromArgb(24, 0, 120, 212))
-        : HasRollbackConflicts
-            ? new SolidColorBrush(Color.FromArgb(36, 196, 43, 28))
-            : new SolidColorBrush(Color.FromArgb(30, 16, 124, 16));
+    public Brush RollbackBannerBrush
+    {
+        get
+        {
+            if (_isPreviewLoading || (!HasMatchingPreview && _rollbackPreviewError is null))
+                return new SolidColorBrush(Color.FromArgb(24, 0, 120, 212));
+            if (_rollbackPreviewError is not null || HasRollbackConflicts || HasRollbackFailures)
+                return new SolidColorBrush(Color.FromArgb(36, 196, 43, 28));
+            return new SolidColorBrush(Color.FromArgb(30, 16, 124, 16));
+        }
+    }
 
     public string RollbackBannerText
     {
         get
         {
-            if (SelectedRunPreview is null) return AppStrings.Current.FormatRollbackBannerEmpty();
-            int conflicts = SelectedRunPreview.ConflictCount;
-            int willRestore = SelectedRunPreview.Items.Count(i => i.Status == "WillRestore");
-            int reinstall = SelectedRunPreview.Items.Count(i => i.Status == "ReinstallRequired");
+            if (_isPreviewLoading && SelectedRun is not null)
+                return AppStrings.Current.FormatRollbackBannerLoading(SelectedRun.RunId);
+            if (_rollbackPreviewError is not null && SelectedRun is not null)
+                return AppStrings.Current.FormatRollbackBannerError(SelectedRun.RunId, _rollbackPreviewError);
+            if (!HasMatchingPreview)
+                return AppStrings.Current.FormatRollbackBannerEmpty();
+
+            var preview = SelectedRunPreview!;
+            int conflicts = CountRollbackConflicts(preview);
+            int failed = CountFailedRollbackItems(preview);
+            int willRestore = preview.Items.Count(i => i.Status == "WillRestore");
+            int reinstall = preview.Items.Count(i => i.Status is "ReinstallRequired" or "ProvisioningRequired");
+
+            if (conflicts > 0 && failed > 0)
+                return AppStrings.Current.FormatRollbackBannerConflictsAndFailures(conflicts, failed, willRestore, reinstall);
+            if (failed > 0)
+                return AppStrings.Current.FormatRollbackBannerFailures(failed, willRestore, reinstall);
             if (conflicts > 0)
                 return AppStrings.Current.FormatRollbackBannerConflicts(conflicts, willRestore, reinstall);
             return AppStrings.Current.FormatRollbackBannerClean(willRestore, reinstall);
         }
+    }
+
+    public static IReadOnlyList<RollbackItemResult> GetFailedRollbackItems(RollbackReport report)
+        => report.Items
+            .Where(i => string.Equals(i.Status, "Failed", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+    public static int CountFailedRollbackItems(RollbackReport report)
+        => report.Items.Count(i => string.Equals(i.Status, "Failed", StringComparison.OrdinalIgnoreCase));
+
+    public static int CountRollbackConflicts(RollbackReport report) => report.ConflictCount;
+
+    private void SetActionBusy(bool busy)
+    {
+        if (_isActionBusy == busy) return;
+        bool prevBusy = IsBusy;
+        _isActionBusy = busy;
+        Notify(nameof(IsActionIdle));
+        if (prevBusy != IsBusy)
+        {
+            Notify(nameof(IsBusy));
+            Notify(nameof(IsIdle));
+        }
+        Notify(nameof(CanRollbackSafe));
+        Notify(nameof(CanRollbackForce));
+    }
+
+    private void SetPreviewLoading(bool loading)
+    {
+        if (_isPreviewLoading == loading) return;
+        bool prevBusy = IsBusy;
+        _isPreviewLoading = loading;
+        if (prevBusy != IsBusy)
+        {
+            Notify(nameof(IsBusy));
+            Notify(nameof(IsIdle));
+        }
+        Notify(nameof(CanRollbackSafe));
+        Notify(nameof(CanRollbackForce));
+        Notify(nameof(RollbackBannerText));
+        Notify(nameof(RollbackBannerBrush));
+        Notify(nameof(RollbackBannerGlyph));
+    }
+
+    private void NotifyRollbackState()
+    {
+        Notify(nameof(SelectedRunPreview));
+        Notify(nameof(HasMatchingPreview));
+        Notify(nameof(HasSelectedRun));
+        Notify(nameof(HasRollbackConflicts));
+        Notify(nameof(HasRollbackFailures));
+        Notify(nameof(CanRollbackSafe));
+        Notify(nameof(CanRollbackForce));
+        Notify(nameof(RollbackBannerText));
+        Notify(nameof(RollbackBannerBrush));
+        Notify(nameof(RollbackBannerGlyph));
+    }
+
+    private long ClearRollbackPreviewState()
+    {
+        long reqId = ++_previewRequestId;
+        RollbackItems.Clear();
+        _rollbackPreviewError = null;
+        _selectedRunPreview = null;
+        NotifyRollbackState();
+        return reqId;
+    }
+
+    private void CancelInFlightPreview()
+    {
+        _previewRequestId++;
+        if (_isPreviewLoading)
+            SetPreviewLoading(false);
     }
 
     public bool? CurrentForcedDarkMode => _themeModeIndex switch
@@ -681,6 +819,8 @@ public sealed class MainViewModel : ObservableObject
 
     public void ExportAuditReport(string filePath)
     {
+        if (!IsIdle)
+            throw new InvalidOperationException("Wait for the current operation to finish before exporting an audit report.");
         if (_lastScanReport is null)
             throw new InvalidOperationException("Run a scan first before exporting an audit report.");
 
@@ -714,7 +854,22 @@ public sealed class MainViewModel : ObservableObject
 
     public async Task RefreshAllAsync()
     {
-        IsBusy = true;
+        if (_isActionBusy) return;
+        CancelInFlightPreview();
+        SetActionBusy(true);
+        try
+        {
+            await RefreshAllCoreAsync();
+        }
+        finally
+        {
+            ProgressIndeterminate = false;
+            SetActionBusy(false);
+        }
+    }
+
+    private async Task RefreshAllCoreAsync()
+    {
         ProgressIndeterminate = true;
         StatusMessage = "Scanning Windows registry, scheduled tasks & Appx state...";
         try
@@ -743,9 +898,11 @@ public sealed class MainViewModel : ObservableObject
                     vm.IsSelected = wasSel;
                 else if (!hadPrev)
                     vm.IsSelected = s.Eligible && !s.Compliant && recommendedIds.Contains(s.Id);
-                vm.PropertyChanged += (_, args) => { if (args.PropertyName == nameof(CatalogItemVm.IsSelected)) UpdateCounts(); };
+                vm.PropertyChanged += OnCatalogItemPropertyChanged;
                 return vm;
             }).ToList();
+
+            MarkSelectionChanged();
 
             TotalCount = scan.TotalItems;
             AppliedCount = scan.CompliantItems;
@@ -754,11 +911,27 @@ public sealed class MainViewModel : ObservableObject
             UpdateCounts();
 
             var prevRunId = SelectedRun?.RunId;
-            Runs.Clear();
-            foreach (var r in runs) Runs.Add(r);
-            Notify(nameof(RunsCount));
-            Notify(nameof(HasNoRuns));
-            SelectedRun = Runs.FirstOrDefault(r => r.RunId == prevRunId) ?? Runs.FirstOrDefault();
+            _isRefreshingRuns = true;
+            try
+            {
+                Runs.Clear();
+                foreach (var r in runs) Runs.Add(r);
+                Notify(nameof(RunsCount));
+                Notify(nameof(HasNoRuns));
+                var nextRun = Runs.FirstOrDefault(r => string.Equals(r.RunId, prevRunId, StringComparison.OrdinalIgnoreCase))
+                    ?? Runs.FirstOrDefault();
+                SetField(ref _selectedRun, nextRun, nameof(SelectedRun));
+            }
+            finally
+            {
+                _isRefreshingRuns = false;
+            }
+
+            long reqId = ClearRollbackPreviewState();
+            if (_selectedRun is not null)
+            {
+                await LoadRollbackPreviewInternalAsync(_selectedRun, reqId, isPartOfAction: true);
+            }
 
             StatusMessage = AppStrings.Current.FormatScanComplete(AppliedCount, TotalCount, PendingCount, Runs.Count);
         }
@@ -766,22 +939,50 @@ public sealed class MainViewModel : ObservableObject
         {
             StatusMessage = $"Scan error: {ex.Message}";
         }
-        finally
+    }
+
+    private void OnCatalogItemPropertyChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (!_suppressItemSelectionEvents && args.PropertyName == nameof(CatalogItemVm.IsSelected))
         {
-            ProgressIndeterminate = false;
-            IsBusy = false;
+            MarkSelectionChanged();
+            UpdateCounts();
         }
     }
 
+    private void MarkSelectionChanged()
+    {
+        _selectionVersion++;
+        _activePlan = null;
+    }
+
+    public void InvalidatePlan() => _activePlan = null;
+
+    public bool IsPlanCurrent(PreparedPlan? plan) =>
+        plan is not null &&
+        ReferenceEquals(_activePlan, plan) &&
+        plan.SelectionVersion == _selectionVersion &&
+        plan.ItemIds.Count > 0;
+
     public void SelectProfile(string profileId)
     {
+        if (!IsIdle) return;
         _activeProfileId = profileId;
         foreach (var p in Profiles)
             p.IsActive = p.Id.Equals(profileId, StringComparison.OrdinalIgnoreCase);
 
         var ids = _engine.ResolveItems(profileId).Select(i => i.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var item in _allItems)
-            item.IsSelected = ids.Contains(item.Id);
+        _suppressItemSelectionEvents = true;
+        try
+        {
+            foreach (var item in _allItems)
+                item.IsSelected = ids.Contains(item.Id);
+        }
+        finally
+        {
+            _suppressItemSelectionEvents = false;
+        }
+        MarkSelectionChanged();
         UpdateCounts();
         ActiveSection = "catalog";
         StatusMessage = $"Selected profile '{profileId}' ({SelectedCount} items).";
@@ -789,15 +990,27 @@ public sealed class MainViewModel : ObservableObject
 
     public void SelectAll(bool selected)
     {
+        if (!IsIdle) return;
         _activeProfileId = "";
         foreach (var p in Profiles) p.IsActive = false;
-        foreach (var item in _allItems)
-            item.IsSelected = selected;
+        _suppressItemSelectionEvents = true;
+        try
+        {
+            foreach (var item in _allItems)
+                item.IsSelected = selected;
+        }
+        finally
+        {
+            _suppressItemSelectionEvents = false;
+        }
+        MarkSelectionChanged();
         UpdateCounts();
     }
 
     public PresetDocument SavePreset(string filePath)
     {
+        if (!IsIdle)
+            throw new InvalidOperationException("Wait for the current operation to finish before saving a preset.");
         var ids = GetSelectedIds();
         if (ids.Count == 0)
             throw new InvalidOperationException(AppStrings.Current.IsRussian
@@ -811,6 +1024,8 @@ public sealed class MainViewModel : ObservableObject
 
     public (PresetDocument Preset, int SelectedItems, int UnknownCount) LoadPreset(string filePath)
     {
+        if (!IsIdle)
+            throw new InvalidOperationException("Wait for the current operation to finish before loading a preset.");
         var (preset, validIds, unknownIds) = _engine.LoadPreset(filePath);
         if (validIds.Count == 0)
             throw new InvalidOperationException(AppStrings.Current.IsRussian
@@ -820,8 +1035,17 @@ public sealed class MainViewModel : ObservableObject
         _activeProfileId = "";
         foreach (var p in Profiles) p.IsActive = false;
         var set = validIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var item in _allItems)
-            item.IsSelected = set.Contains(item.Id);
+        _suppressItemSelectionEvents = true;
+        try
+        {
+            foreach (var item in _allItems)
+                item.IsSelected = set.Contains(item.Id);
+        }
+        finally
+        {
+            _suppressItemSelectionEvents = false;
+        }
+        MarkSelectionChanged();
         UpdateCounts();
         ActiveSection = "catalog";
         StatusMessage = AppStrings.Current.FormatPresetLoaded(preset.Name, SelectedCount, unknownIds.Count);
@@ -829,45 +1053,81 @@ public sealed class MainViewModel : ObservableObject
     }
 
     public List<string> GetSelectedIds()
-        => _allItems.Where(i => i.IsSelected).Select(i => i.Id).ToList();
+        => _allItems
+            .Where(i => i.IsSelected)
+            .Select(i => i.Id)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
-    public bool SelectedRequiresElevation
-        => _allItems.Any(i => i.IsSelected && i.RequiresElevation);
-
-    public async Task<PlanReport> BuildPlanForSelectedAsync()
+    public bool SelectionRequiresElevation(IReadOnlyCollection<string> itemIds)
     {
-        var ids = GetSelectedIds();
-        IsBusy = true;
+        if (itemIds.Count == 0) return false;
+        var idSet = new HashSet<string>(itemIds, StringComparer.OrdinalIgnoreCase);
+        return _allItems.Any(i => idSet.Contains(i.Id) && i.RequiresElevation);
+    }
+
+    public async Task<PreparedPlan?> BuildPlanAsync(IReadOnlyList<string> itemIds)
+    {
+        if (_isActionBusy || _isPreviewLoading) return null;
+        var capturedIds = itemIds
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (capturedIds.Count == 0)
+            throw new InvalidOperationException(AppStrings.Current.PlanEmptySelectionError);
+
+        int versionAtStart = _selectionVersion;
+        _activePlan = null;
+        CancelInFlightPreview();
+        SetActionBusy(true);
         ProgressIndeterminate = true;
-        StatusMessage = $"Computing plan for {ids.Count} selected item(s)...";
+        StatusMessage = $"Computing plan for {capturedIds.Count} selected item(s)...";
         try
         {
-            return await Task.Run(() => _engine.Plan(itemIds: ids));
+            var report = await Task.Run(() => _engine.Plan(itemIds: capturedIds));
+            if (_selectionVersion != versionAtStart)
+            {
+                _activePlan = null;
+                throw new InvalidOperationException(AppStrings.Current.PlanSelectionChangedError);
+            }
+
+            var prepared = new PreparedPlan(report, capturedIds, versionAtStart);
+            _activePlan = prepared;
+            return prepared;
         }
         finally
         {
             ProgressIndeterminate = false;
-            IsBusy = false;
+            SetActionBusy(false);
         }
     }
 
-    public async Task<ApplyReport> ApplySelectedAsync(string runId, bool restartExplorer)
+    public async Task<ApplyReport?> ApplyPlanAsync(PreparedPlan plan, string runId, bool restartExplorer)
     {
-        var ids = GetSelectedIds();
-        IsBusy = true;
+        ArgumentNullException.ThrowIfNull(plan);
+        if (_isActionBusy || _isPreviewLoading) return null;
+        if (!IsPlanCurrent(plan))
+            throw new InvalidOperationException(AppStrings.Current.PlanSelectionChangedError);
+        if (plan.ItemIds.Count == 0)
+            throw new InvalidOperationException(AppStrings.Current.PlanEmptySelectionError);
+
+        var capturedIds = plan.ItemIds;
+        _activePlan = null;
+        CancelInFlightPreview();
+        SetActionBusy(true);
         ProgressIndeterminate = false;
-        ProgressMax = Math.Max(1, ids.Count);
+        ProgressMax = Math.Max(1, capturedIds.Count);
         ProgressValue = 0;
-        StatusMessage = $"Applying {ids.Count} item(s)...";
+        StatusMessage = $"Applying {capturedIds.Count} item(s)...";
         try
         {
             var report = await Task.Run(() => _engine.Apply(
-                itemIds: ids,
+                itemIds: capturedIds,
                 runId: runId,
                 restartExplorer: restartExplorer,
                 progress: (title, cur, total) =>
                 {
-                    Application.Current.Dispatcher.Invoke(() =>
+                    Application.Current?.Dispatcher.Invoke(() =>
                     {
                         ProgressMax = total;
                         ProgressValue = cur;
@@ -881,47 +1141,117 @@ public sealed class MainViewModel : ObservableObject
         }
         finally
         {
-            IsBusy = false;
-            await RefreshAllAsync();
+            await RefreshAllCoreAsync();
+            ProgressIndeterminate = false;
+            SetActionBusy(false);
         }
     }
 
-    public async Task LoadRollbackPreviewAsync()
+    private void BeginRollbackPreviewForSelectedRun()
     {
-        RollbackItems.Clear();
-        if (SelectedRun is null)
+        long reqId = ClearRollbackPreviewState();
+        if (_selectedRun is null)
         {
-            SelectedRunPreview = null;
+            ProgressIndeterminate = false;
+            SetPreviewLoading(false);
             return;
         }
-        IsBusy = true;
-        ProgressIndeterminate = true;
-        StatusMessage = $"Checking live rollback status & conflicts for '{SelectedRun.RunId}'...";
+
+        _ = LoadRollbackPreviewInternalAsync(_selectedRun, reqId, isPartOfAction: false);
+    }
+
+    public Task LoadRollbackPreviewAsync()
+    {
+        if (_isActionBusy) return Task.CompletedTask;
+        long reqId = ClearRollbackPreviewState();
+        if (_selectedRun is null)
+        {
+            ProgressIndeterminate = false;
+            SetPreviewLoading(false);
+            return Task.CompletedTask;
+        }
+
+        return LoadRollbackPreviewInternalAsync(_selectedRun, reqId, isPartOfAction: false);
+    }
+
+    private async Task LoadRollbackPreviewInternalAsync(RunSummary run, long requestId, bool isPartOfAction)
+    {
+        var runId = run.RunId;
+        if (!isPartOfAction)
+        {
+            SetPreviewLoading(true);
+            ProgressIndeterminate = true;
+            StatusMessage = AppStrings.Current.FormatRollbackChecking(runId);
+        }
+
         try
         {
-            var runId = SelectedRun.RunId;
             var preview = await Task.Run(() => _engine.Rollback(runId: runId, force: false, dryRun: true));
-            SelectedRunPreview = preview;
+
+            if (requestId != _previewRequestId ||
+                (!isPartOfAction && _isActionBusy) ||
+                _selectedRun is null ||
+                !string.Equals(_selectedRun.RunId, runId, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(preview.RunId, runId, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            RollbackItems.Clear();
             foreach (var it in preview.Items)
                 RollbackItems.Add(new RollbackItemVm(it));
-            StatusMessage = $"Rollback preview ready for '{runId}' ({preview.ConflictCount} conflict(s)).";
+
+            _rollbackPreviewError = null;
+            _selectedRunPreview = preview;
+            if (!isPartOfAction)
+            {
+                int conflicts = CountRollbackConflicts(preview);
+                int failed = CountFailedRollbackItems(preview);
+                StatusMessage = failed > 0
+                    ? $"Rollback preview ready for '{runId}' ({conflicts} conflict(s), {failed} failed)."
+                    : $"Rollback preview ready for '{runId}' ({conflicts} conflict(s)).";
+            }
         }
         catch (Exception ex)
         {
-            StatusMessage = $"Rollback preview error: {ex.Message}";
+            if (requestId != _previewRequestId || (!isPartOfAction && _isActionBusy))
+                return;
+
+            RollbackItems.Clear();
+            _selectedRunPreview = null;
+            _rollbackPreviewError = ex.Message;
+            if (!isPartOfAction)
+                StatusMessage = $"Rollback preview error: {ex.Message}";
         }
         finally
         {
-            ProgressIndeterminate = false;
-            IsBusy = false;
+            if (!isPartOfAction && requestId == _previewRequestId)
+            {
+                ProgressIndeterminate = false;
+                SetPreviewLoading(false);
+            }
+            if (requestId == _previewRequestId)
+                NotifyRollbackState();
         }
     }
 
-    public async Task<RollbackReport?> ExecuteRollbackAsync(bool force)
+    public async Task<RollbackReport?> ExecuteRollbackAsync(bool force, string? expectedRunId = null)
     {
-        if (SelectedRun is null) return null;
-        var runId = SelectedRun.RunId;
-        IsBusy = true;
+        if (_isActionBusy || _isPreviewLoading) return null;
+        if (!HasMatchingPreview) return null;
+
+        var preview = SelectedRunPreview!;
+        if (!string.IsNullOrWhiteSpace(expectedRunId) &&
+            !string.Equals(preview.RunId, expectedRunId, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        if (force && CountRollbackConflicts(preview) == 0)
+            return null;
+
+        var runId = preview.RunId;
+        CancelInFlightPreview();
+        SetActionBusy(true);
         ProgressIndeterminate = true;
         StatusMessage = force ? $"Force rolling back '{runId}'..." : $"Rolling back '{runId}' (preserving conflicts)...";
         try
@@ -931,20 +1261,26 @@ public sealed class MainViewModel : ObservableObject
                 force: force,
                 dryRun: false,
                 restartExplorer: RollbackRestartExplorer));
-            StatusMessage = $"Rollback finished for '{runId}': {report.ConflictCount} conflict(s) remaining.";
+            int conflicts = CountRollbackConflicts(report);
+            int failed = CountFailedRollbackItems(report);
+            StatusMessage = failed > 0
+                ? $"Rollback finished for '{runId}': {conflicts} conflict(s), {failed} failed."
+                : $"Rollback finished for '{runId}': {conflicts} conflict(s) remaining.";
             return report;
         }
         finally
         {
+            await RefreshAllCoreAsync();
             ProgressIndeterminate = false;
-            IsBusy = false;
-            await RefreshAllAsync();
+            SetActionBusy(false);
         }
     }
 
-    public async Task<(int ExitCode, string Output)> ReinstallAppxAsync(string wingetId, string packageName, string kind = "appx")
+    public async Task<(int ExitCode, string Output)?> ReinstallAppxAsync(string wingetId, string packageName, string kind = "appx")
     {
-        IsBusy = true;
+        if (_isActionBusy || _isPreviewLoading) return null;
+        CancelInFlightPreview();
+        SetActionBusy(true);
         ProgressIndeterminate = true;
         bool isOneDrive = kind.Equals("onedrive-uninstall", StringComparison.OrdinalIgnoreCase);
         StatusMessage = isOneDrive
@@ -962,9 +1298,9 @@ public sealed class MainViewModel : ObservableObject
         }
         finally
         {
+            await RefreshAllCoreAsync();
             ProgressIndeterminate = false;
-            IsBusy = false;
-            await RefreshAllAsync();
+            SetActionBusy(false);
         }
     }
 
@@ -978,6 +1314,7 @@ public sealed class MainViewModel : ObservableObject
 
     public void ToggleStartupApp(StartupAppVm vm)
     {
+        if (!IsIdle) return;
         if (vm.RequiresElevation && !IsElevated)
             throw new UnauthorizedAccessException($"'{vm.Name}' is an all-users startup entry. Click 'Restart as Admin' in the top bar to change it.");
 
@@ -990,6 +1327,7 @@ public sealed class MainViewModel : ObservableObject
 
     public void RefreshStartupApps()
     {
+        if (!IsIdle) return;
         _allStartupApps = StartupAppsEngine.ListAll().Select(s => new StartupAppVm(s)).ToList();
         UpdateStartupCounts();
         RefreshStartupFilter();

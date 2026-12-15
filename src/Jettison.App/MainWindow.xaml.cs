@@ -43,6 +43,9 @@ public partial class MainWindow : Window
             await _vm.RefreshAllAsync();
             if (!string.IsNullOrWhiteSpace(_screenshotOutPath))
             {
+                // Keep workstation and account names out of documentation screenshots.
+                int userSeparator = _vm.OsBanner.LastIndexOf("  ·  ", StringComparison.Ordinal);
+                if (userSeparator >= 0) _vm.OsBanner = _vm.OsBanner[..userSeparator];
                 await Task.Delay(350);
                 RenderWindowToPng(_screenshotOutPath);
                 Close();
@@ -156,6 +159,7 @@ public partial class MainWindow : Window
 
     private void ElevateButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!_vm.IsIdle) return;
         try
         {
             MainViewModel.RelaunchAsAdministrator();
@@ -167,10 +171,14 @@ public partial class MainWindow : Window
     }
 
     private async void RescanButton_Click(object sender, RoutedEventArgs e)
-        => await _vm.RefreshAllAsync();
+    {
+        if (!_vm.IsIdle) return;
+        await _vm.RefreshAllAsync();
+    }
 
     private void ExportButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!_vm.IsIdle) return;
         var dlg = new SaveFileDialog
         {
             Title = "Export Jettison Audit Report",
@@ -192,16 +200,28 @@ public partial class MainWindow : Window
 
     private void ProfileButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!_vm.IsIdle) return;
         if (sender is Button { Tag: string profileId })
             _vm.SelectProfile(profileId);
     }
 
-    private void SelectAllButton_Click(object sender, RoutedEventArgs e) => _vm.SelectAll(true);
-    private void ClearAllButton_Click(object sender, RoutedEventArgs e) => _vm.SelectAll(false);
+    private void SelectAllButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_vm.IsIdle) return;
+        _vm.SelectAll(true);
+    }
+
+    private void ClearAllButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_vm.IsIdle) return;
+        _vm.SelectAll(false);
+    }
+
     private void ToggleLanguageButton_Click(object sender, RoutedEventArgs e) => _vm.ToggleLanguage();
 
     private void EdgeToolsButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!_vm.IsIdle) return;
         try
         {
             var dlg = new EdgeWindow { Owner = this };
@@ -215,6 +235,7 @@ public partial class MainWindow : Window
 
     private void SavePresetButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!_vm.IsIdle) return;
         if (_vm.GetSelectedIds().Count == 0)
         {
             MessageBox.Show(
@@ -247,6 +268,7 @@ public partial class MainWindow : Window
 
     private void LoadPresetButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!_vm.IsIdle) return;
         var dlg = new OpenFileDialog
         {
             Title = AppStrings.Current.IsRussian ? "Загрузить пресет Jettison" : "Load Jettison Preset",
@@ -281,10 +303,15 @@ public partial class MainWindow : Window
     }
     private void ClearSearchButton_Click(object sender, RoutedEventArgs e) => _vm.SearchText = "";
     private void ClearStartupSearchButton_Click(object sender, RoutedEventArgs e) => _vm.StartupSearchText = "";
-    private void RefreshStartupButton_Click(object sender, RoutedEventArgs e) => _vm.RefreshStartupApps();
+    private void RefreshStartupButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_vm.IsIdle) return;
+        _vm.RefreshStartupApps();
+    }
 
     private void ToggleStartupAppButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!_vm.IsIdle) return;
         if (sender is not Button { Tag: StartupAppVm item }) return;
         try
         {
@@ -304,14 +331,16 @@ public partial class MainWindow : Window
 
     private async void PlanApplyButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!_vm.IsIdle) return;
+
         var ids = _vm.GetSelectedIds();
         if (ids.Count == 0)
         {
-            MessageBox.Show(this, "Select at least one item or profile first.", "Jettison", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(this, AppStrings.Current.PlanEmptySelectionError, "Jettison", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
-        if (!_vm.IsElevated && _vm.SelectedRequiresElevation)
+        if (!_vm.IsElevated && _vm.SelectionRequiresElevation(ids))
         {
             var ans = MessageBox.Show(
                 this,
@@ -329,48 +358,87 @@ public partial class MainWindow : Window
 
         try
         {
-            var plan = await _vm.BuildPlanForSelectedAsync();
-            var dlg = new PlanDialog(plan) { Owner = this };
-            if (dlg.ShowDialog() == true)
+            var prepared = await _vm.BuildPlanAsync(ids);
+            if (prepared is null) return;
+
+            var dlg = new PlanDialog(prepared.Report) { Owner = this };
+            if (dlg.ShowDialog() != true)
             {
-                var apply = await _vm.ApplySelectedAsync(dlg.SelectedRunId, dlg.RestartExplorer);
-                int applied = apply.Items.Count(i => i.Status == "Applied");
-                int already = apply.Items.Count(i => i.Status == "AlreadyCompliant");
-                int skipped = apply.Items.Count(i => i.Status is "SkippedIneligible" or "SkippedMdmManaged");
-                var failedItems = apply.Items.Where(i => i.Status == "Failed").ToList();
-                var summary = $"Apply {(failedItems.Count > 0 ? "completed with errors" : "complete")} (RunId: {apply.RunId}).\nApplied: {applied}\nAlready compliant: {already}";
-                if (skipped > 0)
-                    summary += $"\nSkipped: {skipped}\n" + string.Join("\n", apply.Items
-                        .Where(i => i.Status is "SkippedIneligible" or "SkippedMdmManaged")
-                        .Select(i => $"  • {i.Id}: {i.Reason}"));
-                if (failedItems.Count > 0)
-                    summary += $"\nFailed: {failedItems.Count}\n" + string.Join("\n", failedItems.Select(f => $"  • {f.Id}: {f.Reason}"));
-                summary += $"\nSnapshot: {apply.SnapshotPath}";
-                MessageBox.Show(
-                    this,
-                    summary,
-                    "Jettison",
-                    MessageBoxButton.OK,
-                    failedItems.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+                _vm.InvalidatePlan();
+                return;
             }
+
+            var apply = await _vm.ApplyPlanAsync(prepared, dlg.SelectedRunId, dlg.RestartExplorer);
+            if (apply is null) return;
+
+            int applied = apply.Items.Count(i => i.Status == "Applied");
+            int already = apply.Items.Count(i => i.Status == "AlreadyCompliant");
+            int skipped = apply.Items.Count(i => i.Status is "SkippedIneligible" or "SkippedMdmManaged");
+            var failedItems = apply.Items.Where(i => i.Status == "Failed").ToList();
+            var summary = $"Apply {(failedItems.Count > 0 ? "completed with errors" : "complete")} (RunId: {apply.RunId}).\nApplied: {applied}\nAlready compliant: {already}";
+            if (skipped > 0)
+                summary += $"\nSkipped: {skipped}\n" + string.Join("\n", apply.Items
+                    .Where(i => i.Status is "SkippedIneligible" or "SkippedMdmManaged")
+                    .Select(i => $"  • {i.Id}: {i.Reason}"));
+            if (failedItems.Count > 0)
+                summary += $"\nFailed: {failedItems.Count}\n" + string.Join("\n", failedItems.Select(f => $"  • {f.Id}: {f.Reason}"));
+            summary += $"\nSnapshot: {apply.SnapshotPath}";
+            MessageBox.Show(
+                this,
+                summary,
+                "Jettison",
+                MessageBoxButton.OK,
+                failedItems.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
         }
         catch (Exception ex)
         {
+            _vm.InvalidatePlan();
             MessageBox.Show(this, ex.Message, "Jettison Error", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
     private async void RollbackSafeButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!_vm.CanRollbackSafe) return;
+        var expectedRunId = _vm.SelectedRunPreview?.RunId;
+        if (string.IsNullOrWhiteSpace(expectedRunId)) return;
+
         try
         {
-            var report = await _vm.ExecuteRollbackAsync(force: false);
+            var report = await _vm.ExecuteRollbackAsync(force: false, expectedRunId: expectedRunId);
             if (report is null) return;
-            var msg = report.ConflictCount > 0
-                ? $"Rollback completed with {report.ConflictCount} conflict(s) skipped (external edits were preserved).\nUse 'Force Rollback' if you want to overwrite those values."
-                : $"Rollback for '{report.RunId}' completed cleanly with 0 conflicts.";
-            MessageBox.Show(this, msg, "Jettison Rollback", MessageBoxButton.OK,
-                report.ConflictCount > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+
+            var failedItems = MainViewModel.GetFailedRollbackItems(report);
+            int conflicts = MainViewModel.CountRollbackConflicts(report);
+            int restored = report.Items.Count(i => i.Status is "Restored" or "RestoredForced");
+
+            string msg;
+            MessageBoxImage icon;
+            if (failedItems.Count > 0 && conflicts > 0)
+            {
+                msg = $"Rollback for '{report.RunId}' completed with {conflicts} conflict(s) skipped and {failedItems.Count} failed item(s) (Restored: {restored}).\n"
+                    + "External edits were preserved; 'Force Rollback' can overwrite conflicts only, not I/O or permission failures.\n\n"
+                    + "Failed:\n" + string.Join("\n", failedItems.Select(f => $"  • {f.Id}: {f.Note ?? "Rollback failed."}"));
+                icon = MessageBoxImage.Warning;
+            }
+            else if (failedItems.Count > 0)
+            {
+                msg = $"Rollback for '{report.RunId}' completed with {failedItems.Count} failed item(s) and 0 conflicts (Restored: {restored}).\n\n"
+                    + "Failed:\n" + string.Join("\n", failedItems.Select(f => $"  • {f.Id}: {f.Note ?? "Rollback failed."}"));
+                icon = MessageBoxImage.Warning;
+            }
+            else if (conflicts > 0)
+            {
+                msg = $"Rollback for '{report.RunId}' completed with {conflicts} conflict(s) skipped (external edits were preserved).\nUse 'Force Rollback' if you want to overwrite those values.";
+                icon = MessageBoxImage.Warning;
+            }
+            else
+            {
+                msg = $"Rollback for '{report.RunId}' completed cleanly with 0 conflicts and 0 failures (Restored: {restored}).";
+                icon = MessageBoxImage.Information;
+            }
+
+            MessageBox.Show(this, msg, "Jettison Rollback", MessageBoxButton.OK, icon);
         }
         catch (Exception ex)
         {
@@ -380,22 +448,52 @@ public partial class MainWindow : Window
 
     private async void RollbackForceButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!_vm.CanRollbackForce) return;
+        var expectedRunId = _vm.SelectedRunPreview?.RunId;
+        if (string.IsNullOrWhiteSpace(expectedRunId)) return;
+
         var confirm = MessageBox.Show(
             this,
-            "Force Rollback will overwrite registry values that were modified externally after Apply. Continue?",
+            $"Force Rollback will overwrite values in '{expectedRunId}' that were modified externally after Apply. Continue?",
             "Confirm Force Rollback",
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning);
         if (confirm != MessageBoxResult.Yes) return;
+        if (!_vm.CanRollbackForce) return;
 
         try
         {
-            var report = await _vm.ExecuteRollbackAsync(force: true);
-            if (report is not null)
+            var report = await _vm.ExecuteRollbackAsync(force: true, expectedRunId: expectedRunId);
+            if (report is null) return;
+
+            var failedItems = MainViewModel.GetFailedRollbackItems(report);
+            int conflicts = MainViewModel.CountRollbackConflicts(report);
+            int restored = report.Items.Count(i => i.Status is "Restored" or "RestoredForced");
+
+            string msg;
+            MessageBoxImage icon;
+            if (failedItems.Count > 0 || conflicts > 0)
             {
-                MessageBox.Show(this, $"Forced rollback for '{report.RunId}' finished (Conflicts: {report.ConflictCount}).",
-                    "Jettison Rollback", MessageBoxButton.OK, MessageBoxImage.Information);
+                msg = $"Forced rollback for '{report.RunId}' completed with issues (Restored: {restored}, Conflicts remaining: {conflicts}, Failed: {failedItems.Count}).";
+                if (conflicts > 0)
+                {
+                    var conflictItems = report.Items
+                        .Where(i => string.Equals(i.Status, "Conflict", StringComparison.OrdinalIgnoreCase))
+                        .ToList();
+                    if (conflictItems.Count > 0)
+                        msg += "\n\nRemaining conflicts:\n" + string.Join("\n", conflictItems.Select(c => $"  • {c.Id}: {c.Note ?? "Conflict could not be overwritten."}"));
+                }
+                if (failedItems.Count > 0)
+                    msg += "\n\nFailed:\n" + string.Join("\n", failedItems.Select(f => $"  • {f.Id}: {f.Note ?? "Rollback failed."}"));
+                icon = MessageBoxImage.Warning;
             }
+            else
+            {
+                msg = $"Forced rollback for '{report.RunId}' completed cleanly (Restored: {restored}, Conflicts: 0, Failed: 0).";
+                icon = MessageBoxImage.Information;
+            }
+
+            MessageBox.Show(this, msg, "Jettison Rollback", MessageBoxButton.OK, icon);
         }
         catch (Exception ex)
         {
@@ -405,11 +503,14 @@ public partial class MainWindow : Window
 
     private async void ReinstallAppxButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!_vm.IsIdle) return;
         if (sender is not Button { Tag: RollbackItemVm item } || string.IsNullOrWhiteSpace(item.WinGetId)) return;
         try
         {
             var targetName = item.Item.PackageName ?? item.Title;
-            var (rc, output) = await _vm.ReinstallAppxAsync(item.WinGetId, targetName, item.Item.Kind);
+            var result = await _vm.ReinstallAppxAsync(item.WinGetId, targetName, item.Item.Kind);
+            if (result is null) return;
+            var (rc, output) = result.Value;
             MessageBox.Show(
                 this,
                 rc == 0

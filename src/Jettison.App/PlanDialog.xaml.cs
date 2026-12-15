@@ -1,4 +1,5 @@
-﻿using System.Windows;
+﻿using System.IO;
+using System.Windows;
 using System.Windows.Media;
 using Jettison.Core;
 
@@ -32,16 +33,40 @@ public partial class PlanDialog : Window
         int featChanges = plan.Items.Count(i => i.WillChange && i.RollbackMethod == "RestoreOptionalFeature");
         int folderChanges = plan.Items.Count(i => i.WillChange && i.Kind == "system-folder");
         int shortcutChanges = plan.Items.Count(i => i.WillChange && i.Kind == AccessibilityShortcutsEngine.ItemKind);
-        int regChanges = willChange - appChanges - capChanges - taskChanges - featChanges - folderChanges - shortcutChanges;
+        int regChanges = plan.Items.Count(i => i.WillChange && i.Kind == "registry");
+        int reinstallChanges = appChanges + capChanges;
+        int snapshotRollbackChanges = Math.Max(0, willChange - reinstallChanges);
 
         var loc = AppStrings.Current;
         SummaryText.Text = loc.IsRussian
-            ? $"Выбрано {plan.TotalItems} элементов: изменится {willChange} (реестр: {regChanges}, задачи: {taskChanges}, компоненты: {featChanges}, возможности: {capChanges}, приложения/Appx: {appChanges}), уже применено или неприменимо: {plan.TotalItems - willChange}."
-            : $"Selected {plan.TotalItems} item(s): {willChange} will change ({regChanges} registry, {taskChanges} tasks, {featChanges} features, {capChanges} capabilities, {appChanges} apps/Appx), {plan.TotalItems - willChange} already compliant or ineligible.";
+            ? $"Выбрано {plan.TotalItems} элементов: изменится {willChange} (реестр: {regChanges}, задачи: {taskChanges}, компоненты: {featChanges}, возможности: {capChanges}, приложения/Appx: {appChanges}), без отдельных изменений: {plan.TotalItems - willChange}."
+            : $"Selected {plan.TotalItems} item(s): {willChange} will change ({regChanges} registry, {taskChanges} tasks, {featChanges} features, {capChanges} capabilities, {appChanges} apps/Appx), {plan.TotalItems - willChange} require no separate operation.";
 
-        RollbackNotice.Text = loc.IsRussian
-            ? "Полный снимок состояния до изменений будет сохранён в C:\\ProgramData\\Jettison\\runs\\<RunId>\\snapshot.json. Реестр, задачи и компоненты DISM поддерживают безопасный откат; удалённые приложения и Appx можно вернуть через Store / WinGet."
-            : "A full pre-apply snapshot will be saved under C:\\ProgramData\\Jettison\\runs\\<RunId>\\snapshot.json. Registry, scheduled-task, and optional-feature tweaks support conflict-aware rollback; removed apps and Appx packages can be reinstalled via Microsoft Store / WinGet.";
+        string baseNotice = loc.IsRussian
+            ? "Состояние до изменений сохраняется в C:\\ProgramData\\Jettison\\runs\\<RunId>\\snapshot.json перед записью изменений. Используйте уникальный ID снимка (повторное использование существующего ID с другим набором элементов отклоняется)."
+            : "Pre-apply state is saved under C:\\ProgramData\\Jettison\\runs\\<RunId>\\snapshot.json before changes are written. Use a unique Run ID (reusing an existing Run ID with a different selection is rejected).";
+
+        string breakdownNotice;
+        if (willChange == 0)
+        {
+            breakdownNotice = loc.IsRussian
+                ? " Для выбранных элементов нет ожидающих изменений — снимок не будет создан."
+                : " No changes are pending for the selected items, so no snapshot will be written.";
+        }
+        else if (reinstallChanges > 0)
+        {
+            breakdownNotice = loc.IsRussian
+                ? $" Из {willChange} планируемых изменений: {snapshotRollbackChanges} поддерживают откат по снимку (реестр, задачи, компоненты, закрепления «Пуск», атрибуты папок/ярлыков); {reinstallChanges} требуют переустановки через Store / WinGet / Центр обновления Windows и не восстанавливаются одним снимком."
+                : $" Of {willChange} planned change(s): {snapshotRollbackChanges} support snapshot rollback (registry, tasks, optional features, Start pins, folder/shortcut attributes); {reinstallChanges} require reinstallation via Microsoft Store / WinGet / Windows Update and cannot be restored from the snapshot alone.";
+        }
+        else
+        {
+            breakdownNotice = loc.IsRussian
+                ? $" Все {snapshotRollbackChanges} планируемых изменений поддерживают безопасный откат по снимку (реестр, задачи, компоненты, закрепления «Пуск» или атрибуты папок/ярлыков)."
+                : $" All {snapshotRollbackChanges} planned change(s) support conflict-aware snapshot rollback (registry, tasks, optional features, Start pins, or folder/shortcut attributes).";
+        }
+
+        RollbackNotice.Text = baseNotice + breakdownNotice;
 
         if (folderChanges > 0)
             SummaryText.Text += loc.IsRussian
@@ -90,11 +115,24 @@ public partial class PlanDialog : Window
 
     private void ConfirmButton_Click(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(RunIdBox.Text))
+        var runId = SelectedRunId;
+        if (string.IsNullOrWhiteSpace(runId))
         {
             MessageBox.Show(
                 this,
                 AppStrings.Current.IsRussian ? "Укажите ID снимка (Run ID)." : "Please specify a Run ID for the snapshot.",
+                "Jettison",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+        if (runId is "." or ".." || runId.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            MessageBox.Show(
+                this,
+                AppStrings.Current.IsRussian
+                    ? "ID снимка (Run ID) содержит недопустимые символы имени папки."
+                    : "Run ID contains invalid folder name characters.",
                 "Jettison",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);

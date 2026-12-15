@@ -12,7 +12,6 @@ public sealed class AppStrings : INotifyPropertyChanged
     public event Action? LanguageChanged;
 
     public bool IsRussian => _isRussian;
-    public string LanguageCode => _isRussian ? "ru" : "en";
     public string LanguageButtonText => _isRussian ? "RU" : "EN";
     public string LanguageToolTip => _isRussian ? "Переключить язык интерфейса (RU / EN)" : "Switch interface language (EN / RU)";
 
@@ -140,8 +139,6 @@ public sealed class AppStrings : INotifyPropertyChanged
     public string NoSnapshotsBody => T(
         "Run Plan & Apply to create your first reversible pre-apply snapshot under C:\\ProgramData\\Jettison\\runs\\.",
         "Нажмите «Применить», чтобы создать первый обратимый снимок в C:\\ProgramData\\Jettison\\runs\\.");
-    public string RunProfilePrefix => T("Profile: ", "Профиль: ");
-    public string RunChangedPrefix => T("  ·  Changed: ", "  ·  Изменено: ");
     public string ReinstallViaWinGet => T("Reinstall via WinGet", "Установить через WinGet");
     public string CopyCommand => T("Copy Command", "Копировать");
     public string RestartExplorer => T("Restart File Explorer", "Перезапустить Проводник");
@@ -172,6 +169,10 @@ public sealed class AppStrings : INotifyPropertyChanged
     public string PlanBadgeWillChange => T("Will Change", "Изменится");
     public string PlanBadgeNoOp => T("No-Op", "Без изм.");
     public string PlanBadgeIneligible => T("Ineligible", "Неприменимо");
+    public string PlanEmptySelectionError => T("Select at least one item or profile first.", "Сначала выберите хотя бы один элемент или профиль.");
+    public string PlanSelectionChangedError => T(
+        "Selection changed after the plan was generated. Please rebuild the plan before applying.",
+        "Выбор элементов изменился после построения плана. Постройте план заново перед применением.");
 
     // Microsoft Edge Guided Removal Dialog
     public string EdgeWindowTitle => T("Microsoft Edge — Jettison", "Microsoft Edge — Jettison");
@@ -416,9 +417,29 @@ public sealed class AppStrings : INotifyPropertyChanged
         "Select a saved snapshot on the left to inspect live rollback status and detect external registry edits.",
         "Выберите сохранённый снимок слева, чтобы проверить статус отката и внешние изменения.");
 
+    public string FormatRollbackChecking(string runId) => T(
+        $"Checking live rollback status & conflicts for '{runId}'...",
+        $"Проверка статуса отката и конфликтов для «{runId}»...");
+
+    public string FormatRollbackBannerLoading(string runId) => T(
+        $"Checking live rollback status and external edits for '{runId}'...",
+        $"Проверка статуса отката и внешних изменений для «{runId}»...");
+
+    public string FormatRollbackBannerError(string runId, string error) => T(
+        $"Could not load rollback preview for '{runId}': {error} Rollback is disabled until a valid preview loads.",
+        $"Не удалось загрузить предпросмотр отката для «{runId}»: {error} Откат отключён до успешной проверки снимка.");
+
     public string FormatRollbackBannerConflicts(int conflicts, int willRestore, int reinstall) => T(
         $"{conflicts} conflict(s) detected (modified externally after Apply). Safe Rollback preserves conflicts; Force Rollback overwrites them. ({willRestore} clean to restore, {reinstall} item(s) require reinstall.)",
         $"Обнаружено конфликтов: {conflicts} (изменено извне после применения). Безопасный откат сохранит их; принудительный перезапишет. (Готово к откату: {willRestore}, требуют переустановки: {reinstall}.)");
+
+    public string FormatRollbackBannerFailures(int failed, int willRestore, int reinstall) => T(
+        $"{failed} item(s) failed rollback inspection (I/O or permission error; Force Rollback will not fix these). ({willRestore} ready to restore, {reinstall} item(s) require reinstall.)",
+        $"Ошибок проверки отката: {failed} (ошибка ввода-вывода или доступа; принудительный откат их не исправит). (Готово к откату: {willRestore}, требуют переустановки: {reinstall}.)");
+
+    public string FormatRollbackBannerConflictsAndFailures(int conflicts, int failed, int willRestore, int reinstall) => T(
+        $"{conflicts} conflict(s) detected and {failed} item(s) failed inspection. Safe Rollback preserves conflicts; Force Rollback overwrites conflicts only (not I/O or permission failures). ({willRestore} clean to restore, {reinstall} item(s) require reinstall.)",
+        $"Обнаружено конфликтов: {conflicts}, ошибок проверки: {failed}. Безопасный откат сохранит конфликты; принудительный перезапишет только конфликты (не ошибки ввода-вывода/доступа). (Готово к откату: {willRestore}, требуют переустановки: {reinstall}.)");
 
     public string FormatRollbackBannerClean(int willRestore, int reinstall) => T(
         $"Clean rollback ready: {willRestore} item(s) will be restored with 0 conflicts; {reinstall} item(s) marked ReinstallRequired.",
